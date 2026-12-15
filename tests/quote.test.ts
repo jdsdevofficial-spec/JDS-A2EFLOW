@@ -1,0 +1,69 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { quoteNode, totalQuote } from "../src/lib/quote";
+import { useStore } from "../src/lib/store";
+import { featurePricing } from "../src/lib/api";
+import { fresh, model, withPrompt } from "./helpers";
+
+const q = (id: string) => useStore.getState().runtime[id]?.quote;
+
+beforeEach(async () => {
+  fresh();
+  localStorage.removeItem("a2e-flow:prices");
+  const catalog = {
+    code: 0,
+    data: {
+      prices: {
+        text2image_a2e_v3_2k: { usd: 0.25, unit: "per_use" },
+        kling40_flash_video_720p_per_second: { usd: 0.5, unit: "per_second" },
+      },
+    },
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) !== "https://cheap.dev/dev/pricing") throw new Error(`Unexpected request: ${String(input)}`);
+    return new Response(JSON.stringify(catalog), { status: 200, headers: { "cache-control": "no-store" } });
+  }));
+  await featurePricing(true);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("USD catalog estimates", () => {
+  it("estimates image output count in USD and does not call the credit quote endpoint", async () => {
+    const n = withPrompt(model("a2e-image", { model_type: "a2e-v3", resolution: "2K", max_images: 3 }));
+    await quoteNode(n.id, { silent: true });
+    expect(q(n.id)).toBeCloseTo(0.25);
+    expect(useStore.getState().runtime[n.id]?.quoteBasis).toContain("$0.25 / use × 1 use");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith("https://cheap.dev/dev/pricing", expect.anything());
+  });
+
+  it("uses the catalog's per-second denomination and node duration", async () => {
+    const n = withPrompt(model("kling-4.0", { version: "4.0-flash", mode: "text-to-video", resolution: "720p", duration: 5 }));
+    await quoteNode(n.id, { silent: true });
+    expect(q(n.id)).toBeCloseTo(2.5);
+    expect(useStore.getState().runtime[n.id]?.quoteBasis).toContain("$0.50 / second × 5 seconds");
+  });
+
+  it("does not require an API token to read the public USD catalog", async () => {
+    useStore.getState().set({ apiKeySet: false });
+    const n = withPrompt(model("a2e-image", { model_type: "a2e-v3", resolution: "2K" }));
+    await quoteNode(n.id, { silent: true });
+    expect(q(n.id)).toBeCloseTo(0.25);
+    expect(useStore.getState().modal).toBeNull();
+  });
+
+  it("shows no estimate rather than falling back to a credit amount when unmatched", async () => {
+    const n = withPrompt(model("grok-image", { resolution: "1K" }));
+    await quoteNode(n.id, { silent: true });
+    expect(q(n.id)).toBeNull();
+    expect(useStore.getState().runtime[n.id]?.quoteError).toMatch(/USD catalog price/i);
+  });
+
+  it("adds only matched USD estimates in the workflow total", async () => {
+    const image = withPrompt(model("a2e-image", { model_type: "a2e-v3", resolution: "2K" }));
+    const video = withPrompt(model("kling-4.0", { version: "4.0-flash", mode: "text-to-video", resolution: "720p", duration: 5 }));
+    await quoteNode(image.id, { silent: true });
+    await quoteNode(video.id, { silent: true });
+    model("grok-image");
+    expect(totalQuote()).toBeCloseTo(2.75);
+  });
+});

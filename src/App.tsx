@@ -1,0 +1,155 @@
+import { useEffect } from "react";
+import { ReactFlowProvider } from "@xyflow/react";
+import { loadSaved, useStore, workflowUnsaved } from "./lib/store";
+import { resumeInterrupted } from "./lib/engine";
+import { bootstrapSync } from "./lib/bootstrap";
+import { DEFAULT_TEMPLATE_ID, TEMPLATES } from "./lib/templates";
+import { isDemoRoute, lockPresetWorkflow } from "./lib/demoMode";
+import { Canvas } from "./components/Canvas";
+import { Sidebar } from "./components/Sidebar";
+import { TopBar } from "./components/TopBar";
+import { RightPanel } from "./components/RightPanel";
+import { ResetModal, ApiKeyModal, LibraryModal, Lightbox, QuickAdd, ShortcutsModal, TemplatesModal, Toasts, WorkflowPlanModal, WorkflowRunsModal, CompareModelsModal, SaveSubworkflowModal } from "./components/Overlays";
+import { PriceModal } from "./components/PriceModal";
+import { UnsavedModal } from "./components/UnsavedModal";
+import { HappyWanShowcase } from "./components/HappyWanShowcase";
+
+// Restore the last session (or open a starter template) before first paint.
+const saved = loadSaved();
+if (saved && Array.isArray(saved.nodes) && saved.nodes.length) {
+  // anything that was mid-flight when the tab closed can't be resumed
+  useStore.getState().load(saved);
+} else {
+  // By id, so reordering the template list can't change what a new visitor sees.
+  const starter = TEMPLATES.find((t) => t.id === DEFAULT_TEMPLATE_ID) ?? TEMPLATES[0];
+  const wf = starter.build();
+  // On /demo the default canvas is the preset demo: locked in place so it stays
+  // intact and runs (simulated), while the visitor adds and connects their own
+  // nodes around it. The lock is a demo-only flag — elsewhere it is inert.
+  useStore.getState().load(isDemoRoute() ? lockPresetWorkflow(wf) : wf);
+}
+
+export default function App() {
+  const theme = useStore((s) => s.settings.theme);
+  const accent = useStore((s) => s.settings.accent);
+  const modal = useStore((s) => s.modal);
+
+  // A run that was in flight when the page closed is still generating (and billing) on
+  // A2E — reattach to it rather than leaving the node idle with no result.
+  useEffect(() => {
+    void resumeInterrupted();
+  }, []);
+
+  // Restore the signed-in user's workflows/settings from the cloud. Runs after
+  // first paint so a slow network can never blank the canvas.
+  useEffect(() => {
+    if (!isDemoRoute()) void bootstrapSync(saved);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.setProperty("--c-accent", accent);
+  }, [theme, accent]);
+
+  // Narrow and portrait windows: the two side panels (286px + 318px) used to squeeze
+  // the canvas down to scraps. Below the thresholds they close themselves — on first
+  // load and when a resize crosses the line — so the canvas gets the space; the top-bar
+  // toggles reopen them any time. Edge-triggered: a deliberate choice to keep a panel
+  // open on a small window is never overridden while the window stays small.
+  useEffect(() => {
+    let wide = window.innerWidth >= 1100;
+    let roomy = window.innerWidth >= 860;
+    const apply = (crossing: boolean) => {
+      const w = window.innerWidth;
+      const nowWide = w >= 1100;
+      const nowRoomy = w >= 860;
+      if (!nowWide && (crossing || wide)) useStore.getState().setPanel({ open: false });
+      if (!nowRoomy && (crossing || roomy)) useStore.getState().set({ sidebar: false });
+      wide = nowWide;
+      roomy = nowRoomy;
+    };
+    apply(true);
+    const onResize = () => apply(false);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Leaving the page with work that is not safe yet — edits since the last Library
+  // save, or failing local writes — gets the browser's leave warning.
+  useEffect(() => {
+    const onBefore = (e: BeforeUnloadEvent) => {
+      if (workflowUnsaved()) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBefore);
+    return () => window.removeEventListener("beforeunload", onBefore);
+  }, []);
+
+  // "?" opens the shortcut list — the one thing people look for and never find in settings.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (el && /input|textarea|select/i.test(el.tagName)) return;
+      if (el?.isContentEditable) return;
+      if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        useStore.getState().set({ modal: "shortcuts" });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    if (!localStorage.getItem("a2e-flow:seen")) {
+      localStorage.setItem("a2e-flow:seen", "1");
+      if (!useStore.getState().apiKeySet) setTimeout(() => useStore.getState().set({ modal: "key" }), 500);
+    }
+  }, []);
+
+  // "New model just dropped" — the HappyWan showcase opens once per browser, only for
+  // returning visitors (first-timers are in the key modal) and only when nothing else is
+  // open. The sidebar's Showcase pill re-opens it any time.
+  useEffect(() => {
+    if (!localStorage.getItem("a2e-flow:seen") || localStorage.getItem("a2e-flow:happywan-seen")) return;
+    const t = setTimeout(() => {
+      const S = useStore.getState();
+      if (S.modal) return;
+      localStorage.setItem("a2e-flow:happywan-seen", "1");
+      S.set({ modal: "happywan" });
+    }, 1400);
+    return () => clearTimeout(t);
+  }, []);
+
+  return (
+    <ReactFlowProvider>
+      <div className="flex h-full w-full flex-col bg-bg text-ink">
+        <TopBar />
+        <div className="flex min-h-0 flex-1">
+          <Sidebar />
+          <main className="relative min-w-0 flex-1">
+            <Canvas />
+          </main>
+          <RightPanel />
+        </div>
+      </div>
+      {modal === "key" && <ApiKeyModal />}
+      {modal === "templates" && <TemplatesModal />}
+      {modal === "library" && <LibraryModal />}
+      {modal === "quick" && <QuickAdd />}
+      {modal === "prices" && <PriceModal />}
+      {modal === "shortcuts" && <ShortcutsModal />}
+      {modal === "unsaved" && <UnsavedModal />}
+      {modal === "happywan" && <HappyWanShowcase />}
+      {modal === "reset" && <ResetModal />}
+      {modal === "plan" && <WorkflowPlanModal />}
+      {modal === "runs" && <WorkflowRunsModal />}
+      {modal === "compare" && <CompareModelsModal />}
+      {modal === "save-subflow" && <SaveSubworkflowModal />}
+      <Lightbox />
+      <Toasts />
+    </ReactFlowProvider>
+  );
+}

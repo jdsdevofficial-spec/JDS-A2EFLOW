@@ -1,0 +1,479 @@
+// Cheap.dev REST client (browser). Auth: Authorization: Bearer <sk_...>
+export const DEFAULT_BASE = "https://cheap.dev";
+
+/** Hosts an API token is safe to be sent to: Cheap.dev's official API + local dev. */
+export const TRUSTED_HOSTS = ["cheap.dev", "localhost", "127.0.0.1"];
+
+/** The hostname inside a base URL, or null when it is not a valid absolute URL. */
+export function parseHost(baseUrl: string): string | null {
+  try {
+    return new URL(baseUrl).hostname;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when a key sent to this base URL stays on a host we trust.
+ * A spoofed look-alike ("cheap.dev.evil.com") is NOT trusted — the check is
+ * on the parsed hostname, never on substring matching. A garbage URL is not
+ * trusted either.
+ */
+export function isTrustedHost(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    if (url.hostname === "cheap.dev") return url.protocol === "https:";
+    return TRUSTED_HOSTS.includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+const LS_TRUSTED_API_ORIGIN = "a2e-flow:trusted-api-origin";
+function apiOrigin(baseUrl: string): string | null {
+  try {
+    const url = new URL(baseUrl);
+    return url.origin === "null" ? null : url.origin;
+  } catch {
+    return null;
+  }
+}
+
+/** A custom API host is usable only after explicit acknowledgement for that origin. */
+export function isApiHostAllowed(baseUrl: string): boolean {
+  if (isTrustedHost(baseUrl)) return true;
+  const origin = apiOrigin(baseUrl);
+  return !!origin && lsGet(LS_TRUSTED_API_ORIGIN) === origin;
+}
+
+/** Remember an explicit custom-host acknowledgement, scoped to its origin. */
+export function acknowledgeApiHost(baseUrl: string): boolean {
+  if (isTrustedHost(baseUrl)) return true;
+  const origin = apiOrigin(baseUrl);
+  if (!origin) return false;
+  try {
+    localStorage.setItem(LS_TRUSTED_API_ORIGIN, origin);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const LS_ACCOUNT_BALANCE = "a2e-flow:account-balance";
+const ACCOUNT_BALANCE_CACHE_VERSION = 1;
+
+const lsGet = (k: string, fallback = "") => {
+  try { return localStorage.getItem(k) || fallback; } catch { return fallback; }
+};
+
+export function clearAccountBalanceCache() {
+  try { localStorage.removeItem(LS_ACCOUNT_BALANCE); } catch { /* storage may be unavailable */ }
+}
+
+// Existing installs held an A2E-issued credential. It must never be forwarded to
+// Cheap.dev, so discard it when upgrading from the old default host and ask for a
+// Cheap.dev token on the next API operation.
+const savedBase = lsGet("a2e-flow:base");
+const hasSavedLegacyKey = !savedBase && !!lsGet("a2e-flow:key");
+const isLegacyA2EBase = hasSavedLegacyKey || (() => {
+  try { return new URL(savedBase).hostname === "api.a2e.ai"; } catch { return false; }
+})();
+if (isLegacyA2EBase) {
+  try {
+    localStorage.removeItem("a2e-flow:key");
+    localStorage.setItem("a2e-flow:base", DEFAULT_BASE);
+  } catch { /* storage may be unavailable */ }
+}
+
+// Remove browser data from retired integrations and local credit-price overrides.
+try {
+  localStorage.removeItem("a2e-flow:drived");
+  localStorage.removeItem("a2e-flow:rates");
+  localStorage.removeItem("a2e-flow:preferCard");
+} catch { /* storage may be unavailable */ }
+
+const initialBaseUrl = isLegacyA2EBase ? DEFAULT_BASE : savedBase || DEFAULT_BASE;
+const storedKey = isLegacyA2EBase ? "" : lsGet("a2e-flow:key");
+// Never start making authenticated calls to a previously saved custom host until the user
+// explicitly acknowledges it under this host-guard policy. Keep the key in localStorage so
+// the settings dialog can show it for re-confirmation, but keep it out of the live client.
+export const auth = {
+  apiKey: storedKey && isApiHostAllowed(initialBaseUrl) ? storedKey : "",
+  baseUrl: initialBaseUrl,
+};
+
+export function setAuth(apiKey: string, baseUrl: string) {
+  const nextKey = apiKey.trim();
+  const nextBase = (baseUrl || DEFAULT_BASE).trim().replace(/\/+$/, "");
+  if (auth.apiKey !== nextKey || auth.baseUrl !== nextBase) clearAccountBalanceCache();
+  auth.apiKey = nextKey;
+  auth.baseUrl = nextBase;
+  localStorage.setItem("a2e-flow:key", auth.apiKey);
+  localStorage.setItem("a2e-flow:base", auth.baseUrl);
+}
+
+/**
+ * Clears everything this browser holds about the signed-in user's work — called
+ * on sign-out and when a different account signs in on the same browser, so one
+ * account can never inherit (or push into the cloud) another's canvas.
+ * Theme/visual settings stay: they are device preferences, not user data.
+ */
+export function wipeLocalWorkspace() {
+  for (const k of ["a2e-flow:key", "a2e-flow:base", LS_TRUSTED_API_ORIGIN, "a2e-flow:prices", "a2e-flow:rates", "a2e-flow:preferCard", LS_ACCOUNT_BALANCE, "a2e-flow:workflow", "a2e-flow:library"]) {
+    localStorage.removeItem(k);
+  }
+  auth.apiKey = "";
+}
+
+export class ApiError extends Error {
+  status: number;
+  retryAfter?: number;
+  /**
+   * Symbolic code from the provider, e.g. `AUTO_AUDIO_WEB_ONLY`, `INSUFFICIENT_BALANCE`.
+   * The gateway returns these in `msg` ("… (code X)") or in a separate field, never as `code`
+   * alone — `code` is numeric (0 = success, 10000 = insufficient balance, …).
+   */
+  apiCode?: string;
+  /** Correlation ID from the API error envelope, useful when the message lacks field detail. */
+  traceId?: string;
+  constructor(msg: string, status = 0, apiCode?: string, traceId?: string) {
+    super(msg);
+    this.status = status;
+    this.apiCode = apiCode;
+    this.traceId = traceId;
+  }
+}
+
+// Backward-compatible alias for the existing engine's typed retry handling.
+export { ApiError as A2EError };
+
+/** Pull a symbolic error code out of a provider's message text, e.g. "… (code RATE_LIMIT)". */
+export function extractApiCode(msg: string): string | undefined {
+  const m = /code[\s:]*([A-Z][A-Z0-9_]{3,})/.exec(msg);
+  return m?.[1];
+}
+
+export class TaskFailed extends Error {}
+
+/** Cheap.dev exposes the A2E-compatible API under /api/v1/. Keep model definitions
+ * provider-neutral (/v1/...) and add that gateway prefix only for Cheap.dev. */
+export function resolveApiUrl(baseUrl: string, path: string): string {
+  const base = baseUrl.trim().replace(/\/+$/, "");
+  let route = path.startsWith("/") ? path : `/${path}`;
+  try {
+    if (new URL(base).hostname === "cheap.dev" && route.startsWith("/v1/")) route = `/api${route}`;
+  } catch { /* fetch will report an invalid custom base URL */ }
+  return `${base}${route}`;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Build the exact API cURL command, including the gateway prefix and a safe shell-quoted body. */
+export function buildApiCurl(baseUrl: string, path: string, body: unknown, keyVariable = "CHEAPDEV_API_KEY"): string {
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(keyVariable)) throw new Error("API key environment-variable name is invalid.");
+  const json = JSON.stringify(body ?? {});
+  return `curl -X POST ${shellQuote(resolveApiUrl(baseUrl, path))} \\\n  -H "Authorization: Bearer $${keyVariable}" \\\n  -H "Content-Type: application/json" \\\n  -d ${shellQuote(json)}`;
+}
+
+export async function a2e(
+  path: string,
+  opts: { method?: string; body?: any; signal?: AbortSignal } = {},
+): Promise<any> {
+  if (!auth.apiKey) throw new ApiError("No Cheap.dev API token set — click “API token” in the top bar.", 0);
+  if (!isApiHostAllowed(auth.baseUrl)) {
+    throw new ApiError("This API host has not been approved. Open API token settings and explicitly acknowledge this host before sending your token.", 0);
+  }
+  let res: Response;
+  try {
+    res = await fetch(resolveApiUrl(auth.baseUrl, path), {
+      method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
+      headers: {
+        Authorization: `Bearer ${auth.apiKey}`,
+        ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: opts.signal,
+    });
+  } catch (e: any) {
+    if (e?.name === "AbortError") throw e;
+    throw new ApiError("Network error — check your connection and the API base URL.", 0);
+  }
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* not json */
+  }
+  const badCode = json && typeof json.code === "number" && json.code !== 0 && json.code !== 200;
+  if (!res.ok || badCode) {
+    const insufficient = Number(json?.code) === 10000;
+    const msg = insufficient
+      ? `Cheap.dev balance is too low to complete this request. Add funds at https://cheap.dev/pricing. ${json?.err_message || json?.msg || json?.message || ""}`.trim()
+      : json?.err_message || json?.msg || json?.message || text.slice(0, 240) || res.statusText;
+    const symbolic = insufficient ? "INSUFFICIENT_BALANCE" : json?.error_code || json?.err_code || json?.code_str || extractApiCode(String(msg));
+    const traceId = typeof json?.trace_id === "string" ? json.trace_id : undefined;
+    const e = new ApiError(`${msg}${json?.code && json.code !== res.status ? ` (code ${json.code})` : ""}`, res.status, symbolic, traceId);
+    e.retryAfter = Number(res.headers.get("retry-after")) || undefined;
+    throw e;
+  }
+  return json ?? {};
+}
+
+export const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(t);
+      reject(new DOMException("Aborted", "AbortError"));
+    });
+  });
+
+export async function uploadFile(file: File, signal?: AbortSignal): Promise<string> {
+  const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const contentType = file.type || "application/octet-stream";
+  const r = await a2e("/v1/r2/upload-presigned-url", {
+    method: "POST",
+    body: { key: `flow/${Date.now()}-${safe}`, contentType },
+    signal,
+  });
+  const d = r.data ?? r;
+  if (!d.uploadUrl || !d.cdnUrl) throw new ApiError("Upload URL response was empty.");
+  let put: Response;
+  try {
+    put = await fetch(d.uploadUrl, { method: "PUT", body: file, headers: { "Content-Type": contentType }, signal });
+  } catch (e: any) {
+    if (e?.name === "AbortError") throw e;
+    throw new ApiError("Upload was blocked by the browser (CORS). Paste a public URL instead.");
+  }
+  if (!put.ok) throw new ApiError(`Upload failed (${put.status}).`, put.status);
+  return d.cdnUrl as string;
+}
+
+export async function testKey(): Promise<string> {
+  // Cheap.dev documents remainingCoins as the token's balance probe; unlike a
+  // generation call this is read-only and does not spend the account balance.
+  await a2e("/v1/user/remainingCoins");
+  return "ok";
+}
+
+/* ───────── account probes ───────── */
+
+export interface AccountProbe {
+  /** Spendable USD balance reported by Cheap.dev, when available. */
+  balanceUsd?: number;
+  /** Gateway credits reported by compatible account endpoints. */
+  coins?: number;
+  diamonds?: number;
+  /** Raw payloads that answered, for the UI to inspect. */
+  raw: Record<string, unknown>;
+  /** Endpoints that were tried and what happened. */
+  tried: { path: string; ok: boolean; detail?: string }[];
+}
+
+export interface AccountBalanceCache {
+  balanceUsd?: number;
+  coins?: number;
+  checkedAt: number;
+  baseUrl: string;
+}
+
+/** Restore only a valid cached wallet snapshot for the currently configured API host. */
+export function readAccountBalanceCache(baseUrl = auth.baseUrl): AccountBalanceCache | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LS_ACCOUNT_BALANCE) || "null");
+    if (saved?.v !== ACCOUNT_BALANCE_CACHE_VERSION || saved.baseUrl !== baseUrl || !Number.isFinite(saved.checkedAt)) return null;
+    const balanceUsd = saved.balanceUsd;
+    const coins = saved.coins;
+    if ((balanceUsd == null || !Number.isFinite(balanceUsd)) && (coins == null || !Number.isFinite(coins))) return null;
+    return { balanceUsd, coins, checkedAt: saved.checkedAt, baseUrl: saved.baseUrl };
+  } catch {
+    return null;
+  }
+}
+
+/** Persist the actual fields Cheap.dev reported; never write estimates as account balance. */
+export function saveAccountBalanceCache(probe: AccountProbe): AccountBalanceCache | null {
+  const balanceUsd = probe.balanceUsd;
+  const coins = probe.coins;
+  if ((balanceUsd == null || !Number.isFinite(balanceUsd)) && (coins == null || !Number.isFinite(coins))) return null;
+  const snapshot: AccountBalanceCache = { balanceUsd, coins, checkedAt: Date.now(), baseUrl: auth.baseUrl };
+  try { localStorage.setItem(LS_ACCOUNT_BALANCE, JSON.stringify({ v: ACCOUNT_BALANCE_CACHE_VERSION, ...snapshot })); } catch { /* storage quota */ }
+  if (typeof window !== "undefined") {
+    try { window.dispatchEvent(new CustomEvent("cheapdev-account-balance-updated", { detail: snapshot })); } catch { /* non-browser test/runtime */ }
+  }
+  return snapshot;
+}
+
+/**
+ * Ask Cheap.dev what it knows about the calling account.
+ *
+ * The remainingCoins probe can return Cheap.dev's spendable USD wallet balance. Account
+ * tiers or app entitlements are intentionally not inferred from that response.
+ */
+export async function probeAccount(): Promise<AccountProbe> {
+  const paths = ["/v1/user/remainingCoins"];
+  const out: AccountProbe = { raw: {}, tried: [] };
+  for (const path of paths) {
+    try {
+      const raw = await a2e(path);
+      const env = readEnvelope<any>(raw);
+      const d = env.data ?? {};
+      const rawUsd = d.balance_usd ?? d.balanceUsd;
+      const rawCoins = d.coins ?? d.coin ?? d.remainingCoins;
+      const rawDiamonds = d.diamonds;
+      const balanceUsd = Number(rawUsd);
+      const coins = Number(rawCoins);
+      const diamonds = Number(rawDiamonds);
+      if (rawUsd !== null && rawUsd !== undefined && rawUsd !== "" && Number.isFinite(balanceUsd)) out.balanceUsd = balanceUsd;
+      if (rawCoins !== null && rawCoins !== undefined && rawCoins !== "" && Number.isFinite(coins)) out.coins = coins;
+      if (rawDiamonds !== null && rawDiamonds !== undefined && rawDiamonds !== "" && Number.isFinite(diamonds)) out.diamonds = diamonds;
+      out.raw[path] = raw;
+      out.tried.push({ path, ok: true });
+    } catch (e: any) {
+      out.tried.push({ path, ok: false, detail: e?.message ?? String(e) });
+    }
+  }
+  return out;
+}
+
+import { describe, readEnvelope } from "./parse";
+
+/* ───────── live price table ───────── */
+
+export interface PriceTable {
+  /** Cheap.dev's authoritative USD amounts, keyed by the public feature catalog. */
+  usdPrices?: Record<string, number>;
+  /** Billing units in the public catalog, e.g. per_use or per_second. */
+  units?: Record<string, string>;
+  packages?: any;
+  version?: string;
+  fetchedAt: number;
+  expiresAt?: number;
+  /** The parsed payload, kept so the price-list modal can show it when nothing matches. */
+  raw?: any;
+}
+
+let priceCache: Promise<PriceTable> | null = null;
+
+/**
+ * Read Cheap.dev's current public USD price catalogue (GET /dev/pricing).
+ * Read-only — it does not create tasks, presign uploads or spend the USD balance. The payload
+ * shape has varied between `data.prices`, a nested map and a flat map of records, so
+ * every candidate location is flattened rather than assumed.
+ */
+const LS_PRICES = "a2e-flow:prices";
+const PRICE_TTL_FALLBACK_MS = 5 * 60 * 1000; // use a short cache when the origin omits cache headers
+/**
+ * Bumped whenever the shape we store or how we read it changes. Old credit-only caches
+ * must not satisfy the USD catalog reader.
+ */
+const PRICE_CACHE_VERSION = 6;
+
+function readCachedPrices(): PriceTable | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_PRICES) || "null");
+    if (!raw?.usdPrices || !raw?.units || !raw?.fetchedAt) return null;
+    if (raw.v !== PRICE_CACHE_VERSION) return null;
+    const expiresAt = Number(raw.expiresAt ?? (Number(raw.fetchedAt) + PRICE_TTL_FALLBACK_MS));
+    if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) return null;
+    return raw as PriceTable;
+  } catch {
+    return null;
+  }
+}
+
+export function featurePricing(force = false): Promise<PriceTable> {
+  if (!force) {
+    const cached = readCachedPrices();
+    if (cached) {
+      priceCache = Promise.resolve(cached);
+      return priceCache;
+    }
+    priceCache = null;
+  }
+  if (!priceCache || force) {
+    priceCache = (async () => {
+      const response = await fetch("https://cheap.dev/dev/pricing", { headers: { Accept: "application/json" }, cache: force ? "reload" : "default" });
+      if (!response.ok) throw new Error(`Cheap.dev pricing catalog failed (${response.status}).`);
+      const maxAge = /(?:^|,)\s*max-age=(\d+)/i.exec(response.headers.get("cache-control") ?? "");
+      const expiresAt = Date.now() + (maxAge ? Number(maxAge[1]) * 1000 : PRICE_TTL_FALLBACK_MS);
+      const raw = await response.json();
+      const env = readEnvelope<any>(raw);
+      const d = env.data ?? {};
+      const catalog = d.prices ?? {};
+      const usdPrices: Record<string, number> = {};
+      const units: Record<string, string> = {};
+      for (const [feature, value] of Object.entries(catalog)) {
+        const rawUsd = (value as any)?.usd ?? (value as any)?.usd_price ?? (value as any)?.usdPrice ?? (value as any)?.price_usd;
+        const amount = typeof rawUsd === "string" && rawUsd.trim() ? Number(rawUsd) : rawUsd;
+        const unit = typeof (value as any)?.unit === "string" ? (value as any).unit : undefined;
+        if (unit) units[feature] = unit;
+        if (rawUsd !== null && rawUsd !== undefined && typeof amount === "number" && Number.isFinite(amount) && unit?.toLowerCase() !== "multiplier") usdPrices[feature] = amount;
+      }
+      if (!Object.keys(usdPrices).length) {
+        throw new Error(`Cheap.dev pricing catalog did not include numeric USD prices (got ${describe(env.ok ? d : raw)}).`);
+      }
+      const table = { usdPrices, units, version: d.version, fetchedAt: Date.now(), expiresAt, raw };
+      // Persist only the live USD amount and its denomination; never cache a credits table as estimate data.
+      try { localStorage.setItem(LS_PRICES, JSON.stringify({ v: PRICE_CACHE_VERSION, usdPrices, units, version: table.version, fetchedAt: table.fetchedAt, expiresAt })); } catch { /* quota */ }
+      return table;
+    })().catch((e) => {
+      priceCache = null;
+      throw e;
+    });
+  }
+  return priceCache;
+}
+
+// ---------- media probing (browser side) ----------
+export function probeDuration(url: string): Promise<number> {
+  return new Promise((resolve) => {
+    const el = document.createElement("video");
+    el.preload = "metadata";
+    const done = (v: number) => {
+      el.removeAttribute("src");
+      resolve(v);
+    };
+    el.onloadedmetadata = () => done(Number.isFinite(el.duration) ? el.duration : 0);
+    el.onerror = () => done(0);
+    setTimeout(() => done(0), 8000);
+    el.src = url;
+  });
+}
+
+/** Audio files expose their length on an `<audio>` element, not a `<video>` one. */
+export function probeAudioSeconds(url: string): Promise<number> {
+  return new Promise((resolve) => {
+    const el = document.createElement("audio");
+    el.preload = "metadata";
+    const done = (v: number) => {
+      el.removeAttribute("src");
+      resolve(v);
+    };
+    el.onloadedmetadata = () => done(Number.isFinite(el.duration) ? el.duration : 0);
+    el.onerror = () => done(0);
+    setTimeout(() => done(0), 8000);
+    el.src = url;
+  });
+}
+
+export function probeImage(url: string): Promise<{ w: number; h: number }> {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => resolve({ w: im.naturalWidth, h: im.naturalHeight });
+    im.onerror = () => resolve({ w: 1024, h: 1024 });
+    setTimeout(() => resolve({ w: 1024, h: 1024 }), 8000);
+    im.src = url;
+  });
+}
+
+const VIDEO_EXT = /\.(mp4|mov|webm|mkv|avi|m4v)(\?|#|$)/i;
+const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|flac)(\?|#|$)/i;
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp|svg|avif)(\?|#|$)/i;
+export const guessType = (url: string, fallback: "image" | "video" | "audio" = "image"): "image" | "video" | "audio" =>
+  VIDEO_EXT.test(url) ? "video" : AUDIO_EXT.test(url) ? "audio" : IMAGE_EXT.test(url) ? "image" : fallback;
+export const looksLikeMedia = (s: string) =>
+  /^https?:\/\//i.test(s) && (VIDEO_EXT.test(s) || AUDIO_EXT.test(s) || IMAGE_EXT.test(s));

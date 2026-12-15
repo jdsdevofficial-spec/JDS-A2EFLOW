@@ -1,0 +1,299 @@
+export type UsdBillingUnit =
+  | "per_image"
+  | "per_output"
+  | "per_use"
+  | "per_request"
+  | "per_generation"
+  | "per_video"
+  | "per_second"
+  | "per_minute";
+
+export interface UsdCatalogEstimate {
+  totalUsd: number;
+  unitUsd: number;
+  unit: UsdBillingUnit;
+  unitCount: number;
+  key: string;
+}
+
+/**
+ * Compatible task responses report legacy coins in cents (e.g. A2E Video's $0.03/s × 5s =
+ * 15 coins = $0.15): 100 coins = $1 USD. This converts reported charges only; estimates still
+ * come from the live USD catalog below.
+ */
+export const GATEWAY_COINS_PER_USD = 100;
+export const gatewayCoinsToUsd = (coins: number): number => coins / GATEWAY_COINS_PER_USD;
+
+const slug = (value: unknown) => String(value ?? "").toLowerCase()
+  .replace(/([a-z])([0-9])/g, "$1_$2")
+  .replace(/([0-9])([a-z])/g, "$1_$2")
+  .replace(/[^a-z0-9]+/g, "_")
+  .replace(/^_+|_+$/g, "");
+
+const n = (value: unknown): number | undefined => {
+  const valueNumber = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(valueNumber) && valueNumber >= 0 ? valueNumber : undefined;
+};
+
+const countOf = (body: Record<string, any>) => Math.max(1, Math.min(99, Math.round(n(body.number_of_images ?? body.max_images ?? body.n) ?? 1)));
+const durationOf = (body: Record<string, any>) => n(body.duration ?? body.parameters?.duration ?? body.video_time ?? body.video_time_ext ?? body.audio_duration);
+
+const UNIT_ALIASES: Record<string, UsdBillingUnit> = {
+  per_image: "per_image", image: "per_image", per_output: "per_output", output: "per_output",
+  per_use: "per_use", use: "per_use", per_request: "per_request", request: "per_request",
+  per_generation: "per_generation", generation: "per_generation", per_video: "per_video", video: "per_video",
+  per_second: "per_second", per_sec: "per_second", second: "per_second", sec: "per_second",
+  per_second_factor: "per_second", second_factor: "per_second",
+  per_minute: "per_minute", per_min: "per_minute", minute: "per_minute", min: "per_minute",
+};
+
+function unitOf(raw: unknown): UsdBillingUnit | null {
+  const normalized = slug(raw).replace(/^per_/, "per_");
+  return UNIT_ALIASES[normalized] ?? null;
+}
+
+const token = (value: unknown) => String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+const resolutionOf = (body: Record<string, any>) => token(body.image_size ?? body.resolution ?? body.parameters?.resolution ?? body.quality_mode ?? body.mediakit_resolution);
+
+/**
+ * Exact operation + request-variant joins to Cheap.dev's public feature keys. The key names and
+ * conditions are reconciled against the supplied OpenAPI and pricing export. Unknown or composite
+ * cases return null instead of falling back to a fuzzy family-name match.
+ */
+function exactCatalogKey(endpoint: string, body: Record<string, any>): string | null {
+  const res = resolutionOf(body);
+  const duration = String(body.duration ?? body.video_time ?? body.video_time_ext ?? "");
+  const model = String(body.model ?? body.model_version ?? body.model_type ?? "");
+  const withInput = Boolean(
+    (Array.isArray(body.input_images) && body.input_images.length) || body.image_url || body.first_frame_url ||
+    body.last_frame_url || body.reference_image_urls?.length || body.reference_video_urls?.length ||
+    body.keyframes?.length,
+  );
+
+  if (endpoint === "/v1/thinkSound/start") return "thinksound";
+  if (endpoint === "/v1/userNanoBanana/start") {
+    const size = String(body.image_size ?? "").trim().toLowerCase();
+    // Search is a separate catalog charge and cannot safely be combined with the base row here.
+    if (body.google_search) return null;
+    if (model === "nano-banana-3" && ["1k", "2k", "4k", "8k"].includes(size)) return `nano_banana_3_${size}`;
+    if (model === "nano-banana-2-1" && ["1k", "2k", "4k"].includes(size)) return `nano_banana_2_1_${size}`;
+    if (model === "nano-banana-2" && ["1k", "2k", "4k"].includes(size)) return `nano_banana_2_${size}`;
+    if (model === "nano-banana-pro" && ["1k", "2k", "4k"].includes(size)) return `nano_banana_pro_${size}`;
+    if (model === "nano-banana-2-lite") return "nano_banana_flash_lite_1k";
+    if (model === "nano-banana") return "nano_banana";
+    // No distinct feature key for the layer-decomposition operation.
+    return null;
+  }
+  if (endpoint === "/v1/userText2Image/start") {
+    if (body.model_type === "a2e-v3") return ({ "1080p": "text2image_a2e_v3_1080p", "2k": "text2image_a2e_v3_2k", "4k": "text2image_a2e_v3_4k" } as Record<string, string>)[res] ?? null;
+    if (body.model_type === "a2e") return ({ "1k": "text2image_a2e_1k", "1080p": "text2image_a2e_1080p", "2k": "text2image_a2e_2k" } as Record<string, string>)[res] ?? null;
+    if (body.model_type === "zimage") return "text2image_zimage";
+    if (body.model_type === "seedream") {
+      const inputs = Array.isArray(body.input_images) ? body.input_images.length : 0;
+      if (body.layer_decomposition_options) return null; // Layer billing uses a max-layer bound, not the normal per-use row.
+      if (body.model_version === "5.0-pro") {
+        if (inputs > 1) return null; // Extra references have a separate per-reference catalog row.
+        return ({ "1k": "text2image_seedream_5_pro_1k", "2k": "text2image_seedream_5_pro_2k" } as Record<string, string>)[res] ?? null;
+      }
+      if (body.model_version === "5.5") {
+        if (inputs) return null; // The input-image surcharge is a separate catalog feature.
+        return res === "2k" ? "text2image_seedream_5_5_2k" : ["1k", "1.5k"].includes(res) ? "text2image_seedream_5_5_standard" : null;
+      }
+    }
+    return null;
+  }
+  if (endpoint === "/v1/userGptImage/start") {
+    if (model === "gpt-image-1.5") return body.quality === "high" ? "gpt_image_high" : body.quality === "medium" ? "gpt_image_medium" : null;
+    const version = model.match(/^gpt-image-(2(?:\.5|\.6)?)(?:-(flare|sunburst|economy))?$/);
+    if (!version) return null;
+    if (version[1] === "2.6" && Array.isArray(body.input_images) && body.input_images.length > 1) return null; // Additional references have their own catalog row.
+    const v = version[1].replace(/\./g, "_");
+    const tier = version[2] ? `_${version[2]}` : "";
+    if (version[1] === "2") return `gpt_image_2_${res}`;
+    if (!tier || !["1k", "2k", "4k"].includes(res)) return null;
+    return `gpt_image_${v}${tier}_${res}`;
+  }
+  if (endpoint === "/v1/userWan26Image/start") return "wan26_image";
+  if (endpoint === "/v1/userWan27Image/start") return model === "wan2.7-image-pro" ? "wan27_image_pro" : model === "wan2.7-image" ? "wan27_image" : null;
+  if (endpoint === "/v1/userQwen2Image/start") {
+    if (model === "qwen-image-2.0") return "qwen2_image";
+    if (model === "qwen-image-2.0-pro") return "qwen2_image_pro";
+    if (model === "qwen-image-3.0") return "qwen3_image";
+    if (model === "qwen-image-3.0-pro") return `qwen3_image_pro_${res}`;
+    return null;
+  }
+  if (endpoint === "/v1/userFlux2/start") return model === "flux-2-pro" ? `flux2_${res}` : null;
+  if (endpoint === "/v1/userKlingImage/start") {
+    if (model === "kling-image-3.0") return "kling_image";
+    if (model !== "kling-image-4.0") return null;
+    if (body.output_type === "webpage") return `kling_image40_webpage_${res}`;
+    if (body.output_type === "ecommerce") return `kling_image40_ecommerce_${token(body.length)}_${res}`;
+    if (["single", "series"].includes(body.output_type)) return `kling_image40_${res}`;
+    return null;
+  }
+  if (endpoint === "/v1/seedance2Video/start") {
+    // Seedance 2.x's base output rates already price generated audio; the separate 2× audio
+    // multiplier belongs to the older /seedanceVideo route, not this 2.x endpoint. Reference audio
+    // and reference video still need separate/composite billing, so leave those unquoted.
+    if (body.audio_urls?.length) return null;
+    if (body.video_urls?.length) return null; // input-video duration is required for the combined billing unit
+    const v = String(body.model_version ?? "standard");
+    const tier = v === "standard" ? "std" : v;
+    const prefix = v === "2.5" ? "seedance25_video" : v === "2.5-flash" ? "seedance25_flash_video" : `seedance2_video_${tier}`;
+    return `${prefix}_${res}_per_sec`;
+  }
+  if (endpoint === "/v1/seedanceVideo/start") return body.generate_audio ? null : `seedance_video_${res}_per_sec`;
+  if (endpoint === "/v1/klingVideo/start") {
+    const v = String(body.version ?? "");
+    if (v === "4.0" || v === "4.0-flash") return `kling40_${v === "4.0-flash" ? "flash_" : ""}video_${res}${withInput ? "_with_input" : ""}_per_second`;
+    const quality = String(body.quality_mode ?? "std");
+    const sound = Boolean(body.sound);
+    if (body.mode === "motion-control") {
+      if (sound) return null; // No motion-control sound variant is listed in the USD catalog.
+      if (v === "3.0" && body.model_version !== "fast") return `kling30_motion_control_${quality}_per_second`;
+      if (v === "2.6") return `kling26_motion_control_${quality}_per_second`;
+      return null;
+    }
+    if (v === "3.0" && body.model_version === "fast") return `kling30_fast_${res}_per_second`;
+    if (v === "3.0") return quality === "4k" ? "kling30_video_4k_per_second" : `kling30_video_${quality}${sound ? "_sound" : ""}_per_second`;
+    if (v === "2.6") return `kling_video_${quality}${quality === "pro" && sound ? "_sound" : ""}_per_second`;
+    return null;
+  }
+  if (endpoint === "/v1/klingOmni/start") {
+    if (body.sound) return null;
+    return ({ std: "kling_omni_std_per_second", pro: "kling_omni_pro_per_second", "4k": "kling_omni_4k_per_second" } as Record<string, string>)[String(body.mode)] ?? null;
+  }
+  if (endpoint === "/v1/userWan30/start") {
+    const media = Array.isArray(body.input?.media) ? body.input.media : [];
+    if (media.some((item: any) => item?.type === "reference_video")) return null; // No distinct combined input/output USD feature is documented for this route.
+    const prime = String(body.model).endsWith("-prime") ? "_prime" : "";
+    return `wan30_video${prime}_${res}_per_sec`;
+  }
+  if (endpoint === "/v1/userWan25/start") {
+    if (model === "wan2.5-i2v-preview" && withInput) return `wan25_image2video_${res}_per_sec`;
+    if (model === "wan2.6-i2v" && withInput) return `wan26_image2video_${res}_per_sec`;
+    if (model === "wan2.6-i2v-flash" && withInput && !body.audio) return `wan26_flash_image2video_${res}_per_sec`;
+    // Wan 2.7 shares this endpoint with text, reference, edit and extend modes, but the export
+    // only has the image-to-video price family. Keep estimates to first-frame image requests.
+    if (model === "wan2.7-i2v" && ["first_frame", "first_last_frame"].includes(body.task_type) && withInput) return `wan27_image2video_${res}_per_sec`;
+    return null;
+  }
+  if (endpoint === "/v1/userWan26R2V/start") return null; // combined input/output duration needs the source-video duration
+  if (endpoint === "/v1/userWanSpicy/start") {
+    const family = model === "wan2.7-i2v-spicy" ? "wan_spicy_27" : model === "wan2.2-i2v-spicy" ? "wan_spicy_22" : "";
+    return family ? `${family}_${res}_per_sec` : null;
+  }
+  if (endpoint === "/v1/happyWanVideo/start") {
+    const media = Array.isArray(body.input?.media) ? body.input.media : [];
+    const taskType = body.parameters?.reference_task_type;
+    if (model !== "happy-wan" || taskType === "edit" || taskType === "extend" || media.some((item: any) => item?.type === "reference_video")) return null;
+    return `happywan_video_${res}_per_sec`;
+  }
+  if (endpoint === "/v1/userHappyhorseVideo/start") return body.model_version === "1.0" && body.mode === "i2v" ? `happyhorse_video_${res}_per_sec` : null;
+  if (endpoint === "/v1/veoVideo/start") return body.model === "veo3_fast" ? "veo_video_fast" : body.model === "veo3" ? "veo_video_quality" : null;
+  if (endpoint === "/v1/grokVideo/start") return body.model_version === "1.5" ? "grok_video_kie_v15_per_sec" : body.model_version === "legacy" ? "grok_video_kie_per_sec" : null;
+  if (endpoint === "/v1/hailuoVideo/start") return `hailuo_video_${token(body.model)}_${res}_${duration}s`;
+  if (endpoint === "/v1/minimaxH3Video/start") return res === "2k" ? "minimax_h3_2k_per_sec" : res === "768p" ? "minimax_h3_768p_per_sec" : null;
+  if (endpoint === "/v1/userImage2Video/start") {
+    // The live catalog has image-to-video base rates, not distinct text/reference/extend rows.
+    // V1 auto-audio is separately charged through ThinkSound; extensions and reference inputs have
+    // additional/combined billing that this USD table cannot safely reconstruct.
+    if (body.starting_video_url || body.generation_mode === "reference-to-video") return null;
+    const generationMode = String(body.generation_mode ?? "image-to-video");
+    if (!["image-to-video", "text-to-video"].includes(generationMode)) return null;
+    if (generationMode === "text-to-video") {
+      // The gateway bills A2E v2 text generations from the same per-second model-version rows:
+      // the live run's 5s/$0.15 charge confirms image2video_v2_base ($0.03/s), while v2 Flash
+      // uses the documented A2E base rate. V1 does not support text-to-video.
+      if (model === "a2e-v2") return "image2video_v2_base";
+      if (model === "a2e-v2-flash") return "image2video_base";
+      return null;
+    }
+    if (model === "a2e" && withInput && !body.auto_add_audio) return "image2video_base";
+    if (model === "a2e-v2" && withInput) return "image2video_v2_base";
+    if (model === "a2e-v2-flash" && withInput) return "image2video_base";
+    return null;
+  }
+  if (endpoint === "/v1/suno/start") {
+    if (body.operation === "generate" && body.input?.audio_urls?.length) return null; // Reference audio is a separate catalog feature.
+    const keys: Record<string, string> = {
+      generate: "suno_generate", lyrics: "suno_lyrics", boost_style: "suno_boost_style",
+      upload_cover: "suno_upload_cover", upload_extend: "suno_upload_extend",
+    };
+    return keys[String(body.operation)] ?? null;
+  }
+  if (endpoint === "/v1/userCaptionRemoval/start") return "caption_removal_per_second";
+  // Both routes price the probed audio duration; the node's fallback duration is not the actual
+  // billing duration, so do not turn it into a misleading USD estimate.
+  if (endpoint === "/v1/talkingPhoto/start" || endpoint === "/v1/talkingVideo/start") return null;
+  if (endpoint === "/v1/productAvatar/start") return "image_product";
+  return null;
+}
+
+/**
+ * Match a model request to a uniquely identified row in Cheap.dev's live USD catalog.
+ * Ambiguous and heuristic-only matches deliberately return no estimate rather than
+ * borrowing another model's rate. Catalog prices are always USD; legacy credits are
+ * never converted or presented as dollars.
+ */
+export function estimateFromUsdCatalog(
+  usdPrices: Record<string, number>,
+  units: Record<string, string>,
+  model: { id: string; name?: string; endpoint: string },
+  body: Record<string, any>,
+): UsdCatalogEstimate | null {
+  const key = exactCatalogKey(model.endpoint, body);
+  if (!key) return null;
+  const price = n(usdPrices[key]);
+  const unit = unitOf(units[key]);
+  if (price === undefined || !unit) return null;
+  const duration = durationOf(body);
+
+  const count = countOf(body);
+  let unitCount: number;
+  switch (unit) {
+    case "per_image":
+    case "per_output":
+    case "per_video":
+      unitCount = count;
+      break;
+    case "per_second":
+      if (duration == null || duration <= 0) return null;
+      unitCount = duration * count;
+      break;
+    case "per_minute":
+      if (duration == null || duration <= 0) return null;
+      unitCount = (duration / 60) * count;
+      break;
+    default:
+      unitCount = 1;
+  }
+
+  return {
+    totalUsd: price * unitCount,
+    unitUsd: price,
+    unit: unit,
+    unitCount,
+    key: key,
+  };
+}
+
+export function formatUsd(amount: number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  }).format(amount);
+}
+
+export function usdEstimateBasis(estimate: UsdCatalogEstimate): string {
+  const unitLabel: Record<UsdBillingUnit, string> = {
+    per_image: "image", per_output: "output", per_use: "use", per_request: "request",
+    per_generation: "generation", per_video: "video", per_second: "second", per_minute: "minute",
+  };
+  const count = estimate.unit === "per_second" || estimate.unit === "per_minute"
+    ? `${estimate.unitCount} ${unitLabel[estimate.unit]}${estimate.unitCount === 1 ? "" : "s"}`
+    : `${estimate.unitCount} ${unitLabel[estimate.unit]}${estimate.unitCount === 1 ? "" : "s"}`;
+  return `${formatUsd(estimate.unitUsd)} / ${unitLabel[estimate.unit]} × ${count} · live catalog`;
+}

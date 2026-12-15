@@ -1,0 +1,157 @@
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useEffect, useId, useRef } from "react";
+import { X } from "lucide-react";
+
+export const cx = (...a: any[]) => a.filter(Boolean).join(" ");
+
+export function Btn({ variant = "ghost", size = "md", className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "ghost" | "subtle" | "danger"; size?: "sm" | "md" }) {
+  return (
+    <button
+      {...p}
+      className={cx(
+        "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition select-none disabled:opacity-40 disabled:pointer-events-none",
+        size === "sm" ? "h-7 px-2 text-[11px]" : "h-8 px-3 text-xs",
+        variant === "primary" && "bg-accent text-white hover:brightness-110 shadow-[0_4px_18px_-4px_var(--c-accent)]",
+        variant === "ghost" && "text-mute hover:text-ink hover:bg-panel2",
+        variant === "subtle" && "bg-panel2 text-ink border border-line hover:border-mute/50",
+        variant === "danger" && "text-red-400 hover:bg-red-500/10",
+        className,
+      )}
+    />
+  );
+}
+
+export function IconBtn({ className, active, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }) {
+  return (
+    <button
+      {...p}
+      className={cx(
+        "nodrag grid h-7 w-7 place-items-center rounded-lg text-mute transition hover:bg-panel2 hover:text-ink disabled:opacity-30 disabled:pointer-events-none",
+        active && "bg-panel2 text-ink",
+        className,
+      )}
+    />
+  );
+}
+
+export function Switch({ on, onChange, color, disabled }: { on: boolean; onChange: (v: boolean) => void; color?: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      disabled={disabled}
+      onClick={() => !disabled && onChange(!on)}
+      className={cx("nodrag relative h-[18px] w-8 shrink-0 rounded-full border border-line transition", disabled && "cursor-not-allowed opacity-50")}
+      style={{ background: on ? color ?? "var(--c-accent)" : "var(--c-field)" }}
+    >
+      <span className={cx("absolute top-[2px] h-3 w-3 rounded-full bg-white shadow transition-all", on ? "left-[16px]" : "left-[2px] opacity-70")} />
+    </button>
+  );
+}
+
+export function Modal({ title, onClose, children, width = 520 }: { title: string; onClose: () => void; children: ReactNode; width?: number }) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
+  // Latest-callback ref: callers pass inline lambdas, and the open-effect must
+  // run exactly once — re-running it would re-focus the panel on every parent
+  // render (focus theft) and re-churn the focus-restore bookkeeping.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    panel?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab" || !panel) return;
+      // Focus trap: Tab cycles inside the dialog; a modal that lets focus
+      // wander behind it is unusable with a keyboard or screen reader.
+      const focusables = Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === panel)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      } else if (active === panel) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      // Give focus back to whatever opened the dialog.
+      previouslyFocused?.focus?.();
+    };
+  }, []);
+
+  return (
+    <div className="fixed inset-0 z-[100] grid place-items-center bg-black/60 p-4 backdrop-blur-sm" onMouseDown={onClose}>
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="a2e-pop max-h-[88vh] w-full overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl outline-none"
+        style={{ maxWidth: width }}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+          <h2 id={titleId} className="text-sm font-semibold">{title}</h2>
+          <IconBtn onClick={onClose} aria-label="Close dialog"><X size={15} /></IconBtn>
+        </div>
+        <div className="max-h-[calc(88vh-52px)] overflow-y-auto">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+export function Label({ children }: { children: ReactNode }) {
+  return <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-mute">{children}</div>;
+}
+
+export const Kbd = ({ children }: { children: ReactNode }) => (
+  <kbd className="rounded border border-line bg-panel2 px-1.5 py-0.5 font-mono text-[10px] text-mute">{children}</kbd>
+);
+
+export const SWATCHES = ["#8b5cf6", "#6366f1", "#3b82f6", "#38bdf8", "#14b8a6", "#10b981", "#84cc16", "#f59e0b", "#f97316", "#ef4444", "#ec4899", "#64748b"];
+
+export function Swatches({ value, onChange }: { value?: string; onChange: (c: string) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {SWATCHES.map((c) => (
+        <button
+          key={c}
+          onClick={() => onChange(c)}
+          className={cx("h-5 w-5 rounded-full border-2 transition hover:scale-110", value?.toLowerCase() === c ? "border-ink" : "border-transparent")}
+          style={{ background: c }}
+          title={c}
+        />
+      ))}
+      <label className="relative grid h-5 w-5 cursor-pointer place-items-center rounded-full border border-dashed border-mute text-[10px] text-mute" title="Custom color">
+        +
+        <input type="color" value={value || "#8b5cf6"} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" />
+      </label>
+    </div>
+  );
+}

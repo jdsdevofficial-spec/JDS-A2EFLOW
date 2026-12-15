@@ -1,0 +1,627 @@
+import { useEffect, useMemo, useState } from "react";
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ChevronsRight, Copy, CopyPlus, ExternalLink, RotateCcw, Trash2 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
+import { ContactLinks } from "./ContactLinks";
+import { defaultSettings, feedsPreview, imageSeat, imageSeatWhy, inPorts, nodeGroup, nodeLabel, outTypes, portMaxFor, useStore } from "../lib/store";
+import { getDef, normalizeParams, portMin } from "../lib/registry";
+import { auth, buildApiCurl } from "../lib/api";
+import { buildRequest, decideApproval, rerunFrom, rerunNode, runNodes } from "../lib/engine";
+import type { TextContribution } from "../lib/build";
+import { Btn, IconBtn, Kbd, Label, Switch, Swatches, cx } from "./ui";
+import { ResultView } from "./MediaView";
+import { DownloadsView } from "./DownloadsPanel";
+import { KIND_COLORS } from "../lib/store";
+import { previewSound } from "../lib/sound";
+import { exactModelName } from "../lib/modelName";
+
+const TABS = [["inspect", "Inspector"], ["canvas", "Settings"], ["downloads", "Downloads"], ["log", "Log"]] as const;
+
+export function RightPanel() {
+  const panel = useStore((s) => s.panel);
+  if (!panel.open) return null;
+  return (
+    <aside className="flex h-full w-[318px] shrink-0 flex-col border-l border-line bg-panel">
+      <div className="flex gap-1 border-b border-line p-2">
+        {TABS.map(([k, label]) => (
+          <button key={k} onClick={() => useStore.getState().setPanel({ tab: k })} className={cx("h-7 flex-1 rounded-lg text-xs font-medium transition", panel.tab === k ? "bg-panel2 text-ink" : "text-mute hover:text-ink")}>{label}</button>
+        ))}
+      </div>
+      <div className="flex-1 overflow-y-auto">
+        {panel.tab === "inspect" && <Inspector />}
+        {panel.tab === "canvas" && <CanvasSettings />}
+        {panel.tab === "downloads" && <DownloadsView />}
+        {panel.tab === "log" && <LogView />}
+      </div>
+      <div className="border-t border-line px-3 py-2 text-[11px]">
+        <ContactLinks />
+      </div>
+    </aside>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 py-1.5">
+      <span className="text-xs text-mute">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function Seg<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <div className="flex rounded-lg border border-line bg-field p-0.5">
+      {options.map(([v, l]) => (
+        <button key={v} onClick={() => onChange(v)} className={cx("h-6 rounded-md px-2 text-[11px] font-medium transition", value === v ? "bg-accent text-white" : "text-mute hover:text-ink")}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Cheap.dev's wallet overview. The app does not infer account entitlements or plans.
+ */
+function AccountNotes() {
+  const [acct, setAcct] = useState<{ busy: boolean; balanceUsd?: number; note?: string }>({ busy: false });
+  const checkAccount = async () => {
+    setAcct({ busy: true });
+    const requestedKey = auth.apiKey;
+    const requestedBase = auth.baseUrl;
+    try {
+      const { probeAccount, saveAccountBalanceCache } = await import("../lib/api");
+      const r = await probeAccount();
+      if (auth.apiKey !== requestedKey || auth.baseUrl !== requestedBase) { setAcct({ busy: false }); return; }
+      saveAccountBalanceCache(r);
+      setAcct({
+        busy: false,
+        balanceUsd: r.balanceUsd,
+        note: r.balanceUsd == null ? (r.tried[0]?.detail ?? "Cheap.dev did not report a USD balance for this token.") : undefined,
+      });
+    } catch (e: any) {
+      setAcct({ busy: false, note: e?.message ?? String(e) });
+    }
+  };
+  return (
+    <section>
+      <Label>Your Cheap.dev balance</Label>
+      <p className="mt-1 text-[9px] leading-snug text-mute">Generation is billed from your Cheap.dev prepaid USD balance.</p>
+      <div className="mt-1 flex items-center gap-1.5">
+        <button className="rounded-md border border-line px-1.5 py-0.5 text-[10px] text-mute hover:text-ink" onClick={() => void checkAccount()} disabled={acct.busy}>
+          {acct.busy ? "Checking…" : "Check balance"}
+        </button>
+        {acct.balanceUsd != null && <span className="font-mono text-[10px] text-ink">${acct.balanceUsd.toFixed(2)} USD</span>}
+        {acct.note && <span className="truncate text-[10px] text-amber-300" title={acct.note}>{acct.note}</span>}
+      </div>
+      <a href="https://cheap.dev/pricing" target="_blank" rel="noreferrer" className="mt-2 inline-block text-[10px] text-mute underline hover:text-ink">Manage balance and pricing ↗</a>
+    </section>
+  );
+}
+
+function CanvasSettings() {
+  const s = useStore((st) => st.settings);
+  const set = useStore((st) => st.setSettings);
+  return (
+    <div className="space-y-5 p-4">
+      <AccountNotes />
+      <section>
+        <Label>Appearance</Label>
+        <Row label="Theme"><Seg value={s.theme} options={[["dark", "Dark"], ["light", "Light"]]} onChange={(v) => set({ theme: v })} /></Row>
+        <div className="py-1.5">
+          <div className="mb-2 text-xs text-mute">Accent color</div>
+          <Swatches value={s.accent} onChange={(c) => set({ accent: c })} />
+        </div>
+        <Row label="Compact nodes (hide hints)"><Switch on={s.compact} onChange={(v) => set({ compact: v })} /></Row>
+        <Row label="Show port hints"><Switch on={s.showHints} onChange={(v) => set({ showHints: v })} /></Row>
+        <Row label="Notification sounds"><Switch on={!!s.sound} onChange={(v) => set({ sound: v })} /></Row>
+        {s.sound && (
+          <div className="space-y-1.5 rounded-lg border border-line bg-field px-2.5 py-2">
+            <Row label="Sound">
+              <Seg
+                value={s.soundStyle ?? "chime"}
+                options={[["subtle", "Subtle"], ["chime", "Chime"]]}
+                onChange={(v) => { set({ soundStyle: v }); previewSound("workflow", v); }}
+              />
+            </Row>
+            <Row label="On every node, not just the run">
+              <Switch on={!!s.soundOnNode} onChange={(v) => set({ soundOnNode: v })} />
+            </Row>
+            <button
+              className="mt-0.5 w-full rounded-md border border-line px-2 py-1 text-[10px] text-mute transition hover:text-ink"
+              onClick={() => previewSound("workflow", s.soundStyle ?? "chime")}
+            >
+              Play a preview
+            </button>
+            <p className="text-[10px] leading-relaxed text-mute">
+              Plays when a run finishes so you can leave the tab. Generated in the browser — no audio file, nothing
+              downloaded, and nothing leaves this machine.
+            </p>
+          </div>
+        )}
+        <div className="py-1.5">
+          <div className="mb-1 flex justify-between text-xs text-mute"><span>Default node width</span><span className="font-mono text-ink">{s.nodeWidth}px</span></div>
+          <input type="range" className="a2e-range w-full" min={280} max={560} step={10} value={s.nodeWidth} onChange={(e) => set({ nodeWidth: Number(e.target.value) })} />
+        </div>
+      </section>
+      <section>
+        <Label>Background & grid</Label>
+        <Row label="Pattern"><Seg value={s.background} options={[["dots", "Dots"], ["lines", "Lines"], ["cross", "Cross"], ["none", "None"]]} onChange={(v) => set({ background: v })} /></Row>
+        <div className="py-1.5">
+          <div className="mb-1 flex justify-between text-xs text-mute"><span>Grid size</span><span className="font-mono text-ink">{s.gridSize}px</span></div>
+          <input type="range" className="a2e-range w-full" min={8} max={64} step={2} value={s.gridSize} onChange={(e) => set({ gridSize: Number(e.target.value) })} />
+        </div>
+        <Row label="Snap to grid"><Switch on={s.snap} onChange={(v) => set({ snap: v })} /></Row>
+        <Row label="Minimap"><Switch on={s.minimap} onChange={(v) => set({ minimap: v })} /></Row>
+        <Row label="Zoom controls"><Switch on={s.controls} onChange={(v) => set({ controls: v })} /></Row>
+      </section>
+      <section>
+        <Label>Connections</Label>
+        <div className="py-1.5">
+          <div className="mb-2 text-xs text-mute">Line style</div>
+          <Seg value={s.edgeType} options={[["default", "Curve"], ["smoothstep", "Smooth"], ["step", "Step"], ["straight", "Line"]]} onChange={(v) => set({ edgeType: v })} />
+        </div>
+        <div className="py-1.5">
+          <div className="mb-1 flex justify-between text-xs text-mute"><span>Thickness</span><span className="font-mono text-ink">{s.edgeWidth}px</span></div>
+          <input type="range" className="a2e-range w-full" min={1} max={6} step={0.5} value={s.edgeWidth} onChange={(e) => set({ edgeWidth: Number(e.target.value) })} />
+        </div>
+        <Row label="Color by media type"><Switch on={s.edgeColorByType} onChange={(v) => set({ edgeColorByType: v })} /></Row>
+        <Row label="Color by group frame"><Switch on={!!s.edgeColorByGroup} onChange={(v) => set({ edgeColorByGroup: v })} /></Row>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-1 text-[9px] text-mute" title="Wire color legend — wires carry the media type they transport">
+          <span className="flex items-center gap-1"><i className="h-0.5 w-4 rounded" style={{ background: "#34d399" }} /> image</span>
+          <span className="flex items-center gap-1"><i className="h-0.5 w-4 rounded" style={{ background: "#a78bfa" }} /> video</span>
+          <span className="flex items-center gap-1"><i className="h-0.5 w-4 rounded" style={{ background: "#f472b6" }} /> audio</span>
+          <span className="flex items-center gap-1"><i className="h-0.5 w-4 rounded" style={{ background: "#94a3b8" }} /> text</span>
+          <span>— gray dashes: nothing carried yet</span>
+        </div>
+        {s.edgeColorByGroup && (
+          <p className="px-1.5 text-[10px] leading-snug text-mute">
+            Each connection takes the colour of the group frame it arrives in, so one output feeding
+            two groups shows two colours. Lines landing outside any frame keep the media-type colour.
+          </p>
+        )}
+        <Row label="Always animate"><Switch on={s.edgeAnimated} onChange={(v) => set({ edgeAnimated: v })} /></Row>
+        <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-mute">
+          {([["text", "#94a3b8"], ["image", "#34d399"], ["video", "#a78bfa"], ["audio", "#f472b6"]] as const).map(([k, c]) => (
+            <span key={k} className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: c }} />{k}</span>
+          ))}
+        </div>
+      </section>
+      <Btn variant="subtle" className="w-full" onClick={() => set(defaultSettings)}>Reset canvas settings</Btn>
+      <button
+        className="flex w-full items-center justify-between rounded-lg border border-line px-2.5 py-2 text-[11px] text-mute hover:text-ink"
+        onClick={() => useStore.getState().set({ modal: "shortcuts" })}
+      >
+        <span>Keyboard shortcuts</span>
+        <Kbd>?</Kbd>
+      </button>
+    </div>
+  );
+}
+
+function LogView() {
+  const log = useStore((s) => s.log);
+  return (
+    <div className="p-3">
+      {log.length === 0 && <div className="py-10 text-center text-xs text-mute">Run a node to see requests and results here.</div>}
+      <div className="space-y-1.5">
+        {[...log].reverse().map((l, i) => (
+          <div key={i} className="rounded-lg border border-line bg-field px-2.5 py-1.5 text-[11px]">
+            <div className="flex items-center gap-1.5">
+              <i className={cx("h-1.5 w-1.5 rounded-full", l.level === "ok" ? "bg-emerald-400" : l.level === "err" ? "bg-red-400" : "bg-sky-400")} />
+              <span className="font-semibold">{l.node}</span>
+              <span className="ml-auto font-mono text-[10px] text-mute">{new Date(l.t).toLocaleTimeString()}</span>
+            </div>
+            <div className={cx("mt-0.5 break-words", l.level === "err" ? "text-red-300" : "text-mute")}>{l.msg}</div>
+          </div>
+        ))}
+      </div>
+      {log.length > 0 && <Btn className="mt-3 w-full" onClick={() => useStore.getState().set({ log: [] })}>Clear log</Btn>}
+    </div>
+  );
+}
+
+function Inspector() {
+  const sel = useStore(useShallow((s) => s.nodes.filter((n) => n.selected).map((n) => n.id)));
+  const S = useStore.getState;
+  if (sel.length === 0) {
+    return (
+      <div className="space-y-3 p-4 text-xs text-mute">
+        <div className="text-[10px] font-semibold uppercase tracking-wider">Quick start</div>
+        {[
+          { n: "1", t: "Add your Cheap.dev API token", b: "Powers every model on the canvas.", action: true },
+          { n: "2", t: "Drag a Prompt + a model from the library", b: "Left panel — click a row to add it." },
+          { n: "3", t: "Wire them together", b: "Drag a wire, or use the + Nodes toggles on any input." },
+          { n: "4", t: "Press Run", b: "Scope and cost are shown before anything is spent." },
+        ].map((s) => (
+          <div key={s.n} className="flex gap-2.5 rounded-lg border border-line bg-panel2/50 p-2.5">
+            <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-field text-[10px] font-semibold text-ink">{s.n}</span>
+            <div>
+              <div className="text-ink">{s.t}</div>
+              <div className="text-[10px] leading-relaxed">{s.b}</div>
+              {s.action && (
+                <button
+                  className="mt-1 rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink hover:bg-field"
+                  onClick={() => S().set({ modal: "key" })}
+                >
+                  Add API key →
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+        <p className="text-[10px] leading-relaxed">
+          Select any node to customize its title, color and size, preview the exact API request, and see results.
+        </p>
+      </div>
+    );
+  }
+  if (sel.length > 1) {
+    const al = [
+      ["left", AlignStartVertical, "Align left"], ["cx", AlignCenterVertical, "Center horizontally"], ["right", AlignEndVertical, "Align right"],
+      ["top", AlignStartHorizontal, "Align top"], ["cy", AlignCenterHorizontal, "Center vertically"], ["bottom", AlignEndHorizontal, "Align bottom"],
+      ["dx", AlignHorizontalDistributeCenter, "Distribute horizontally"], ["dy", AlignVerticalDistributeCenter, "Distribute vertically"],
+    ] as const;
+    return (
+      <div className="space-y-4 p-4">
+        <div className="text-sm font-semibold">{sel.length} nodes selected</div>
+        {(() => {
+          const modelIds = sel.filter((id) => S().nodes.find((node) => node.id === id)?.type === "model");
+          const failedIds = modelIds.filter((id) => S().runtime[id]?.status === "error");
+          return modelIds.length > 1 ? (
+            <div className="space-y-2 rounded-lg border border-line bg-panel2/50 p-2.5">
+              <div className="text-[10px] leading-relaxed text-mute">Run the selected model variants together from their current inputs, then compare outputs side by side.</div>
+              <div className="flex gap-2">
+                <Btn variant="primary" className="flex-1" onClick={() => void runNodes(modelIds, false, modelIds)}>Run fan-out</Btn>
+                <Btn variant="subtle" className="flex-1" onClick={() => S().set({ modal: "compare" })}>Compare results</Btn>
+              </div>
+              {failedIds.length > 0 && (
+                <Btn variant="subtle" className="w-full" onClick={() => void runNodes(failedIds, false, failedIds)} title="Retry only failed selected items; successful upstream results are reused.">
+                  <RotateCcw size={12} /> Retry {failedIds.length} failed item{failedIds.length === 1 ? "" : "s"}
+                </Btn>
+              )}
+            </div>
+          ) : null;
+        })()}
+        <Btn variant="subtle" className="w-full" onClick={() => S().set({ modal: "save-subflow" })}>Save selected nodes as reusable subworkflow</Btn>
+        <div>
+          <Label>Align & distribute</Label>
+          <div className="flex flex-wrap gap-1">
+            {al.map(([m, Icon, t]) => <IconBtn key={m} className="border border-line" onClick={() => S().align(m)} title={t}><Icon size={14} /></IconBtn>)}
+          </div>
+        </div>
+        <div>
+          <Label>Color all</Label>
+          <Swatches onChange={(c) => sel.forEach((id) => S().updateData(id, { color: c }, "color-multi"))} />
+        </div>
+        <div className="flex gap-2">
+          <Btn variant="subtle" className="flex-1" onClick={() => S().duplicate()}><CopyPlus size={13} /> Duplicate</Btn>
+          <Btn variant="danger" className="flex-1" onClick={() => S().deleteSelected()}><Trash2 size={13} /> Delete</Btn>
+        </div>
+      </div>
+    );
+  }
+  return <NodeInspector id={sel[0]} />;
+}
+
+/**
+ * Every node this image could feed — video models, other image models, tools, Preview nodes — grouped,
+ * with a switch on each.
+ *
+ * Wiring one image into several video nodes is fiddly by mouse — leave the handle, cross the canvas,
+ * hit a small target, repeat — and the button that replaced it in one press was worse in a different
+ * way: it decided for the user. A list shows what is available and lets them pick, which matters
+ * because "all video nodes" is rarely what anybody wants: some of those nodes are experiments, some
+ * are already wired from another image, and some produce the clip they are keeping.
+ *
+ * The rows are grouped by the node's group (Kling, Wan, A2E…) or, for a non-model, by its kind
+ * (Preview, Prompt), because that is how somebody looks for them on the canvas. A node that cannot
+ * take this image is still listed, with the reason, rather than silently omitted — an unexplained
+ * absence is what makes a list feel broken.
+ */
+function LinkList({ id }: { id: string }) {
+  // Subscribing to `nodes` and `edges` by reference and deriving the rows in `useMemo` is the only
+  // shape that does not loop: `useShallow` compares what the selector returns, and a selector that
+  // builds a fresh row object every render is never shallow-equal to its own last result.
+  const nodes = useStore((s) => s.nodes);
+  const edges = useStore((s) => s.edges);
+  const rows = useMemo(() => {
+    const src = nodes.find((x) => x.id === id);
+    if (!src || !outTypes(src).includes("image")) return [];
+    const out: { id: string; label: string; group: string; on: boolean; seat: boolean; why?: string }[] = [];
+    for (const t of nodes) {
+      if (t.id === id) continue;
+      // Every node that can take an image: other image models, tools, video models, Previews. The old
+      // filter was `kind === "video"`, which hid half the graph — an image feeding a second image
+      // model or a Preview is the most common connection there is.
+      const has = inPorts(t).some((p) => (Array.isArray(p.type) ? p.type : [p.type]).includes("image"));
+      const on = edges.some((e) => e.source === id && e.target === t.id);
+      if (!has && !on) continue;
+      const seat = !!imageSeat(t, edges);
+      // The reason comes from the same function the action uses, so the row cannot claim a slot is
+      // free that `toggleVideoLink` will refuse. It also covers every slot name: a tool's first
+      // picture can sit on `source` or `target`, not only on a port called `image`.
+      const refusal = imageSeatWhy(t, edges);
+      const why = on || seat ? undefined
+        : !has ? "no image input in this mode"
+        : refusal === "pasted" ? "a pasted image is set on it"
+        : "already has another image";
+      out.push({ id: t.id, label: nodeLabel(t), group: nodeGroup(t), on, seat, why });
+    }
+    return out;
+  }, [nodes, edges, id]);
+  if (!rows.length) {
+    return (
+      <section>
+        <Label>Connect to</Label>
+        <p className="text-[11px] leading-relaxed text-mute">
+          No node on this canvas takes an image yet. Adding a video model, a second image model, a tool or a Preview puts it here.
+        </p>
+      </section>
+    );
+  }
+  const groups = new Map<string, typeof rows>();
+  for (const r of rows) groups.set(r.group, [...(groups.get(r.group) ?? []), r]);
+  const onCount = rows.filter((r) => r.on).length;
+  return (
+    <section className="space-y-2">
+      <div className="flex items-baseline justify-between">
+        <Label>Connect to</Label>
+        <span className="font-mono text-[10px] text-mute">{onCount} of {rows.length} nodes</span>
+      </div>
+      <div className="space-y-2">
+        {[...groups].map(([group, list]) => (
+          <div key={group} className="rounded-lg border border-line">
+            <div className="border-b border-line px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-mute">{group}</div>
+            {list.map((r) => (
+              <div key={r.id} className={cx("flex items-center gap-2 px-2 py-1.5", !r.on && !r.seat && "opacity-50")} title={r.why}>
+                <span className="min-w-0 flex-1 truncate text-[11px]">{r.label}</span>
+                {r.why && <span className="shrink-0 text-[9px] text-mute">{r.why}</span>}
+                {/* A disabled switch that cannot be turned on is a dead control; the row keeps its
+                    switch off and says why instead. */}
+                <Switch on={r.on} onChange={() => useStore.getState().toggleVideoLink(id, r.id)} disabled={!r.on && !r.seat} />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function NodeInspector({ id }: { id: string }) {
+  const node = useStore((s) => s.nodes.find((n) => n.id === id));
+  const rt = useStore((s) => s.runtime[id]);
+  // A connected Preview owns the display of this node's output — the inspector points at it instead.
+  const toPreview = useStore((s) => feedsPreview(s.nodes, s.edges, id));
+  const S = useStore.getState;
+  if (!node) return null;
+  const def = node.type === "model" ? getDef(node.data.modelId) : undefined;
+  const color: string = node.data.color || (def ? KIND_COLORS[def.kind] : "#38bdf8");
+  // The inspector's headline names the exact model — this is the panel you open precisely to find
+  // out what a node is set to.
+  const typeLabel = def ? exactModelName(def, (node.data.params ?? {}) as Record<string, unknown>) : node.type === "media" ? `${node.data.media} set` : node.type === "character" ? "Character profile" : node.type;
+  return (
+    <div className="space-y-5 p-4">
+      <div>
+        <div className="text-[10px] font-bold uppercase tracking-wider text-mute">{def ? `${def.group} · ${def.kind}` : "Node"}</div>
+        <div className="text-sm font-semibold capitalize">{typeLabel}</div>
+        {def && <p className="mt-1 text-[11px] leading-relaxed text-mute">{def.desc}</p>}
+      </div>
+
+      <section className="space-y-3">
+        <div>
+          <Label>Title</Label>
+          <input className="a2e-field" value={node.data.title ?? ""} placeholder={typeLabel} onChange={(e) => S().updateData(id, { title: e.target.value }, `title:${id}`)} />
+        </div>
+        <div>
+          <Label>Accent color</Label>
+          <Swatches value={color} onChange={(c) => S().updateData(id, { color: c })} />
+          <p className="mt-1 text-[9px] text-mute">Colors are visual only — for your organization.</p>
+        </div>
+        <div>
+          <div className="mb-1 flex justify-between"><Label>Width</Label><span className="font-mono text-[10px] text-ink">{Math.round(node.width ?? node.measured?.width ?? 0)}px</span></div>
+          <input type="range" className="a2e-range w-full" min={220} max={820} step={10} value={node.width ?? node.measured?.width ?? 340} onChange={(e) => S().setNodeSize(id, Number(e.target.value))} />
+        </div>
+        {node.type !== "frame" && node.type !== "note" && (
+          <Row label="Collapsed"><Switch on={!!node.data.collapsed} onChange={(v) => S().updateData(id, { collapsed: v })} /></Row>
+        )}
+        {node.type === "model" && <Row label="Require approval before sending"><Switch on={!!node.data.approvalRequired} onChange={(v) => S().updateData(id, { approvalRequired: v })} /></Row>}
+        <div className="flex gap-2">
+          <Btn variant="subtle" className="flex-1" onClick={() => S().duplicate([id])}><CopyPlus size={13} /> Duplicate</Btn>
+          <Btn variant="danger" className="flex-1" onClick={() => S().deleteNode(id)}><Trash2 size={13} /> Delete</Btn>
+        </div>
+        <Btn variant="subtle" className="w-full" onClick={() => S().set({ modal: "save-subflow" })}>Save selection as reusable subworkflow</Btn>
+      </section>
+      {def && <PortSemantics node={node} def={def} />}
+      {node.type === "model" && <BatchAction id={id} />}
+      {/* Anything whose output can be a picture: image models, image sets, and the tools that return
+          one. It used to require kind === "image", which hid it on the tools you most want to feed a
+          finished image into. */}
+      {outTypes(node).includes("image") && <LinkList id={id} />}
+      {def && <RequestPreview id={id} />}
+      {rt?.status === "awaitingApproval" && (
+        <section className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
+          <div className="text-[11px] font-semibold text-amber-200">Approval required</div>
+          <p className="text-[10px] leading-relaxed text-mute">The upstream work is ready. No request has been sent and no usage has been billed for this node. Review the request preview above.</p>
+          <div className="flex gap-2">
+            <Btn variant="primary" className="flex-1" onClick={() => decideApproval(id, true)}>Approve & send</Btn>
+            <Btn variant="subtle" className="flex-1" onClick={() => decideApproval(id, false)}>Decline</Btn>
+          </div>
+        </section>
+      )}
+      {rt?.results?.length ? (
+        <section className="space-y-2">
+          <div className="flex items-baseline justify-between">
+            <Label>Result</Label>
+            {/* The same two questions the node's buttons answer, where there is room to spell them
+                out: "I don't like this result" is a different request from "this result changed, so
+                redo what came after". */}
+            <div className="flex gap-1">
+              <Btn size="sm" variant="subtle" onClick={() => void rerunNode(id)} title="Re-run this node only. Finished upstream nodes are reused — not charged again.">
+                <RotateCcw size={10} /> Re-run this node
+              </Btn>
+              <Btn size="sm" variant="subtle" onClick={() => void rerunFrom(id)} title="Re-run this node and everything it feeds">
+                <ChevronsRight size={10} /> and after it
+              </Btn>
+            </div>
+          </div>
+          {toPreview ? (
+            <div className="rounded-lg border border-dashed border-line py-3 text-center text-[11px] text-mute">Output shown in the connected Preview</div>
+          ) : (
+            <ResultView results={rt.results} color={color} compact />
+          )}
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function PortSemantics({ node, def }: { node: import("../lib/types").FlowNode; def: NonNullable<ReturnType<typeof getDef>> }) {
+  const edges = useStore((s) => s.edges);
+  const nodes = useStore((s) => s.nodes);
+  const params = normalizeParams(def, node.data.params);
+  const ports = inPorts(node);
+  if (!ports.length) return null;
+  return (
+    <section className="space-y-2">
+      <Label>Input ports · what they accept</Label>
+      <div className="space-y-1.5">
+        {ports.map((port) => {
+          const sourceEdges = edges.filter((edge) => edge.target === node.id && edge.targetHandle === port.id);
+          const types = Array.isArray(port.type) ? port.type : [port.type];
+          const minimum = portMin(port, params);
+          const maximum = portMaxFor(node, port);
+          const sources = sourceEdges.map((edge) => {
+            const source = nodes.find((candidate) => candidate.id === edge.source);
+            return source ? nodeLabel(source) : "Missing source";
+          });
+          return (
+            <div key={port.id} className="rounded-lg border border-line bg-panel2/50 px-2.5 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-ink">{port.label}</span>
+                <span className="shrink-0 font-mono text-[9px] text-mute">{types.join(" / ")} · {minimum > 0 ? "required" : "optional"} · up to {maximum}</span>
+              </div>
+              {port.hint && <p className="mt-1 text-[10px] leading-snug text-mute">{port.hint}</p>}
+              {port.textKey && <p className="mt-1 text-[10px] leading-snug text-mute">Connected text is merged into “{port.textKey}” in request order.</p>}
+              <p className="mt-1 text-[10px] leading-snug text-mute">{sources.length ? `${sourceEdges.length} connection${sourceEdges.length === 1 ? "" : "s"}: ${sources.join(" · ")}` : "No connected source"}{types.includes("text") && sourceEdges.some((edge) => nodes.find((source) => source.id === edge.source)?.type === "parser") ? " · parser outputs may contain multiple items" : ""}</p>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function BatchAction({ id }: { id: string }) {
+  const edges = useStore((s) => s.edges);
+  const nodes = useStore((s) => s.nodes);
+  const hasParser = edges.some((edge) => edge.target === id && nodes.find((node) => node.id === edge.source)?.type === "parser");
+  if (!hasParser) return null;
+  return (
+    <section className="space-y-2 rounded-xl border border-line bg-panel2/40 p-3">
+      <Label>Batch / for-each</Label>
+      <p className="text-[10px] leading-relaxed text-mute">Create one independent copy of this model per parsed prompt. Each item can run and be retried separately; eligible downstream fan-in is connected where its input allows it.</p>
+      <Btn variant="subtle" className="w-full" onClick={() => useStore.getState().expandParserBatch(id)}>Expand one model per prompt item</Btn>
+    </section>
+  );
+}
+
+interface RequestTextField { path: string; text: string }
+
+/** Extract final prompt-like string fields from the exact body produced by the model builder. */
+function requestTextFields(value: any, path = ""): RequestTextField[] {
+  if (Array.isArray(value)) return value.flatMap((item, i) => requestTextFields(item, `${path}[${i}]`));
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, child]) => {
+    const childPath = path ? `${path}.${key}` : key;
+    if (typeof child === "string" && /prompt|^(text|msg)$/i.test(key)) return [{ path: childPath, text: child }];
+    return requestTextFields(child, childPath);
+  });
+}
+
+function RequestPreview({ id }: { id: string }) {
+  // Include every ancestor's data, wired outputs, and edge order. Otherwise editing a connected
+  // Prompt/Parser/Character node left this preview showing stale text until the selected node changed.
+  const sig = useStore((s) => {
+    const visited = new Set<string>();
+    const dependencies: unknown[] = [];
+    const wires: unknown[] = [];
+    const walk = (target: string) => {
+      if (visited.has(target)) return;
+      visited.add(target);
+      const node = s.nodes.find((n) => n.id === target);
+      if (!node) return;
+      dependencies.push([node.id, node.data, node.type === "model" ? s.runtime[node.id]?.results : undefined]);
+      for (const edge of s.edges.filter((e) => e.target === target)) {
+        wires.push([edge.id, edge.source, edge.target, edge.sourceHandle, edge.targetHandle]);
+        walk(edge.source);
+      }
+    };
+    walk(id);
+    return JSON.stringify([s.baseUrl, dependencies, wires]);
+  });
+  const [st, setSt] = useState<{ body?: any; error?: string; note?: string; endpoint?: string; textContributions?: TextContribution[] }>({});
+  const toast = useStore((s) => s.toast);
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(async () => {
+      try {
+        const r = await buildRequest(id, true);
+        if (alive) setSt({ body: r.body, error: r.error, note: r.note, endpoint: r.def.endpoint, textContributions: r.textContributions });
+      } catch (e: any) {
+        if (alive) setSt({ error: e.message });
+      }
+    }, 250);
+    return () => { alive = false; clearTimeout(t); };
+  }, [sig, id]);
+  const json = useMemo(() => (st.body ? JSON.stringify(st.body, null, 2) : ""), [st.body]);
+  const textFields = useMemo(() => requestTextFields(st.body), [st.body]);
+  const curl = buildApiCurl(auth.baseUrl, st.endpoint ?? "/", st.body);
+  return (
+    <section>
+      <div className="mb-1.5 flex items-center justify-between">
+        <Label>API request preview</Label>
+        <div className="flex gap-0.5">
+          <IconBtn onClick={() => { navigator.clipboard?.writeText(json); toast("JSON copied", "ok"); }} title="Copy JSON"><Copy size={13} /></IconBtn>
+          <IconBtn onClick={() => { navigator.clipboard?.writeText(curl); toast("cURL copied", "ok"); }} title="Copy as cURL"><ExternalLink size={13} /></IconBtn>
+        </div>
+      </div>
+      {st.endpoint && <div className="mb-1.5 truncate rounded-md bg-field px-2 py-1 font-mono text-[10px] text-mute"><span className="text-emerald-400">POST</span> {st.endpoint}</div>}
+      {st.error && <div className="mb-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-300">{st.error}</div>}
+      {st.note && <div className="mb-1.5 rounded-md border border-sky-500/20 bg-sky-500/5 px-2 py-1.5 text-[10px] leading-relaxed text-sky-200/80">{st.note}</div>}
+      {textFields.length > 0 && (
+        <div className="mb-2 space-y-2 rounded-lg border border-line bg-panel2 p-2">
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-ink">Compiled text · exact request values</div>
+            <p className="mt-0.5 text-[9px] leading-relaxed text-mute">Connected text is combined in wire order, followed by text entered on this node. These are the final strings in the built request.</p>
+          </div>
+          {textFields.map((field) => (
+            <div key={field.path} className="min-w-0 rounded-md border border-line bg-field p-1.5">
+              <div className="mb-1 flex items-center gap-1">
+                <span className="min-w-0 flex-1 truncate font-mono text-[9px] text-mute" title={field.path}>{field.path}</span>
+                <span className="shrink-0 font-mono text-[9px] text-mute">{field.text.length.toLocaleString()} chars</span>
+                <IconBtn className="!h-5 !w-5" onClick={() => { navigator.clipboard?.writeText(field.text); toast("Compiled text copied", "ok"); }} title="Copy compiled text"><Copy size={11} /></IconBtn>
+              </div>
+              <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-ink">{field.text || "(empty string)"}</pre>
+            </div>
+          ))}
+          {!!st.textContributions?.length && (
+            <details className="rounded-md border border-line bg-field px-1.5 py-1">
+              <summary className="cursor-pointer text-[10px] font-medium text-mute">Input breakdown · {st.textContributions.length} text contribution{st.textContributions.length === 1 ? "" : "s"}</summary>
+              <div className="mt-1.5 space-y-1.5">
+                {st.textContributions.map((item, i) => (
+                  <div key={`${item.portId}:${item.sourceId ?? "node"}:${i}`} className="border-t border-line pt-1.5 first:border-0 first:pt-0">
+                    <div className="text-[9px] font-semibold text-ink">{item.portLabel} · {item.kind === "connected" ? `Connected — ${item.sourceLabel}` : item.sourceLabel}</div>
+                    <pre className="mt-0.5 max-h-28 overflow-auto whitespace-pre-wrap break-words font-mono text-[9px] leading-relaxed text-mute">{item.text}</pre>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+      <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-mute">Request body</div>
+      <pre className="max-h-72 overflow-auto rounded-lg border border-line bg-field p-2 font-mono text-[10px] leading-relaxed text-ink">{json || "…"}</pre>
+      <p className="mt-1 text-[10px] text-mute">Placeholder URLs stand in for outputs that haven’t been generated yet.</p>
+    </section>
+  );
+}

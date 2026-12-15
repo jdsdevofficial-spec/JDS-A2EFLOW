@@ -1,0 +1,1135 @@
+import { create } from "zustand";
+import { applyEdgeChanges, applyNodeChanges, type Connection, type Edge, type EdgeChange, type NodeChange } from "@xyflow/react";
+import type { FlowNode, LogEntry, Media, Port, Result, RuntimeState, Settings, WorkflowRunSnapshot } from "./types";
+import { defaultParams, getDef, normalizeParams, portMax, visiblePorts } from "./registry";
+import { exactModelName } from "./modelName";
+import { parsePrompts } from "./prompts";
+import { auth, setAuth } from "./api";
+import { pushWorkflow as syncPush, CURRENT_KEY, pullLibrary, deleteWorkflow, pullWorkflow } from "./sync";
+import { isDemoRoute, isLockedNode } from "./demoMode";
+import { expandModelForParser as expandParserFanout } from "./batch";
+
+export const MEDIA_COLORS: Record<Media, string> = { text: "#94a3b8", image: "#34d399", video: "#a78bfa", audio: "#f472b6" };
+export const KIND_COLORS: Record<string, string> = { video: "#8b5cf6", image: "#10b981", audio: "#ec4899", tool: "#f59e0b", input: "#38bdf8" };
+export const uid = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2, 10);
+
+const LS_WF = "a2e-flow:workflow";
+const LS_SET = "a2e-flow:settings";
+const LS_LIB = "a2e-flow:library";
+const LS_SUBFLOWS = "a2e-flow:subworkflows";
+
+/**
+ * Bring an older saved settings object up to the current defaults.
+ *
+ * Settings are persisted whole, so once a build has written a key the saved value wins over any later
+ * default. `edgeColorByGroup` shipped once as opt-in and was then made the default; without this,
+ * every browser that ran the first build would keep the `false` it saved and the change would look
+ * like it did nothing. Keys listed here are simply dropped, so the new default applies.
+ */
+const SETTINGS_DEFAULTS_REV = 2;
+export function migrateSettings<T extends Settings & { _rev?: number }>(saved: T): T {
+  const rev = saved._rev ?? 1;
+  const next = { ...saved };
+  if (rev < 2) delete (next as Partial<Settings>).edgeColorByGroup;
+  next._rev = SETTINGS_DEFAULTS_REV;
+  return next;
+}
+
+export const defaultSettings: Settings = {
+  theme: "dark", background: "dots", gridSize: 24, snap: false, edgeType: "default", edgeWidth: 2, edgeAnimated: false,
+  edgeColorByType: true, edgeColorByGroup: true, minimap: true, controls: true, nodeWidth: 340, showHints: true, compact: false, accent: "#8b5cf6",
+};
+
+export interface Workflow {
+  /** Versioned portable document format; missing means a legacy schema-v1 workflow. */
+  schemaVersion?: number;
+  name: string;
+  nodes: FlowNode[];
+  edges: Edge[];
+  results?: Record<string, Result[]>;
+  /** Runs that were in flight when the page closed — resumed on the next load. */
+  runs?: Record<string, { taskIds: string[]; modelId: string; startedAt?: number }>;
+  runSnapshots?: WorkflowRunSnapshot[];
+}
+interface Snap { nodes: FlowNode[]; edges: Edge[] }
+export interface Toast { id: string; msg: string; kind: "ok" | "err" | "info" }
+
+/* ───────── node helpers ───────── */
+export function makeNode(type: string, position: { x: number; y: number }, o: { modelId?: string; media?: Media; width?: number } = {}): FlowNode {
+  const id = uid();
+  switch (type) {
+    case "model": {
+      // Unknown/removed model ids (old saved workflows, cached presets) must
+      // not crash node creation — keep the id and render the "no longer
+      // available" path that the rest of the code handles with getDef(...)?.
+      const def = getDef(o.modelId);
+      return {
+        id,
+        type,
+        position,
+        width: o.width ?? 300,
+        data: { modelId: def?.id ?? o.modelId ?? "", params: def ? defaultParams(def) : {}, manual: {} },
+      };
+    }
+    case "prompt": return { id, type, position, width: 280, data: { text: "" } };
+    case "parser": return { id, type, position, width: 320, data: { text: "", parse: {}, portIndex: {} } };
+    case "media": return { id, type, position, width: 340, data: { media: o.media ?? "image", items: [] } };
+    case "character": return { id, type, position, width: 340, data: { title: "New character", description: "", media: "image", items: [] } };
+    case "note": return { id, type, position, width: 240, height: 170, data: { text: "", color: "#fbbf24" } };
+    case "frame": return { id, type, position, width: 520, height: 360, zIndex: -1, data: { title: "Group", color: "#64748b" } };
+    default: return { id, type: "preview", position, width: 340, data: {} };
+  }
+}
+
+export function outTypes(n: FlowNode): Media[] {
+  switch (n.type) {
+    case "prompt": return ["text"];
+    case "parser": return ["text"];
+    case "media": return [n.data.media];
+    case "character": return ["image", "text"];
+    case "model": return getDef(n.data.modelId)?.out ?? [];
+    case "preview": return ["image", "video", "audio", "text"];
+    default: return [];
+  }
+}
+
+export function inPorts(n: FlowNode): Port[] {
+  if (n.type === "model") {
+    const def = getDef(n.data.modelId);
+    return def ? visiblePorts(def, normalizeParams(def, n.data.params)) : [];
+  }
+  if (n.type === "prompt") return [{ id: "in", type: "text", label: "Text", max: 99 }];
+  if (n.type === "parser") return [{ id: "in", type: "text", label: "Extra text", max: 99 }];
+  // A Preview shows one node's output, so exactly one node may be wired to it. `connect` replaces
+  // the existing wire on a single-slot port, so a second drag swaps the source instead of stacking.
+  if (n.type === "preview") return [{ id: "in", type: ["image", "video", "audio", "text"], label: "Input", max: 1 }];
+  return [];
+}
+
+export function portMaxFor(n: FlowNode, port: Port): number {
+  if (n.type !== "model") return port.max as number;
+  const def = getDef(n.data.modelId);
+  // Unknown model (removed, or gated out of this build): fall back to the
+  // port's static max instead of throwing on every render of this node.
+  if (!def) return (port.max ?? 1) as number;
+  return portMax(port, normalizeParams(def, n.data.params));
+}
+
+/**
+ * A prompt input takes one connected source at a time: one prompt node feeds a prompt.
+ *
+ * The cap is on wires, not on delivered texts. A Prompt Parser's header handle is one wire
+ * that legitimately carries every parsed prompt at once — that is what it is for — so the
+ * seat is enforced by swapping on connect instead of trimming what a single wire delivers.
+ */
+export function isPromptInput(n: FlowNode, port: Port): boolean {
+  if (n.type !== "model") return false;
+  return Array.isArray(port.type) ? port.type.includes("text") : port.type === "text";
+}
+
+function reaches(edges: Edge[], from: string, to: string): boolean {
+  const seen = new Set<string>();
+  const stack = [from];
+  while (stack.length) {
+    const c = stack.pop()!;
+    if (c === to) return true;
+    if (seen.has(c)) continue;
+    seen.add(c);
+    for (const e of edges) if (e.source === c) stack.push(e.target);
+  }
+  return false;
+}
+
+export function canConnect(nodes: FlowNode[], edges: Edge[], c: { source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }): boolean {
+  if (!c.source || !c.target || c.source === c.target) return false;
+  const s = nodes.find((n) => n.id === c.source);
+  const t = nodes.find((n) => n.id === c.target);
+  if (!s || !t) return false;
+  const port = inPorts(t).find((p) => p.id === c.targetHandle);
+  if (!port) return false;
+  const want = Array.isArray(port.type) ? port.type : [port.type];
+  if (!outTypes(s).some((x) => want.includes(x))) return false;
+  if (edges.some((e) => e.source === c.source && e.target === c.target && e.targetHandle === c.targetHandle)) return false;
+  if (reaches(edges, c.target, c.source)) return false;
+  const used = edges.filter((e) => e.target === c.target && e.targetHandle === c.targetHandle).length;
+  const max = portMaxFor(t, port);
+  return max === 1 || used < max;
+}
+
+/**
+ * True when this node's output is wired into a Preview node.
+ *
+ * A connected Preview owns the display: the source card and the inspector point at it instead of
+ * showing the same output again in a second frame. Chained previews collapse the same way — the
+ * last one in the chain is the only display.
+ */
+export function feedsPreview(nodes: FlowNode[], edges: Edge[], id: string): boolean {
+  return edges.some((e) => e.source === id && nodes.find((n) => n.id === e.target)?.type === "preview");
+}
+
+/**
+ * A Preview takes one output — only one node may be wired to it. The canvas enforces that on every
+ * new connection (single-slot replace), and this carries the same rule into graphs saved before it
+ * existed: of several wires into one Preview, the most recent (last in the list — the one a replace
+ * would have left) stays and the older ones go.
+ */
+export function oneSourcePerPreview(nodes: FlowNode[], edges: Edge[]): Edge[] {
+  const keep = new Set<string>();
+  const claimed = new Set<string>();
+  for (let i = edges.length - 1; i >= 0; i--) {
+    const e = edges[i];
+    if (nodes.find((n) => n.id === e.target)?.type !== "preview") {
+      keep.add(e.id);
+      continue;
+    }
+    if (claimed.has(e.target)) continue;
+    claimed.add(e.target);
+    keep.add(e.id);
+  }
+  return edges.filter((e) => keep.has(e.id));
+}
+
+/**
+ * Every node that could feed one input port, with its current toggle state.
+ *
+ * The connection picker on a port renders exactly this, so what the toggles
+ * offer and what `connect` will accept cannot disagree. Sources are limited to
+ * nodes whose output type matches the port; parser nodes are excluded because
+ * their handles are per-prompt addresses, not a single stream.
+ */
+export type ConnCandidate = {
+  id: string;
+  /** Unique per row: a parser contributes one row per output handle. */
+  key: string;
+  /** Which of the source's handles this row wires — `out` or a parser's `out-N`. */
+  sourceHandle: string;
+  title: string;
+  /** First attached file's preview/url for media sets; empty otherwise. */
+  thumb: string;
+  /** Id of the existing edge into this port, if connected. */
+  connected: string | null;
+  /** False when connecting would exceed the limit or create a loop. */
+  addable: boolean;
+};
+
+/**
+ * `out-0 … out-N-1` for a parser box: one handle per parsed prompt, plus any address
+ * already wired even when it has no prompt yet (the node keeps those connections).
+ * Always at least one, so a fresh parser can be wired before it has text.
+ */
+function parserOutHandles(n: FlowNode, edges: Edge[]): string[] {
+  const { prompts } = parsePrompts(String(n.data.text ?? ""), n.data.parse ?? {});
+  const wired = edges.reduce((mx, e) => {
+    if (e.source !== n.id) return mx;
+    const m = /^out-(\d+)$/.exec(String(e.sourceHandle ?? ""));
+    return m ? Math.max(mx, Number(m[1]) + 1) : mx;
+  }, 0);
+  const count = Math.max(1, prompts.length, wired);
+  return Array.from({ length: count }, (_, i) => `out-${i}`);
+}
+
+export function connCandidates(
+  nodes: FlowNode[],
+  edges: Edge[],
+  target: string,
+  targetHandle: string
+): ConnCandidate[] {
+  const t = nodes.find((n) => n.id === target);
+  if (!t) return [];
+  const port = inPorts(t).find((p) => p.id === targetHandle);
+  if (!port) return [];
+  const want = Array.isArray(port.type) ? port.type : [port.type];
+  const max = portMaxFor(t, port);
+  const rows: ConnCandidate[] = [];
+  for (const n of nodes) {
+    if (n.id === target) continue;
+    if (n.type !== "prompt" && n.type !== "media" && n.type !== "character" && n.type !== "model" && n.type !== "preview" && n.type !== "parser") continue;
+    if (!outTypes(n).some((o) => want.includes(o))) continue;
+    const title =
+      n.data.title ||
+      (n.type === "model"
+        ? getDef(n.data.modelId)?.name
+        : n.type === "media"
+          ? `${n.data.media} set`
+          : n.type === "character"
+            ? "Character profile"
+            : n.type === "prompt"
+            ? "Prompt"
+            : n.type === "parser"
+              ? "Parser"
+              : "Preview") ||
+      "?";
+    const item = (n.data.items ?? [])[0];
+    const thumb = n.type === "media" || n.type === "character" ? (item?.preview ?? item?.url ?? "") : "";
+    // A parser is several named outputs in one box: each parsed prompt gets its own
+    // `out-N` row, plus the plain "out" row that feeds every downstream at once.
+    const handles = n.type === "parser" ? ["out", ...parserOutHandles(n, edges)] : ["out"];
+    for (const sh of handles) {
+      const edge =
+        edges.find(
+          (e) =>
+            e.source === n.id &&
+            e.target === target &&
+            e.targetHandle === targetHandle &&
+            String(e.sourceHandle ?? "out") === sh
+        ) ?? null;
+      const addable = !edge && (max === 1 || canConnect(nodes, edges, { source: n.id, target, sourceHandle: sh, targetHandle }));
+      rows.push({
+        id: n.id,
+        key: `${n.id}|${sh}`,
+        sourceHandle: sh,
+        title: n.type === "parser" ? (sh === "out" ? `${title} · all prompts` : `${title} · #${Number(sh.slice(4)) + 1}`) : title,
+        thumb,
+        connected: edge?.id ?? null,
+        addable,
+      });
+    }
+  }
+  return rows.sort((a, b) => Number(b.connected !== null) - Number(a.connected !== null) || a.title.localeCompare(b.title));
+}
+
+/**
+ * Where an image node's output would land on a video node, or null if it cannot land there.
+ *
+ * Extracted so the button and the action cannot disagree: the panel counts with this and the action
+ * wires with this, and a button reading "3" that connects two is the same class of bug as a warning
+ * about text the request never sends.
+ *
+ * Two ports are deliberately never targets. `endImage` / `lastFrame` is the *last* picture of a clip,
+ * so the same image there would morph a frame into itself. And a single-slot socket that already
+ * holds something belongs to whoever wired it — `store.connect` would evict that edge, this does not.
+ */
+/** Ports that must never receive "the" image, whatever the node. */
+const NEVER_IMAGE_SEAT = new Set(["endImage", "lastFrame", "clip"]);
+
+/**
+ * How many URLs are pasted into a port, counted the way the request counts them.
+ *
+ * `build.ts` splits the box on whitespace and keeps the `http(s)` entries; a one-slot port then sends
+ * only the first. Counting differently here is how a switch comes to promise a wire the request drops.
+ */
+const pastedCount = (n: FlowNode, portId: string) =>
+  String(n.data.manual?.[portId] ?? "").split(/\s+/).filter((u) => /^https?:\/\//i.test(u)).length;
+
+/** The image-accepting ports that could take a picture, ignoring what is already in them. */
+const imageTargets = (n: FlowNode): Port[] =>
+  inPorts(n).filter((p) => {
+    if (NEVER_IMAGE_SEAT.has(p.id)) return false;
+    return (Array.isArray(p.type) ? p.type : [p.type]).includes("image");
+  });
+
+/**
+ * Where a picture would land on this node, and — when it cannot land anywhere — why.
+ *
+ * Per *port*, not per node: a tool like Upscale or Face Swap has several picture ports, so a link
+ * pasted into `source` must not hide the free `target`. Both a wire and a pasted link occupy a slot,
+ * because both are sent: `build.ts` lists pasted URLs ahead of the wires and truncates to the port's
+ * maximum, so on a one-slot port the pasted link is the one that wins. A switch offered there would
+ * draw a connection the request ignores — the bug this list was rewritten to stop making.
+ */
+export function imageSeatState(n: FlowNode, edges: Edge[]): { port: Port | null; why: SeatRefusal | "full" } {
+  const targets = imageTargets(n);
+  if (!targets.length) return { port: null, why: null };
+  for (const p of targets) {
+    const max = portMaxFor(n, p);
+    const wires = edges.filter((e) => e.target === n.id && e.targetHandle === p.id).length;
+    const used = wires + pastedCount(n, p.id);
+    // `used < max` covers both cases: a one-slot port needs zero, a sixteen-slot port needs room.
+    if (used < max) return { port: p, why: null };
+  }
+  // Nowhere left. A pasted link is the more specific explanation, since the user put it there.
+  const pasted = targets.some((p) => pastedCount(n, p.id) > 0);
+  return { port: null, why: pasted ? "pasted" : "full" };
+}
+
+/**
+ * Why a picture cannot be wired into this node, in the panel's words — `null` when it can.
+ *
+ * `null` also means "this node takes no picture at all", which the panel reports separately: not being
+ * a candidate is a different fact from being a candidate with nowhere to put the picture.
+ */
+export type SeatRefusal = "taken" | "pasted" | null;
+
+/** The seat, or `null`; kept as the one function the panel and the action share. */
+export function imageSeat(n: FlowNode, edges: Edge[]): Port | null {
+  return imageSeatState(n, edges).port;
+}
+
+export function imageSeatWhy(n: FlowNode, edges: Edge[]): SeatRefusal {
+  const { why } = imageSeatState(n, edges);
+  if (why === "pasted") return "pasted";
+  if (why === "full") return "taken";
+  return null;
+}
+
+/**
+ * What to call a node in a list: its own title, else its exact model, else its type.
+ *
+ * A Preview has no model, and a row reading "preview" next to three previews is worse than useless.
+ */
+export function nodeLabel(n: FlowNode): string {
+  const title = String(n.data.title ?? "").trim();
+  if (title) return title;
+  if (n.type === "model") {
+    const d = getDef(n.data.modelId);
+    return d ? exactModelName(d, (n.data.params ?? {}) as Record<string, unknown>) : "Model";
+  }
+  if (n.type === "preview") return "Preview";
+  // A media node is one of three kinds of file set, and "Media" is the name of the *node type*, not
+  // something a person has ever called their images. Two identical rows both reading "Media" name
+  // nothing, so you cannot tell which one you are wiring.
+  if (n.type === "media") return `${cap(String(n.data.media ?? "media"))} set`;
+  if (n.type === "character") return "Character profile";
+  return cap(String(n.type ?? "node"));
+}
+
+/** The heading a node is grouped under: the model's family, or the node kind for non-models. */
+export function nodeGroup(n: FlowNode): string {
+  if (n.type === "model") return getDef(n.data.modelId)?.group ?? "Models";
+  if (n.type === "preview") return "Preview";
+  if (n.type === "media") return "Media sets";
+  if (n.type === "character") return "Character profiles";
+  return cap(String(n.type ?? "node"));
+}
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/* ───────── store ───────── */
+interface State {
+  name: string;
+  nodes: FlowNode[];
+  edges: Edge[];
+  runtime: Record<string, RuntimeState>;
+  runSnapshots: WorkflowRunSnapshot[];
+  settings: Settings;
+  apiKeySet: boolean;
+  baseUrl: string;
+  log: LogEntry[];
+  toasts: Toast[];
+  past: Snap[];
+  future: Snap[];
+  clipboard: Snap | null;
+  panel: { open: boolean; tab: "inspect" | "canvas" | "downloads" | "log" };
+  sidebar: boolean;
+  tool: "hand" | "select";
+  modal: null | "key" | "templates" | "library" | "quick" | "prices" | "shortcuts" | "reset" | "unsaved" | "happywan" | "plan" | "runs" | "compare" | "save-subflow";
+  /** Workflow waiting to be loaded once the unsaved-work question is answered. */
+  pendingLoad: Workflow | null;
+  quickPos: { x: number; y: number } | null;
+  viewer: null | { url: string; type: Media };
+  lastTag: string;
+  lastTime: number;
+
+  setName: (n: string) => void;
+  snapshot: (tag?: string) => void;
+  undo: () => void;
+  redo: () => void;
+  onNodesChange: (c: NodeChange[]) => void;
+  onEdgesChange: (c: EdgeChange[]) => void;
+  connect: (c: Connection) => void;
+  /**
+   * One switch in the Inspector: wire this image into that node, or take that wire back out.
+   * Returns the new state, `true` when the two are now connected.
+   */
+  toggleVideoLink: (source: string, target: string) => boolean;
+  addNode: (n: FlowNode) => void;
+  updateData: (id: string, patch: Record<string, any>, tag?: string) => void;
+  updateParams: (id: string, patch: Record<string, any>) => void;
+  setNodeSize: (id: string, w?: number, h?: number) => void;
+  moveNodes: (ids: string[], dx: number, dy: number) => void;
+  deleteSelected: () => void;
+  deleteNode: (id: string) => void;
+  deleteEdge: (id: string) => void;
+  duplicate: (ids?: string[]) => void;
+  expandParserBatch: (id: string) => string[];
+  saveSelectedSubworkflow: (name: string) => boolean;
+  insertSubworkflow: (workflow: Workflow) => void;
+  copy: () => void;
+  paste: () => void;
+  selectAll: () => void;
+  align: (mode: "left" | "right" | "top" | "bottom" | "cx" | "cy" | "dx" | "dy") => void;
+  autoLayout: () => void;
+  setRuntime: (id: string, patch: Partial<RuntimeState>) => void;
+  addLog: (node: string, level: LogEntry["level"], msg: string) => void;
+  toast: (msg: string, kind?: Toast["kind"]) => void;
+  setSettings: (p: Partial<Settings>) => void;
+  setApi: (key: string, base: string) => void;
+  setPanel: (p: Partial<State["panel"]>) => void;
+  set: (p: Partial<State>) => void;
+  load: (wf: Workflow, opts?: { force?: boolean }) => void;
+  exportWf: () => Workflow;
+}
+
+function readJSON<T>(k: string): T | null {
+  try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; }
+}
+
+/** Browser-local reusable graph fragments. These are inserted into the current canvas, not opened over it. */
+export const subworkflowLibrary = {
+  list: (): Record<string, Workflow> => readJSON<Record<string, Workflow>>(LS_SUBFLOWS) ?? {},
+  save: (workflow: Workflow) => localStorage.setItem(LS_SUBFLOWS, JSON.stringify({ ...subworkflowLibrary.list(), [workflow.name]: workflow })),
+  remove: (name: string) => {
+    const saved = subworkflowLibrary.list();
+    delete saved[name];
+    localStorage.setItem(LS_SUBFLOWS, JSON.stringify(saved));
+  },
+};
+
+/**
+ * Debounced re-quote. Param edits fire per keystroke, so collapse a burst into one call
+ * and let the estimate follow the control instead of disappearing until the user asks.
+ */
+const requoteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function requoteSoon(id: string) {
+  const prev = requoteTimers.get(id);
+  if (prev) clearTimeout(prev);
+  requoteTimers.set(id, setTimeout(() => {
+    requoteTimers.delete(id);
+    // Imported lazily: engine.ts imports this store, so a static import would cycle.
+    void import("./engine").then((m) => m.quoteNode(id, { silent: true })).catch(() => undefined);
+  }, 400));
+}
+
+export const useStore = create<State>((set, get) => ({
+  name: "Untitled workflow",
+  nodes: [],
+  edges: [],
+  runtime: {},
+  runSnapshots: [],
+  settings: migrateSettings({ ...defaultSettings, ...(readJSON<Settings>(LS_SET) ?? {}) }),
+  apiKeySet: !!auth.apiKey,
+  baseUrl: auth.baseUrl,
+  log: [],
+  toasts: [],
+  past: [],
+  future: [],
+  clipboard: null,
+  panel: { open: true, tab: "inspect" },
+  sidebar: true,
+  tool: "hand",
+  modal: null,
+  pendingLoad: null,
+  quickPos: null,
+  viewer: null,
+  lastTag: "",
+  lastTime: 0,
+
+  setName: (name) => set({ name }),
+
+  snapshot: (tag = "") => {
+    const s = get();
+    const now = Date.now();
+    if (tag && tag === s.lastTag && now - s.lastTime < 1200) { set({ lastTime: now }); return; }
+    set({ past: [...s.past.slice(-60), { nodes: s.nodes, edges: s.edges }], future: [], lastTag: tag, lastTime: now });
+  },
+  undo: () => {
+    const s = get();
+    const prev = s.past[s.past.length - 1];
+    if (!prev) return;
+    set({ past: s.past.slice(0, -1), future: [...s.future, { nodes: s.nodes, edges: s.edges }], nodes: prev.nodes, edges: prev.edges, lastTag: "" });
+  },
+  redo: () => {
+    const s = get();
+    const next = s.future[s.future.length - 1];
+    if (!next) return;
+    set({ future: s.future.slice(0, -1), past: [...s.past, { nodes: s.nodes, edges: s.edges }], nodes: next.nodes, edges: next.edges, lastTag: "" });
+  },
+
+  onNodesChange: (changes) =>
+    set((s) => ({
+      // The preset demo is locked in place on /demo: no dragging, no reshaping,
+      // no ReactFlow-internal removal of its nodes. Anything the visitor added
+      // is free, and off the demo route the lock does not exist.
+      nodes: applyNodeChanges(
+        isDemoRoute()
+          ? changes.filter(
+              (c) =>
+                !(
+                  (c.type === "position" || c.type === "dimensions" || c.type === "remove") &&
+                  isLockedNode(s.nodes.find((x) => x.id === ("id" in c ? c.id : undefined)))
+                ),
+              )
+          : changes,
+        s.nodes,
+      ) as FlowNode[],
+    })),
+  onEdgesChange: (changes) =>
+    set((s) => ({
+      edges: applyEdgeChanges(
+        isDemoRoute()
+          ? changes.filter((c) => {
+              if (c.type !== "remove") return true;
+              const e = s.edges.find((x) => x.id === c.id);
+              return !(e && isLockedNode(s.nodes.find((n) => n.id === e.source)) && isLockedNode(s.nodes.find((n) => n.id === e.target)));
+            })
+          : changes,
+        s.edges,
+      ),
+    })),
+
+  connect: (c) => {
+    const s = get();
+    if (!c.source || !c.target) return;
+    const t = s.nodes.find((n) => n.id === c.target);
+    if (!t) return;
+    const port = inPorts(t).find((p) => p.id === c.targetHandle);
+    if (!port) return;
+    let edges = s.edges;
+    // A one-slot port seats a new connection by replacing the old one — "a second drag swaps
+    // the source instead of stacking" — and a prompt input is one: only one prompt node is
+    // connected to a prompt at a time.
+    if (portMaxFor(t, port) === 1 || isPromptInput(t, port)) edges = edges.filter((e) => !(e.target === c.target && e.targetHandle === c.targetHandle));
+    if (!canConnect(s.nodes, edges, c as any)) return;
+    s.snapshot();
+    set({ edges: [...edges, { id: `e-${uid()}`, source: c.source, sourceHandle: c.sourceHandle ?? "out", target: c.target, targetHandle: c.targetHandle ?? undefined }] });
+  },
+
+  /**
+   * Wire an image node's output into every video node on the canvas that takes an image.
+   *
+   * A finished image is usually wanted by several video nodes at once — same first frame, different
+   * motion prompts — and doing that by hand means dragging five wires from one handle without
+   * dropping one on empty space. Nodes that already take this image, and nodes that have no free
+   * image input, are left alone rather than rewired: the button adds, it never replaces a connection
+   * somebody chose.
+   *
+   * Returns what it did, because a silent button that connects nothing is indistinguishable from a
+   * broken one.
+   */
+  /**
+   * Add or remove one wire, the way a switch does.
+   *
+   * The Inspector lists every video node on the canvas with its own switch, so this acts on exactly
+   * one of them: on, if the image can land there and is not already connected; off, if it is. Turning
+   * a wire off removes only the edge this image put there — a node holding somebody else's picture is
+   * not "on", and switching it off must not delete a connection the user made by hand.
+   */
+  toggleVideoLink: (source, target) => {
+    const s = get();
+    const src = s.nodes.find((n) => n.id === source);
+    const dst = s.nodes.find((n) => n.id === target);
+    if (!src || !dst || !outTypes(src).includes("image")) return false;
+    const mine = s.edges.filter((e) => e.source === source && e.target === target);
+    if (mine.length) {
+      s.snapshot();
+      set({ edges: s.edges.filter((e) => !(e.source === source && e.target === target)) });
+      return false;
+    }
+    const seat = imageSeat(dst, s.edges);
+    if (!seat) return false;
+    const c = { source, sourceHandle: "out", target, targetHandle: seat.id };
+    if (!canConnect(s.nodes, s.edges, c)) return false;
+    // Snapshot only once the wire is certain: a press that connects nothing must not fill the undo
+    // stack with states that differ in nothing.
+    s.snapshot();
+    set({ edges: [...s.edges, { id: `e-${uid()}`, ...c }] });
+    return true;
+  },
+
+  addNode: (n) => {
+    get().snapshot();
+    set((s) => ({ nodes: [...s.nodes.map((x) => (x.selected ? { ...x, selected: false } : x)), { ...n, selected: true }] }));
+  },
+
+  updateData: (id, patch, tag) => {
+    get().snapshot(tag ?? `d:${id}:${Object.keys(patch).join(",")}`);
+    set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)) }));
+  },
+  updateParams: (id, patch) => {
+    get().snapshot(`p:${id}:${Object.keys(patch).join(",")}`);
+    set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, params: { ...n.data.params, ...patch } } } : n)) }));
+    // A price depends on the parameters. Re-price instead of blanking: a number that
+    // vanishes while dragging a control reads as "costs are broken".
+    if (get().runtime[id]?.quote != null) {
+      set((s) => ({ runtime: { ...s.runtime, [id]: { ...s.runtime[id], quoting: true } } }));
+      requoteSoon(id);
+    }
+    // drop edges to ports that disappeared or now exceed their cap
+    const n = get().nodes.find((x) => x.id === id);
+    if (n?.type === "model") {
+      const ports = inPorts(n);
+      set((s) => {
+        const keep: Edge[] = [];
+        const counts: Record<string, number> = {};
+        for (const e of s.edges) {
+          if (e.target !== id) { keep.push(e); continue; }
+          const port = ports.find((p) => p.id === e.targetHandle);
+          if (!port) continue;
+          counts[port.id] = (counts[port.id] ?? 0) + 1;
+          if (counts[port.id] > portMaxFor(n, port)) continue;
+          keep.push(e);
+        }
+        return keep.length === s.edges.length ? {} : { edges: keep };
+      });
+    }
+  },
+  setNodeSize: (id, w, h) => set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, width: w ?? n.width, height: h ?? n.height } : n)) })),
+  moveNodes: (ids, dx, dy) =>
+    set((s) => ({
+      nodes: s.nodes.map((n) => (ids.includes(n.id) && !(isDemoRoute() && isLockedNode(n)) ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n)),
+    })),
+
+  deleteSelected: () => {
+    const s = get();
+    const demo = isDemoRoute();
+    const lockOf = (i: string) => demo && isLockedNode(s.nodes.find((n) => n.id === i));
+    // Locked preset nodes survive, and so do the edges that hold the preset
+    // together (both endpoints locked). Edges from the preset to the visitor's
+    // own nodes stay deletable.
+    const ids = new Set(s.nodes.filter((n) => n.selected && !lockOf(n.id)).map((n) => n.id));
+    const eds = s.edges.filter((e) => (e.selected || ids.has(e.source) || ids.has(e.target)) && !(lockOf(e.source) && lockOf(e.target)));
+    if (!ids.size && !eds.length) return;
+    s.snapshot();
+    const rt = { ...s.runtime };
+    ids.forEach((i) => delete rt[i]);
+    set({ nodes: s.nodes.filter((n) => !ids.has(n.id)), edges: s.edges.filter((e) => !eds.includes(e)), runtime: rt });
+  },
+  deleteNode: (id) => {
+    const s = get();
+    if (isDemoRoute() && isLockedNode(s.nodes.find((n) => n.id === id))) {
+      s.toast("The preset demo is locked in place — add your own nodes around it.", "info");
+      return;
+    }
+    s.snapshot();
+    set({ nodes: s.nodes.filter((n) => n.id !== id), edges: s.edges.filter((e) => e.source !== id && e.target !== id) });
+  },
+  deleteEdge: (id) => {
+    const s = get();
+    const e = s.edges.find((x) => x.id === id);
+    if (isDemoRoute() && e && isLockedNode(s.nodes.find((n) => n.id === e.source)) && isLockedNode(s.nodes.find((n) => n.id === e.target))) {
+      s.toast("The preset demo is locked in place — add your own nodes around it.", "info");
+      return;
+    }
+    s.snapshot();
+    set((st) => ({ edges: st.edges.filter((x) => x.id !== id) }));
+  },
+
+  copy: () => {
+    const s = get();
+    const sel = s.nodes.filter((n) => n.selected);
+    if (!sel.length) return;
+    const ids = new Set(sel.map((n) => n.id));
+    set({ clipboard: { nodes: structuredClone(sel), edges: s.edges.filter((e) => ids.has(e.source) && ids.has(e.target)) } });
+    s.toast(`Copied ${sel.length} node${sel.length > 1 ? "s" : ""}`, "info");
+  },
+  paste: () => {
+    const s = get();
+    if (!s.clipboard) return;
+    s.snapshot();
+    const map = new Map<string, string>();
+    const nodes = s.clipboard.nodes.map((n) => {
+      const id = uid();
+      map.set(n.id, id);
+      return { ...structuredClone(n), id, selected: true, position: { x: n.position.x + 40, y: n.position.y + 40 } } as FlowNode;
+    });
+    const edges = s.clipboard.edges.map((e) => ({ ...e, id: `e-${uid()}`, source: map.get(e.source)!, target: map.get(e.target)!, selected: false }));
+    set({ nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), ...nodes], edges: [...s.edges, ...edges], clipboard: { nodes: s.clipboard.nodes.map((n) => ({ ...n, position: { x: n.position.x + 40, y: n.position.y + 40 } })), edges: s.clipboard.edges } });
+  },
+  duplicate: (ids) => {
+    const s = get();
+    const target = ids ?? s.nodes.filter((n) => n.selected).map((n) => n.id);
+    if (!target.length) return;
+    const prevSel = s.nodes;
+    set({ nodes: s.nodes.map((n) => ({ ...n, selected: target.includes(n.id) })) });
+    get().copy();
+    get().paste();
+    void prevSel;
+  },
+  expandParserBatch: (id) => {
+    const s = get();
+    const expansion = expandParserFanout(s.nodes, s.edges, id, uid, (nodes, edges, edge) => {
+      const target = nodes.find((node) => node.id === edge.target);
+      const port = target && inPorts(target).find((candidate) => candidate.id === edge.targetHandle);
+      if (target && port && portMaxFor(target, port) === 1 && edges.some((existing) => existing.target === edge.target && existing.targetHandle === edge.targetHandle)) return false;
+      return canConnect(nodes, edges, edge);
+    });
+    if (expansion.error) {
+      s.toast(expansion.error, "info");
+      return [];
+    }
+    if (expansion.itemIds.length < 2) {
+      s.toast("The connected Prompt Parser has only one item — nothing to expand.", "info");
+      return [];
+    }
+    s.snapshot("batch-expand");
+    const invalid = new Set<string>([id]);
+    const stack = [id];
+    while (stack.length) {
+      const source = stack.pop()!;
+      for (const edge of s.edges.filter((candidate) => candidate.source === source)) {
+        if (invalid.has(edge.target)) continue;
+        invalid.add(edge.target);
+        stack.push(edge.target);
+      }
+    }
+    const runtime = { ...s.runtime };
+    for (const nodeId of invalid) {
+      if (s.nodes.find((node) => node.id === nodeId)?.type !== "model") continue;
+      runtime[nodeId] = { ...runtime[nodeId], status: "idle", results: undefined, error: undefined, finishedAt: undefined, message: "Inputs expanded into per-item model nodes" };
+    }
+    set({ nodes: expansion.nodes, edges: expansion.edges, runtime });
+    const note = expansion.skippedOutgoing ? ` · ${expansion.skippedOutgoing} downstream connection${expansion.skippedOutgoing === 1 ? " was" : "s were"} not copied because the destination is single-input` : "";
+    s.toast(`Expanded into ${expansion.itemIds.length} prompt items${note}. Select them and choose Run fan-out to execute independently.`, "ok");
+    return expansion.itemIds;
+  },
+  saveSelectedSubworkflow: (rawName) => {
+    const s = get();
+    const name = rawName.trim();
+    const selected = s.nodes.filter((node) => node.selected);
+    if (!name) { s.toast("Give this reusable subworkflow a name.", "info"); return false; }
+    if (!selected.length) { s.toast("Select the nodes to save as a subworkflow.", "info"); return false; }
+    const ids = new Set(selected.map((node) => node.id));
+    const nodes = selected.map((node) => {
+      const data = { ...node.data };
+      if (Array.isArray(data.items)) data.items = data.items.filter((item: any) => item.url).map(({ id, url, name }: any) => ({ id, url, name }));
+      return { ...node, data, selected: false, measured: undefined } as FlowNode;
+    });
+    const edges = s.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)).map((edge) => ({ ...edge, selected: false }));
+    subworkflowLibrary.save({ schemaVersion: 1, name, nodes, edges });
+    s.toast(`Saved “${name}” as a reusable subworkflow · ${nodes.length} nodes, ${edges.length} internal connections`, "ok");
+    return true;
+  },
+  insertSubworkflow: (workflow) => {
+    const s = get();
+    if (!workflow.nodes.length) { s.toast("That subworkflow has no nodes to insert.", "info"); return; }
+    const idMap = new Map(workflow.nodes.map((node) => [node.id, uid()]));
+    const minX = Math.min(...workflow.nodes.map((node) => node.position.x));
+    const minY = Math.min(...workflow.nodes.map((node) => node.position.y));
+    const rightEdge = s.nodes.length ? Math.max(...s.nodes.map((node) => node.position.x + (node.width ?? 300))) : 80;
+    const dx = rightEdge + 100 - minX;
+    const dy = 100 - minY;
+    const nodes = workflow.nodes.map((node) => ({
+      ...structuredClone(node),
+      id: idMap.get(node.id)!,
+      selected: true,
+      position: { x: node.position.x + dx, y: node.position.y + dy },
+    } as FlowNode));
+    const edges = workflow.edges
+      .filter((edge) => idMap.has(edge.source) && idMap.has(edge.target))
+      .map((edge) => ({ ...edge, id: `e-${uid()}`, source: idMap.get(edge.source)!, target: idMap.get(edge.target)!, selected: false }));
+    s.snapshot("insert-subworkflow");
+    set({ nodes: [...s.nodes.map((node) => ({ ...node, selected: false })), ...nodes], edges: [...s.edges, ...edges] });
+    s.toast(`Inserted “${workflow.name}” · ${nodes.length} nodes`, "ok");
+  },
+  selectAll: () => set((s) => ({ nodes: s.nodes.map((n) => ({ ...n, selected: true })) })),
+
+  align: (mode) => {
+    const s = get();
+    const sel = s.nodes.filter((n) => n.selected);
+    if (sel.length < 2) return;
+    s.snapshot();
+    const w = (n: FlowNode) => n.measured?.width ?? n.width ?? 300;
+    const h = (n: FlowNode) => n.measured?.height ?? n.height ?? 200;
+    const minX = Math.min(...sel.map((n) => n.position.x)), maxX = Math.max(...sel.map((n) => n.position.x + w(n)));
+    const minY = Math.min(...sel.map((n) => n.position.y)), maxY = Math.max(...sel.map((n) => n.position.y + h(n)));
+    const pos = new Map<string, { x: number; y: number }>();
+    if (mode === "dx" || mode === "dy") {
+      const sorted = [...sel].sort((a, b) => (mode === "dx" ? a.position.x - b.position.x : a.position.y - b.position.y));
+      const total = sorted.reduce((a, n) => a + (mode === "dx" ? w(n) : h(n)), 0);
+      const gap = ((mode === "dx" ? maxX - minX : maxY - minY) - total) / (sorted.length - 1);
+      let cur = mode === "dx" ? minX : minY;
+      for (const n of sorted) {
+        pos.set(n.id, mode === "dx" ? { x: cur, y: n.position.y } : { x: n.position.x, y: cur });
+        cur += (mode === "dx" ? w(n) : h(n)) + gap;
+      }
+    } else {
+      for (const n of sel) {
+        const p = { ...n.position };
+        if (mode === "left") p.x = minX;
+        if (mode === "right") p.x = maxX - w(n);
+        if (mode === "cx") p.x = (minX + maxX) / 2 - w(n) / 2;
+        if (mode === "top") p.y = minY;
+        if (mode === "bottom") p.y = maxY - h(n);
+        if (mode === "cy") p.y = (minY + maxY) / 2 - h(n) / 2;
+        pos.set(n.id, p);
+      }
+    }
+    set({ nodes: s.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)) });
+  },
+
+  autoLayout: () => {
+    const s = get();
+    const flow = s.nodes.filter((n) => n.type !== "frame" && n.type !== "note");
+    if (!flow.length) return;
+    s.snapshot();
+    const depth = new Map<string, number>();
+    const d = (id: string, seen: Set<string> = new Set()): number => {
+      if (depth.has(id)) return depth.get(id)!;
+      if (seen.has(id)) return 0;
+      seen.add(id);
+      const ins = s.edges.filter((e) => e.target === id);
+      const v = ins.length ? Math.max(...ins.map((e) => d(e.source, seen))) + 1 : 0;
+      depth.set(id, v);
+      return v;
+    };
+    flow.forEach((n) => d(n.id));
+    const cols = new Map<number, FlowNode[]>();
+    flow.forEach((n) => cols.set(depth.get(n.id)!, [...(cols.get(depth.get(n.id)!) ?? []), n]));
+    const pos = new Map<string, { x: number; y: number }>();
+    let x = 0;
+    [...cols.keys()].sort((a, b) => a - b).forEach((k) => {
+      const col = cols.get(k)!;
+      let y = 0;
+      let maxW = 0;
+      col.sort((a, b) => a.position.y - b.position.y).forEach((n) => {
+        pos.set(n.id, { x, y });
+        y += (n.measured?.height ?? n.height ?? 240) + 50;
+        maxW = Math.max(maxW, n.measured?.width ?? n.width ?? 320);
+      });
+      x += maxW + 120;
+    });
+    set({ nodes: s.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)) });
+  },
+
+  setRuntime: (id, patch) => set((s) => ({ runtime: { ...s.runtime, [id]: { ...({ status: "idle" } as RuntimeState), ...s.runtime[id], ...patch } } })),
+  addLog: (node, level, msg) => set((s) => ({ log: [...s.log.slice(-199), { t: Date.now(), node, level, msg }] })),
+  toast: (msg, kind = "info") => {
+    const id = uid();
+    set((s) => ({ toasts: [...s.toasts, { id, msg, kind }] }));
+    setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), 4500);
+  },
+  setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
+  setApi: (key, base) => {
+    setAuth(key, base);
+    set({ apiKeySet: !!auth.apiKey, baseUrl: auth.baseUrl });
+  },
+  setPanel: (p) => set((s) => ({ panel: { ...s.panel, ...p } })),
+  set: (p) => set(p),
+
+  load: (wf, opts) => {
+    // Replacing the canvas replaces the autosave slot with it — if the current work
+    // isn't safe yet (never saved to the Library as it stands, or local writes are
+    // failing), ask first. Boot and force loads skip the question.
+    if (!opts?.force && get().nodes.length > 0 && workflowUnsaved()) {
+      set({ modal: "unsaved", pendingLoad: wf });
+      return;
+    }
+    const results: Record<string, RuntimeState> = {};
+    for (const [id, r] of Object.entries(wf.results ?? {})) if (r?.length) results[id] = { status: "done", results: r };
+    for (const [id, r] of Object.entries(wf.runs ?? {})) {
+      if (!r?.taskIds?.length) continue;
+      results[id] = { status: "resuming", taskIds: r.taskIds, startedAt: r.startedAt, message: "Reconnecting to the model provider…", interruptedAt: Date.now() };
+    }
+    set({ name: wf.name, nodes: wf.nodes.map((n) => ({ ...n, selected: false })), edges: oneSourcePerPreview(wf.nodes, wf.edges), runtime: results, runSnapshots: (wf.runSnapshots ?? []).slice(-20).map((run) => run.status === "running" ? { ...run, status: "interrupted", finishedAt: Date.now() } : run), past: [], future: [], lastTag: "" });
+    // A completed load answers its own unsaved-work question.
+    if (get().modal === "unsaved") set({ modal: null, pendingLoad: null });
+    safeSnap = wfSnap(get());
+  },
+  exportWf: () => {
+    const s = get();
+    const results: Record<string, Result[]> = {};
+    for (const [id, r] of Object.entries(s.runtime)) if (r.status === "done" && r.results?.length) results[id] = r.results;
+    // Runs still in flight: keep enough to pick the task back up after a reload.
+    const runs: Record<string, { taskIds: string[]; modelId: string; startedAt?: number }> = {};
+    for (const [id, r] of Object.entries(s.runtime)) {
+      const live = ["queued", "submitting", "processing", "uploading"].includes(r.status) || r.interruptedAt;
+      const modelId = s.nodes.find((n) => n.id === id)?.data.modelId;
+      if (live && r.taskIds?.length && modelId) runs[id] = { taskIds: r.taskIds, modelId, startedAt: r.startedAt };
+    }
+    const nodes = s.nodes.map((n) => {
+      const data = { ...n.data };
+      if (Array.isArray(data.items)) data.items = data.items.filter((i: any) => i.url).map(({ id, url, name }: any) => ({ id, url, name }));
+      return { ...n, data, selected: false, measured: undefined } as FlowNode;
+    });
+    return { schemaVersion: 1, name: s.name, nodes, edges: s.edges.map((e) => ({ ...e, selected: false })), results, runs, runSnapshots: s.runSnapshots.slice(-20) };
+  },
+}));
+
+/* ───────── persistence ───────── */
+/**
+ * Named workflows. Local write first (synchronous, so the UI can confirm
+ * immediately), cloud mirror second (best-effort). Keeping the local write
+ * first is what lets the library keep working offline.
+ */
+export const library = {
+  list: (): Record<string, Workflow> => readJSON<Record<string, Workflow>>(LS_LIB) ?? {},
+  save: (wf: Workflow) => {
+    localStorage.setItem(LS_LIB, JSON.stringify({ ...library.list(), [wf.name]: wf }));
+    void syncPush(wf.name, wf).then(reportCloud);
+    markWorkflowSafe();
+  },
+  remove: (name: string) => {
+    const l = library.list();
+    delete l[name];
+    localStorage.setItem(LS_LIB, JSON.stringify(l));
+    void deleteWorkflow(name);
+  },
+  /**
+   * Pull the cloud copy into local storage and return the merged list. When the
+   * account library is readable, local-only saves migrate up to the database —
+   * every named save becomes account-backed, not just new ones. The probe
+   * outcome folds into the save status so the library UI can say "your account"
+   * only when that is true.
+   */
+  hydrate: async (): Promise<Record<string, Workflow>> => {
+    const { outcome, rows: cloud } = await pullLibrary();
+    reportCloud(outcome);
+    const local = library.list();
+    if (!outcome.ok) return local;
+    for (const [name, wf] of Object.entries(local)) {
+      if (!(name in cloud)) void syncPush(name, wf).then(reportCloud);
+    }
+    const merged = { ...local, ...cloud };
+    try {
+      localStorage.setItem(LS_LIB, JSON.stringify(merged));
+    } catch {
+      /* quota — the in-memory list is still correct for this session */
+    }
+    return merged;
+  },
+};
+
+export const loadSaved = () => readJSON<Workflow>(LS_WF);
+
+/**
+ * Content snapshot that answers "is my work safe?" — name + structure only (via the
+ * export normalization), so selecting a node or a render landing never marks a
+ * workflow unsaved.
+ */
+function wfSnap(s: { exportWf: () => Workflow }): string {
+  const w = s.exportWf();
+  return JSON.stringify({ name: w.name, nodes: w.nodes, edges: w.edges });
+}
+let safeSnap: string | null = null;
+/** Mark the current canvas safe — it matches what was just loaded or saved to the Library. */
+export const markWorkflowSafe = () => {
+  safeSnap = wfSnap(useStore.getState());
+};
+
+/**
+ * True when leaving or switching workflows could lose work: the local write is failing,
+ * or the canvas has changed since it was last safe (loaded, or saved to the Library).
+ */
+export function workflowUnsaved(): boolean {
+  if (!status.ok) return true;
+  if (!useStore.getState().nodes.length) return false;
+  return safeSnap == null || wfSnap(useStore.getState()) !== safeSnap;
+}
+
+/**
+ * Whether the last save actually landed.
+ *
+ * A failed write used to be swallowed by `catch { /* quota *\/ }`, so a full localStorage
+ * (or Safari in private mode, which allows no writes at all) looked exactly like a healthy
+ * session — until the refresh lost everything. The UI shows this.
+ */
+export interface SaveStatus {
+  ok: boolean;
+  at: number;
+  message?: string;
+  /**
+   * The account mirror for signed-in users. "off" = nothing to mirror (signed
+   * out, or not signed in yet). "failed" = the local save is fine but the cloud
+   * write did not land — cloudMessage says what to do about it.
+   */
+  cloud?: "saved" | "failed" | "off";
+  cloudMessage?: string;
+}
+let status: SaveStatus = { ok: true, at: 0 };
+const statusListeners = new Set<() => void>();
+export const saveStatus = () => status;
+export const subscribeSaveStatus = (fn: () => void): (() => void) => {
+  statusListeners.add(fn);
+  return () => {
+    statusListeners.delete(fn);
+  };
+};
+function setStatus(next: SaveStatus) {
+  if (status.ok === next.ok && status.message === next.message && status.cloud === next.cloud && status.cloudMessage === next.cloudMessage) return;
+  status = next;
+  statusListeners.forEach((fn) => fn());
+}
+
+/**
+ * Fold a cloud-mirror outcome into the save status. The local write is what
+ * "Saved" means; this only adds the account-mirror state — so a cloud failure
+ * is finally VISIBLE (it used to be swallowed by `void syncPush(...)`, which is
+ * exactly how "canvases not saving on my account" stayed undiagnosable) while
+ * still never blocking the canvas.
+ */
+function reportCloud(outcome: import("./sync").PushOutcome) {
+  if (outcome.ok) {
+    setStatus({ ...status, cloud: "saved", cloudMessage: undefined });
+    return;
+  }
+  if (outcome.reason === "signed-out" || outcome.reason === "offline") {
+    setStatus({ ...status, cloud: "off", cloudMessage: undefined });
+    return;
+  }
+  setStatus({
+    ...status,
+    cloud: "failed",
+    cloudMessage:
+      outcome.reason === "unconfigured"
+        ? "Cloud saves are not set up for this project yet — run supabase/schema.sql in Supabase (see docs/SUBSCRIPTION-SETUP.md). Your local canvas is still saved in this browser."
+        : "Cloud save failed — your canvas is safe in this browser.",
+  });
+}
+
+export function persistWorkflow() {
+  persistNow();
+}
+
+function persistNow() {
+  // No storage at all (SSR, tests) is not a save failure — only a browser that has
+  // storage and refuses the write is.
+  if (typeof localStorage === "undefined") return;
+  try {
+    const wf = useStore.getState().exportWf();
+    localStorage.setItem(LS_WF, JSON.stringify(wf));
+    setStatus({ ok: true, at: Date.now() });
+    // Mirror to the cloud when signed in. Fire-and-forget: the local write above
+    // is what the UI reports on, so a network failure never reads as "not saved" —
+    // but the outcome is folded into the status so a failing account sync is
+    // visible instead of silent.
+    void syncPush(CURRENT_KEY, wf).then(reportCloud);
+  } catch (e: any) {
+    setStatus({
+      ok: false,
+      at: Date.now(),
+      message:
+        e?.name === "QuotaExceededError"
+          ? "Not saved — browser storage is full. Delete old items in History or Library, or export the workflow to a file."
+          : "Not saved — this browser is blocking storage (private mode?). Export the workflow to keep it.",
+    });
+  }
+}
+
+let timer: any;
+useStore.subscribe((s, prev) => {
+  if (s.settings !== prev.settings) localStorage.setItem(LS_SET, JSON.stringify(s.settings));
+  if (s.nodes === prev.nodes && s.edges === prev.edges && s.name === prev.name && s.runtime === prev.runtime && s.runSnapshots === prev.runSnapshots) return;
+  clearTimeout(timer);
+  timer = setTimeout(persistNow, 600);
+});
+
+/*
+ * A closed tab never fires the debounce. These two events are the last chance to write, and
+ * they cover the two commonest ways "my work was there a second ago" happens: closing the
+ * tab after typing, and the OS suspending a backgrounded mobile tab and discarding it.
+ */
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", persistNow);
+  window.addEventListener("beforeunload", persistNow);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") persistNow();
+  });
+}
+
+/**
+ * A node's data, read from this store — never from the `data` prop ReactFlow passes down.
+ *
+ * ReactFlow syncs the `nodes` prop into its internal store in an effect (xyflow #5504), so a
+ * node that re-renders before that sync — or from any other subscription — receives a `data`
+ * prop one keystroke stale. A controlled text input bound to that stale value rewrites the DOM
+ * on every render ("type one letter, caret jumps to the end"; IME composition dies the same
+ * way). Selectors here are evaluated at render against the live store, so the value is never
+ * stale no matter what triggered the render. Every text input inside a flow node must bind
+ * through this hook (or another live selector), never through props.data.
+ */
+export function useNodeData(id: string): Record<string, any> | undefined {
+  return useStore((s) => s.nodes.find((n) => n.id === id)?.data);
+}

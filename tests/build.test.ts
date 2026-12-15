@@ -1,0 +1,180 @@
+import { describe, expect, it, beforeEach } from "vitest";
+import { MODELS, getDef } from "../src/lib/registry";
+import { buildRequest } from "../src/lib/engine";
+import { fresh, model, useStore, withPrompt } from "./helpers";
+
+/**
+ * Every model must produce a request body A2E will accept from a freshly created node.
+ * This is the suite that makes the engine refactor safe: it pins the observable contract
+ * (which keys exist, what types they hold) without knowing how the code is organised.
+ */
+
+beforeEach(fresh);
+
+/** Keys that must always be present and always be a usable value. */
+const CORE = ["duration", "duration_s", "video_time", "video_time_sel", "duration_sel"];
+
+describe("every model builds a clean body", () => {
+  for (const def of MODELS.filter((m) => m.kind === "video" || m.kind === "image")) {
+    it(`${def.id}`, async () => {
+      // Images take a prompt too (a text→image needs text); the helper wires one in.
+      const n = withPrompt(model(def.id));
+      const { body, error } = await buildRequest(n.id, true);
+
+      // Image nodes need no prompt; video nodes do, and the helper supplies one.
+      expect(error, `${def.id} build error: ${error}`).toBeUndefined();
+      expect(body, def.id).toBeTruthy();
+
+      const json = JSON.stringify(body);
+      expect(json, def.id).not.toContain("undefined");
+      expect(json, def.id).not.toContain("NaN");
+      expect(json, def.id).not.toContain("null,");
+
+      for (const k of CORE) {
+        if (body[k] === undefined) continue;
+        // Durations are sent as A2E expects: a number, or a numeric string.
+        expect(Number(body[k]), `${def.id}.${k}=${JSON.stringify(body[k])}`).toBeGreaterThan(0);
+      }
+      if (body.duration !== undefined && def.kind === "video") {
+        expect(Number(body.duration), `${def.id} duration`).toBeGreaterThan(0);
+      }
+    });
+  }
+});
+
+describe("duration is always a length the model sells", () => {
+  it("the body's duration is one of the model's own options", async () => {
+    const { durationsFor } = await import("../src/lib/videoDurations");
+    for (const def of MODELS.filter((m) => m.kind === "video")) {
+      const n = withPrompt(model(def.id));
+      const { body } = await buildRequest(n.id, true);
+      const d = Number(body?.duration ?? body?.video_time ?? 0);
+      if (!d) continue;
+      const offered = durationsFor(def.id, 120);
+      if (!offered.length) continue;
+      expect(offered, `${def.id} sent ${d}s, offers ${offered.join("/")}`).toContain(d);
+    }
+  });
+});
+
+describe("validation speaks plainly", () => {
+  it("a missing prompt says so instead of failing later", async () => {
+    const n = model("kling-4.0");
+    const { error } = await buildRequest(n.id, true);
+    expect(error).toMatch(/prompt/i);
+  });
+
+  it("a deleted node reports a plain error rather than an exception", async () => {
+    const n = withPrompt(model("kling-4.0"));
+    useStore.getState().deleteNode(n.id);
+    await expect(buildRequest(n.id, true)).rejects.toThrow(/unknown/i);
+  });
+});
+
+/**
+ * A2E's OpenAPI schema types `video_time` as an integer. We sent "5" (a string, because every
+ * control stores text) and the API answered with a bare "Validation Failed" — the exact
+ * failure a user hit on /v1/userImage2Video/start.
+ */
+describe("A2E Video sends what the schema declares", () => {
+  const cases: [string, Record<string, any>, Record<string, string>][] = [
+    ["image-to-video", {}, { image: "https://cdn.test/a.png" }],
+    ["text-to-video", {}, {}],
+    ["reference-to-video", {}, { refImages: "https://cdn.test/r.png" }],
+    ["first-last-frame", {}, { image: "https://cdn.test/a.png", endImage: "https://cdn.test/b.png" }],
+    ["extend-video", {}, { startVideo: "https://cdn.test/v.mp4" }],
+  ];
+
+  for (const [gmode, extra, manual] of cases) {
+    it(`${gmode}: video_time is an integer`, async () => {
+      const n = withPrompt(model("a2e-video", { gmode, ...extra }));
+      useStore.getState().updateData(n.id, { manual });
+      const { body, error } = await buildRequest(n.id, true);
+      expect(error).toBeUndefined();
+      expect(typeof body.video_time, `got ${JSON.stringify(body.video_time)}`).toBe("number");
+      expect(Number.isInteger(body.video_time)).toBe(true);
+    });
+  }
+
+  // The schema says image_url is "Required for image-to-video; omit for text-to-video and
+  // reference-to-video" — sending it there is a 400 waiting to happen.
+  it("omits image_url in the modes that do not take one", async () => {
+    for (const gmode of ["text-to-video", "reference-to-video"]) {
+      const n = withPrompt(model("a2e-video", { gmode }));
+      if (gmode === "reference-to-video") useStore.getState().updateData(n.id, { manual: { refImages: "https://cdn.test/r.png" } });
+      const { body } = await buildRequest(n.id, true);
+      expect(body.image_url, gmode).toBeUndefined();
+      expect("image_url" in body, `${gmode} should not carry the key at all`).toBe(false);
+    }
+  });
+
+  // Reference mode only accepts 3/4/5/10/15 s and text only 5/10/15. The selects cannot
+  // produce anything else, so this guards stored workflows and imported JSON instead.
+  it("rejects a duration the mode does not sell, by name", () => {
+    const def = getDef("a2e-video")!;
+    const inputs = { prompt: ["x"], image: [], endImage: [], startVideo: [], refImages: ["u"], refVideos: [], refAudios: [] } as any;
+    expect(def.validate!({ gmode: "text-to-video", video_time_sel: "7" } as any, inputs)).toMatch(/5, 10 or 15/);
+    expect(def.validate!({ gmode: "reference-to-video", video_time_sel: "7" } as any, inputs)).toMatch(/3, 4, 5, 10 or 15/);
+    expect(def.validate!({ gmode: "text-to-video", video_time_sel: "10" } as any, inputs)).toBeUndefined();
+  });
+});
+
+describe("Grok Imagine Video sends its string-enum duration", () => {
+  it("keeps duration as the API's accepted string value while retaining the selected mode/version", async () => {
+    const n = withPrompt(model("grok-video", {
+      model_version: "legacy",
+      model_type: "text-to-video",
+      mode: "normal",
+      duration: "6",
+      aspect_ratio: "16:9",
+      resolution: "480p",
+    }));
+    const { body, error } = await buildRequest(n.id, true);
+    expect(error).toBeUndefined();
+    expect(body).toMatchObject({
+      model_version: "legacy",
+      model_type: "text-to-video",
+      mode: "normal",
+      duration: "6",
+      aspect_ratio: "16:9",
+      resolution: "480p",
+    });
+    expect(typeof body.duration).toBe("string");
+  });
+});
+
+/**
+ * A2E declares duration/number fields as integers. Controls store text, so every model used
+ * to send "5" — which the API rejects with a bare "Validation Failed". This is the whole-set
+ * guard so one new model cannot reintroduce it.
+ */
+describe("numeric fields are sent as numbers", () => {
+  const NUMERIC =
+    /^(duration|duration_s|duration_sel|video_time|video_time_sel|video_time_ext|number_of_images|max_images|n|num_images|num_outputs|count|width|height|seed|fps|frame_rate|num_frames)$/;
+
+  it("no model sends a numeric field as a string, except Grok's schema-declared duration enum", async () => {
+    const offenders: string[] = [];
+    for (const def of MODELS.filter((m) => m.kind === "video" || m.kind === "image")) {
+      const n = withPrompt(model(def.id));
+      const { body } = await buildRequest(n.id, true).catch(() => ({ body: null } as any));
+      if (!body) continue;
+      const walk = (o: any, path: string) => {
+        if (!o || typeof o !== "object") return;
+        for (const [k, v] of Object.entries(o)) {
+          const grokDurationEnum = def.id === "grok-video" && k === "duration";
+          if (NUMERIC.test(k) && typeof v === "string" && !grokDurationEnum) offenders.push(`${def.id}.${path}${k} = ${JSON.stringify(v)}`);
+          if (typeof v === "object") walk(v, `${path}${k}.`);
+        }
+      };
+      walk(body, "");
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("leaves a non-numeric value alone instead of turning it into NaN", async () => {
+    const n = withPrompt(model("kling-4.0", { duration: "auto" }));
+    const { body } = await buildRequest(n.id, true);
+    const json = JSON.stringify(body);
+    expect(json).not.toContain("NaN");
+  });
+});

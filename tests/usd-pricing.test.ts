@@ -1,0 +1,254 @@
+import { describe, expect, it } from "vitest";
+import { estimateFromUsdCatalog, formatUsd, gatewayCoinsToUsd } from "../src/lib/usdPricing";
+
+describe("reported gateway charges", () => {
+  it("converts legacy coin amounts to the observed USD charge without using them as estimates", () => {
+    expect(gatewayCoinsToUsd(15)).toBeCloseTo(0.15);
+    expect(formatUsd(gatewayCoinsToUsd(15))).toBe("$0.15");
+    expect(gatewayCoinsToUsd(10)).toBeCloseTo(0.1);
+  });
+});
+
+describe("live USD catalog estimates", () => {
+  it("uses the exact per-use text-to-image feature without inventing output-count pricing", () => {
+    const result = estimateFromUsdCatalog(
+      { text2image_a2e_v3_2k: 0.25 },
+      { text2image_a2e_v3_2k: "per_use" },
+      { id: "a2e-image", name: "A2E Image", endpoint: "/v1/userText2Image/start" },
+      { model_type: "a2e-v3", resolution: "2K", max_images: 3 },
+    );
+    expect(result?.key).toBe("text2image_a2e_v3_2k");
+    expect(result?.unitUsd).toBe(0.25);
+    expect(result?.unitCount).toBe(1);
+    expect(result?.totalUsd).toBeCloseTo(0.25);
+    expect(result?.unit).toBe("per_use");
+  });
+
+  it("multiplies per-second USD by requested duration and output count", () => {
+    const result = estimateFromUsdCatalog(
+      { kling40_flash_video_720p_per_second: 0.5 },
+      { kling40_flash_video_720p_per_second: "per_second" },
+      { id: "kling-4.0", name: "Kling 4.0", endpoint: "/v1/klingVideo/start" },
+      { version: "4.0-flash", mode: "text-to-video", resolution: "720p", duration: 5 },
+    );
+    expect(result?.unitCount).toBe(5);
+    expect(result?.totalUsd).toBeCloseTo(2.5);
+  });
+
+  it("joins Nano Banana 3 to the exact resolution feature key", () => {
+    const result = estimateFromUsdCatalog(
+      { nano_banana_3_1k: 0.1, nano_banana_3_2k: 0.15, nano_banana_3_4k: 0.25, nano_banana_3_8k: 0.45 },
+      { nano_banana_3_1k: "per_use", nano_banana_3_2k: "per_use", nano_banana_3_4k: "per_use", nano_banana_3_8k: "per_use" },
+      { id: "nano-banana", name: "Nano Banana", endpoint: "/v1/userNanoBanana/start" },
+      { model: "nano-banana-3", image_size: "4K" },
+    );
+    expect(result).toMatchObject({ key: "nano_banana_3_4k", unitUsd: 0.25, unit: "per_use" });
+  });
+
+  it("prices ThinkSound only from its exact per-output feature", () => {
+    const result = estimateFromUsdCatalog(
+      { thinksound: 0.1, suno_generate: 0.08 },
+      { thinksound: "per_output", suno_generate: "per_use" },
+      { id: "think-sound", name: "ThinkSound", endpoint: "/v1/thinkSound/start" },
+      { video_url: "https://example.test/source.mp4", caption: "Rain" },
+    );
+    expect(result).toMatchObject({ key: "thinksound", unitUsd: 0.1, unit: "per_output", totalUsd: 0.1 });
+  });
+
+  it("uses the dedicated Kling 3 motion-control rate, not the standard video rate", () => {
+    const prices = { kling30_motion_control_pro_per_second: 0.14, kling30_video_pro_per_second: 0.09 };
+    const units = { kling30_motion_control_pro_per_second: "per_second", kling30_video_pro_per_second: "per_second" };
+    const result = estimateFromUsdCatalog(
+      prices,
+      units,
+      { id: "kling-3.0", endpoint: "/v1/klingVideo/start" },
+      { version: "3.0", mode: "motion-control", quality_mode: "pro", duration: 5, video_url: "https://example.test/motion.mp4" },
+    );
+    expect(result?.key).toBe("kling30_motion_control_pro_per_second");
+    expect(result?.totalUsd).toBeCloseTo(0.7);
+    expect(estimateFromUsdCatalog(prices, units, { id: "kling-3.0", endpoint: "/v1/klingVideo/start" }, {
+      version: "3.0", mode: "motion-control", quality_mode: "pro", duration: 5, sound: true,
+    })).toBeNull();
+  });
+
+  it("limits Wan 2.7 pricing to its cataloged image-to-video modes", () => {
+    const prices = { wan27_image2video_720p_per_sec: 0.08 };
+    const units = { wan27_image2video_720p_per_sec: "per_second" };
+    const model = { id: "wan-2.7", endpoint: "/v1/userWan25/start" };
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "first_frame", image_url: "https://example.test/frame.png", resolution: "720p", duration: 5,
+    })).toMatchObject({ key: "wan27_image2video_720p_per_sec", totalUsd: 0.4 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "video_extend", last_frame_url: "https://example.test/end.png", first_clip_url: "https://example.test/source.mp4", resolution: "720p", duration: 5,
+    })).toBeNull();
+  });
+
+  it("does not estimate HappyWan from output seconds when the request also bills source-video seconds", () => {
+    const prices = { happywan_video_720p_per_sec: 0.5 };
+    const units = { happywan_video_720p_per_sec: "per_second" };
+    const model = { id: "happy-wan", endpoint: "/v1/happyWanVideo/start" };
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "happy-wan", input: { prompt: "A scene", media: [{ type: "reference_video", url: "https://example.test/ref.mp4" }] },
+      parameters: { resolution: "720P", duration: 5, reference_task_type: "reference" },
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "happy-wan", input: { prompt: "A scene", media: [] },
+      parameters: { resolution: "720P", duration: 5, reference_task_type: "auto" },
+    })).toMatchObject({ key: "happywan_video_720p_per_sec", totalUsd: 2.5 });
+  });
+
+  it("does not price Talking Video from the user-entered fallback instead of probed audio duration", () => {
+    const result = estimateFromUsdCatalog(
+      { talking_video_per_second_factor: 0.06 },
+      { talking_video_per_second_factor: "per_second_factor" },
+      { id: "talking-video", endpoint: "/v1/talkingVideo/start" },
+      { duration: 12, audio_url: "https://example.test/voice.wav" },
+    );
+    expect(result).toBeNull();
+  });
+
+  it("maps documented A2E v2 Flash image-to-video to the shared base row", () => {
+    const result = estimateFromUsdCatalog(
+      { image2video_base: 0.02 },
+      { image2video_base: "per_second" },
+      { id: "a2e-video", endpoint: "/v1/userImage2Video/start" },
+      { model_version: "a2e-v2-flash", generation_mode: "image-to-video", image_url: "https://example.test/frame.png", video_time: 5, auto_add_audio: true },
+    );
+    expect(result).toMatchObject({ key: "image2video_base", unitCount: 5, totalUsd: 0.1 });
+  });
+
+  it("prices A2E v2 text-to-video and Flash from their documented per-second rows", () => {
+    const prices = { image2video_base: 0.02, image2video_v2_base: 0.03 };
+    const units = { image2video_base: "per_second", image2video_v2_base: "per_second" };
+    const model = { id: "a2e-video", endpoint: "/v1/userImage2Video/start" };
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_version: "a2e-v2", generation_mode: "text-to-video", video_time: 5,
+    })).toMatchObject({ key: "image2video_v2_base", unitCount: 5, totalUsd: 0.15 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_version: "a2e-v2-flash", generation_mode: "text-to-video", video_time: 5,
+    })).toMatchObject({ key: "image2video_base", unitCount: 5, totalUsd: 0.1 });
+  });
+
+  it("does not estimate A2E operations whose composite charges are absent from the USD rows", () => {
+    const prices = { image2video_base: 0.02, image2video_v2_base: 0.03 };
+    const units = { image2video_base: "per_second", image2video_v2_base: "per_second" };
+    const model = { id: "a2e-video", endpoint: "/v1/userImage2Video/start" };
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_version: "a2e", generation_mode: "image-to-video", image_url: "https://example.test/frame.png", video_time: 5, auto_add_audio: true,
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_version: "a2e-v2", generation_mode: "image-to-video", image_url: "https://example.test/frame.png", starting_video_url: "https://example.test/input.mp4", video_time: 5,
+    })).toBeNull();
+  });
+
+  it("prices Seedance 2.x generated audio from the tier output rate, not the older route multiplier", () => {
+    const prices = {
+      seedance2_video_mini_480p_per_sec: 0.05,
+      seedance2_video_std_480p_per_sec: 0.09,
+    };
+    const units = {
+      seedance2_video_mini_480p_per_sec: "per_second",
+      seedance2_video_std_480p_per_sec: "per_second",
+    };
+    const model = { id: "seedance-2.0", endpoint: "/v1/seedance2Video/start" };
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_version: "mini", resolution: "480p", duration: 5, generate_audio: true,
+    })).toMatchObject({ key: "seedance2_video_mini_480p_per_sec", unitCount: 5, totalUsd: 0.25 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_version: "standard", resolution: "480p", duration: 5, generate_audio: false,
+    })).toMatchObject({ key: "seedance2_video_std_480p_per_sec", unitCount: 5 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_version: "standard", resolution: "480p", duration: 5, generate_audio: false,
+    })?.totalUsd).toBeCloseTo(0.45);
+  });
+
+  it("does not match a Nano Banana base rate when Google Search adds a separate feature", () => {
+    const result = estimateFromUsdCatalog(
+      { nano_banana_2_2k: 0.08, nano_banana_google_search: 0.05 },
+      { nano_banana_2_2k: "per_use", nano_banana_google_search: "per_use" },
+      { id: "nano-banana", endpoint: "/v1/userNanoBanana/start" },
+      { model: "nano-banana-2", image_size: "2K", google_search: true },
+    );
+    expect(result).toBeNull();
+  });
+
+  it("does not omit Seedream reference and layer-decomposition charges", () => {
+    const prices = { text2image_seedream_5_5_standard: 0.1, text2image_seedream_5_pro_2k: 0.11 };
+    const units = { text2image_seedream_5_5_standard: "per_use", text2image_seedream_5_pro_2k: "per_use" };
+    const model = { id: "seedream", endpoint: "/v1/userText2Image/start" };
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_type: "seedream", model_version: "5.5", resolution: "1K", input_images: ["https://example.test/ref.png"],
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_type: "seedream", model_version: "5.0-pro", resolution: "2K", input_images: ["a", "b"],
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_type: "seedream", model_version: "5.5", resolution: "2K", layer_decomposition_options: { max_images: 5 },
+    })).toBeNull();
+  });
+
+  it("does not borrow a standard Nano Banana price for layer decomposition", () => {
+    const result = estimateFromUsdCatalog(
+      { nano_banana_3_1k: 0.1 },
+      { nano_banana_3_1k: "per_use" },
+      { id: "nano-banana", name: "Nano Banana", endpoint: "/v1/userNanoBanana/start" },
+      { model: "nano-banana-3-layer-decomposition", image_size: "1K", num_layers: 4 },
+    );
+    expect(result).toBeNull();
+  });
+
+  it("joins Nano Banana 3 to the exact resolution feature key", () => {
+    const result = estimateFromUsdCatalog(
+      { nano_banana_3_1k: 0.1, nano_banana_3_2k: 0.15, nano_banana_3_4k: 0.25, nano_banana_3_8k: 0.45 },
+      { nano_banana_3_1k: "per_use", nano_banana_3_2k: "per_use", nano_banana_3_4k: "per_use", nano_banana_3_8k: "per_use" },
+      { id: "nano-banana", name: "Nano Banana", endpoint: "/v1/userNanoBanana/start" },
+      { model: "nano-banana-3", image_size: "4K" },
+    );
+    expect(result).toMatchObject({ key: "nano_banana_3_4k", unitUsd: 0.25, unit: "per_use" });
+  });
+
+  it("prices ThinkSound only from its exact per-output feature", () => {
+    const result = estimateFromUsdCatalog(
+      { thinksound: 0.1, suno_generate: 0.08 },
+      { thinksound: "per_output", suno_generate: "per_use" },
+      { id: "think-sound", name: "ThinkSound", endpoint: "/v1/thinkSound/start" },
+      { video_url: "https://example.test/source.mp4", caption: "Rain" },
+    );
+    expect(result).toMatchObject({ key: "thinksound", unitUsd: 0.1, unit: "per_output", totalUsd: 0.1 });
+  });
+
+  it("does not borrow a standard Nano Banana price for layer decomposition", () => {
+    const result = estimateFromUsdCatalog(
+      { nano_banana_3_1k: 0.1 },
+      { nano_banana_3_1k: "per_use" },
+      { id: "nano-banana", name: "Nano Banana", endpoint: "/v1/userNanoBanana/start" },
+      { model: "nano-banana-3-layer-decomposition", image_size: "1K", num_layers: 4 },
+    );
+    expect(result).toBeNull();
+  });
+
+  it("does not guess when several catalog prices match equally well", () => {
+    const result = estimateFromUsdCatalog(
+      { kling_4_0_a: 0.04, kling_4_0_b: 0.05 },
+      { kling_4_0_a: "per_use", kling_4_0_b: "per_use" },
+      { id: "kling-4.0", name: "Kling 4.0", endpoint: "/v1/klingVideo/start" },
+      {},
+    );
+    expect(result).toBeNull();
+  });
+
+  it("rejects credit-only data and unknown billing units", () => {
+    const result = estimateFromUsdCatalog(
+      { kling_4_0: 25 },
+      { kling_4_0: "credits" },
+      { id: "kling-4.0", name: "Kling 4.0", endpoint: "/v1/klingVideo/start" },
+      {},
+    );
+    expect(result).toBeNull();
+  });
+
+  it("formats currency without rounding away small USD prices", () => {
+    expect(formatUsd(0.0045)).toBe("$0.0045");
+    expect(formatUsd(1.2)).toBe("$1.20");
+  });
+});

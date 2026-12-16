@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { MODELS, getDef } from "../src/lib/registry";
 import { buildRequest } from "../src/lib/engine";
-import { fresh, model, useStore, withPrompt } from "./helpers";
+import { fresh, makeNode, model, useStore, withPrompt } from "./helpers";
 
 /**
  * Every model must produce a request body A2E will accept from a freshly created node.
@@ -258,6 +258,130 @@ describe("Wan 2.6 Reference wire payload", () => {
   });
 });
 
+describe("Wan 2.5 / 2.6 / 2.7 (/v1/userWan25/start) wire payload", () => {
+  it("keeps duration as a string enum across Wan 2.5, Wan 2.6, and all Wan 2.7 modes while Wan Spicy stays numeric", async () => {
+    for (const [id, params] of [
+      ["wan-2.5", { duration: "5" }],
+      ["wan-2.6", { model: "wan2.6-i2v", duration: "5" }],
+      ["wan-2.6", { model: "wan2.6-i2v-flash", duration: "10" }],
+      ["wan-2.7", { task_type: "text_to_video", duration: "5" }],
+      ["wan-2.7", { task_type: "first_frame", duration: "5" }],
+      ["wan-2.7", { task_type: "first_last_frame", duration: "5" }],
+      ["wan-2.7", { task_type: "video_extend", duration: "5" }],
+      ["wan-2.7", { task_type: "video_edit", duration: "5" }],
+    ] as [string, Record<string, any>][]) {
+      const n = withPrompt(model(id, params));
+      const { body, error } = await buildRequest(n.id, true);
+      expect(error, `${id} ${JSON.stringify(params)}`).toBeUndefined();
+      expect(body.duration, `${id} ${JSON.stringify(params)}`).toBe(params.duration);
+      expect(typeof body.duration, `${id} ${JSON.stringify(params)}`).toBe("string");
+    }
+
+    const img = makeNode("media", { x: -400, y: 200 }, { media: "image" });
+    img.data.items = [{ id: "i1", url: "https://example.test/ref.png", name: "ref.png", kind: "image" }];
+    useStore.getState().addNode(img);
+    const refNode = withPrompt(model("wan-2.7", { task_type: "reference_image", duration: "5" }));
+    useStore.getState().connect({ source: img.id, target: refNode.id, targetHandle: "refImages", sourceHandle: null } as any);
+    const refBuilt = await buildRequest(refNode.id, true);
+    expect(refBuilt.error).toBeUndefined();
+    expect(refBuilt.body.duration).toBe("5");
+    expect(typeof refBuilt.body.duration).toBe("string");
+    expect(refBuilt.body.reference_media).toEqual([{ type: "reference_image", url: "https://example.test/ref.png" }]);
+
+    const spicy = withPrompt(model("wan-spicy", { model: "wan2.7-i2v-spicy", duration_s: "5" }));
+    const spicyBuilt = await buildRequest(spicy.id, true);
+    expect(spicyBuilt.error).toBeUndefined();
+    expect(spicyBuilt.body.duration).toBe(5);
+    expect(typeof spicyBuilt.body.duration).toBe("number");
+  });
+
+  it("validates Wan 2.7 Edit and video-reference duration caps", () => {
+    const def = getDef("wan-2.7")!;
+    expect(def.validate?.({ task_type: "video_edit", resolution: "720p", duration: "15" }, { refImages: [], refVideos: [] })).toContain("5–10s");
+    expect(def.validate?.({ task_type: "video_edit", resolution: "720p", duration: "4" }, { refImages: [], refVideos: [] })).toContain("5–10s");
+    expect(def.validate?.({ task_type: "reference_image", resolution: "720p", duration: "15" }, { refImages: [], refVideos: ["https://example.test/v.mp4"] })).toContain("2–10s");
+    expect(def.validate?.({ task_type: "reference_image", resolution: "720p", duration: "15" }, { refImages: ["https://example.test/i.png"], refVideos: [] })).toBeUndefined();
+  });
+});
+
+describe("Wan 3.0 & Wan 3.0 Prime (/v1/userWan30/start) wire payload", () => {
+  it("keeps integer parameters.duration (including -1), uppercase resolution, and clean media across both tiers and all 4 modes", async () => {
+    for (const mdl of ["wan3.0-video", "wan3.0-video-prime"]) {
+      const t2v = withPrompt(model("wan-3.0", { model: mdl, mode: "text-to-video", resolution: "1080P", duration: "5" }));
+      const rT2v = await buildRequest(t2v.id, true);
+      expect(rT2v.error).toBeUndefined();
+      expect(rT2v.body).toMatchObject({
+        model: mdl,
+        mode: "text-to-video",
+        input: { prompt: "a cinematic shot, 35mm" },
+        parameters: { resolution: "1080P", ratio: "adaptive", duration: 5, audio: true, prompt_extend: false },
+      });
+      expect(typeof rT2v.body.parameters.duration).toBe("number");
+      expect(rT2v.body).not.toHaveProperty("negative_prompt");
+
+      const auto = withPrompt(model("wan-3.0", { model: mdl, mode: "text-to-video", resolution: "720P", auto_duration: true }));
+      const rAuto = await buildRequest(auto.id, true);
+      expect(rAuto.error).toBeUndefined();
+      expect(rAuto.body.parameters.duration).toBe(-1);
+      expect(typeof rAuto.body.parameters.duration).toBe("number");
+
+      const img = makeNode("media", { x: -400, y: 200 }, { media: "image" });
+      img.data.items = [{ id: "i1", url: "https://example.test/first.png", name: "first.png", kind: "image" }];
+      const img2 = makeNode("media", { x: -400, y: 320 }, { media: "image" });
+      img2.data.items = [{ id: "i2", url: "https://example.test/last.png", name: "last.png", kind: "image" }];
+      useStore.getState().addNode(img);
+      useStore.getState().addNode(img2);
+
+      const ff = withPrompt(model("wan-3.0", { model: mdl, mode: "first-frame", resolution: "480P", duration: "10" }));
+      useStore.getState().connect({ source: img.id, target: ff.id, targetHandle: "firstFrame", sourceHandle: null } as any);
+      const rFf = await buildRequest(ff.id, true);
+      expect(rFf.error).toBeUndefined();
+      expect(rFf.body.input.media).toEqual([{ type: "first_frame", url: "https://example.test/first.png" }]);
+      expect(rFf.body.parameters.duration).toBe(10);
+
+      const flf = withPrompt(model("wan-3.0", { model: mdl, mode: "first-last-frames", resolution: "1080P", duration: "5" }));
+      useStore.getState().connect({ source: img.id, target: flf.id, targetHandle: "firstFrame", sourceHandle: null } as any);
+      useStore.getState().connect({ source: img2.id, target: flf.id, targetHandle: "lastFrame", sourceHandle: null } as any);
+      const rFlf = await buildRequest(flf.id, true);
+      expect(rFlf.error).toBeUndefined();
+      expect(rFlf.body.input.media).toEqual([
+        { type: "first_frame", url: "https://example.test/first.png" },
+        { type: "last_frame", url: "https://example.test/last.png" },
+      ]);
+
+      const vid = makeNode("media", { x: -400, y: 440 }, { media: "video" });
+      vid.data.items = [{ id: "v1", url: "https://example.test/ref.mp4", name: "ref.mp4", kind: "video" }];
+      const aud = makeNode("media", { x: -400, y: 560 }, { media: "audio" });
+      aud.data.items = [{ id: "a1", url: "https://example.test/ref.mp3", name: "ref.mp3", kind: "audio" }];
+      useStore.getState().addNode(vid);
+      useStore.getState().addNode(aud);
+
+      const ref = withPrompt(model("wan-3.0", { model: mdl, mode: "reference", resolution: "1080P", duration: "5" }));
+      useStore.getState().connect({ source: img.id, target: ref.id, targetHandle: "refImages", sourceHandle: null } as any);
+      useStore.getState().connect({ source: vid.id, target: ref.id, targetHandle: "refVideos", sourceHandle: null } as any);
+      useStore.getState().connect({ source: aud.id, target: ref.id, targetHandle: "refAudios", sourceHandle: null } as any);
+      const rRef = await buildRequest(ref.id, true);
+      expect(rRef.error).toBeUndefined();
+      expect(rRef.body.input.media).toEqual([
+        { type: "reference_image", url: "https://example.test/first.png" },
+        { type: "reference_video", url: "https://example.test/ref.mp4", duration: 5 },
+        { type: "reference_audio", url: "https://example.test/ref.mp3", duration: 5 },
+      ]);
+    }
+  });
+
+  it("validates Wan 3.0 resolution and duration bounds", () => {
+    const def = getDef("wan-3.0")!;
+    const empty = { refImages: [], refVideos: [], refAudios: [] };
+    expect(def.validate?.({ mode: "text-to-video", resolution: "720p", duration: "5" }, empty)).toContain("480P, 720P, or 1080P");
+    expect(def.validate?.({ mode: "text-to-video", resolution: "1080P", duration: "1" }, empty)).toContain("2–30s");
+    expect(def.validate?.({ mode: "text-to-video", resolution: "1080P", duration: "31" }, empty)).toContain("2–30s");
+    expect(def.validate?.({ mode: "text-to-video", resolution: "1080P", duration: "5.5" }, empty)).toContain("2–30s");
+    expect(def.validate?.({ mode: "text-to-video", resolution: "1080P", auto_duration: true, duration: "1" }, empty)).toBeUndefined();
+    expect(def.validate?.({ mode: "reference", resolution: "1080P", duration: "5" }, empty)).toContain("at least one asset");
+  });
+});
+
 /**
  * A2E declares duration/number fields as integers. Controls store text, so every model used
  * to send "5" — which the API rejects with a bare "Validation Failed". This is the whole-set
@@ -266,6 +390,7 @@ describe("Wan 2.6 Reference wire payload", () => {
 describe("numeric fields are sent as numbers", () => {
   const NUMERIC =
     /^(duration|duration_s|duration_sel|video_time|video_time_sel|video_time_ext|number_of_images|max_images|n|num_images|num_outputs|count|width|height|seed|fps|frame_rate|num_frames)$/;
+  const STRING_DURATION_MODELS = new Set(["grok-video", "wan-2.6-r2v", "wan-2.5", "wan-2.6", "wan-2.7"]);
 
   it("no model sends a numeric field as a string, except schema-declared duration string enums", async () => {
     const offenders: string[] = [];
@@ -276,7 +401,7 @@ describe("numeric fields are sent as numbers", () => {
       const walk = (o: any, path: string) => {
         if (!o || typeof o !== "object") return;
         for (const [k, v] of Object.entries(o)) {
-          const stringDurationEnum = (def.id === "grok-video" || def.id === "wan-2.6-r2v") && k === "duration";
+          const stringDurationEnum = STRING_DURATION_MODELS.has(def.id) && k === "duration";
           if (NUMERIC.test(k) && typeof v === "string" && !stringDurationEnum) offenders.push(`${def.id}.${path}${k} = ${JSON.stringify(v)}`);
           if (typeof v === "object") walk(v, `${path}${k}.`);
         }

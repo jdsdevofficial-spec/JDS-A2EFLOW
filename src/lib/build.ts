@@ -251,6 +251,15 @@ const NUMERIC_KEYS = new Set([
   "width", "height", "seed", "fps", "frame_rate", "num_frames", "cfg_scale", "steps",
 ]);
 
+/**
+ * Routes whose OpenAPI schema explicitly declares `duration` as a string enum instead of a number:
+ * - `/v1/grokVideo/start` (`grok-video`): `"6" | "10" | "15"`
+ * - `/v1/userWan26R2V/start` (`wan-2.6-r2v`): `"2".."10"`
+ * - `/v1/userWan25/start` (`wan-2.5`, `wan-2.6`, `wan-2.7`): `"5" | "10"` or `"2".."15"` (mode-dependent)
+ * Note `/v1/userWanSpicy/start` (`wan-spicy`) declares `duration` as a number, so it stays numeric.
+ */
+const STRING_DURATION_MODELS = new Set(["grok-video", "wan-2.6-r2v", "wan-2.5", "wan-2.6", "wan-2.7"]);
+
 function numericBody(value: any, key?: string, keepDurationString = false): any {
   if (Array.isArray(value)) return value.map((v) => numericBody(v, key, keepDurationString));
   if (value && typeof value === "object") {
@@ -258,9 +267,7 @@ function numericBody(value: any, key?: string, keepDurationString = false): any 
     for (const k of Object.keys(value)) out[k] = numericBody(value[k], k, keepDurationString);
     return out;
   }
-  // Grok Imagine Video and Wan 2.6 Reference declare duration as a string enum in the API schema
-  // ("6" | "10" | "15" and "2".."10" respectively), unlike most video routes that declare a numeric
-  // duration. Do not coerce these values to numbers: the API rejects them as "Validation Failed".
+  // Do not coerce schema-declared string-enum duration fields to numbers: the API rejects them as "Validation Failed".
   if (key === "duration" && keepDurationString) return value;
   if (typeof value === "string" && key && NUMERIC_KEYS.has(key)) {
     const trimmed = value.trim();
@@ -344,8 +351,26 @@ export async function buildRequest(id: string, preview: boolean): Promise<{ def:
   const body = stripBlockedBody(numericBody(
     clean({ ...(def.named === false ? {} : { name: title }), ...built, ...extra.value }),
     undefined,
-    def.id === "grok-video" || def.id === "wan-2.6-r2v",
+    STRING_DURATION_MODELS.has(def.id),
   ), def.group);
+  // Enforce Wan 3.0 / Wan 3.0 Prime reference-video duration rules from the live OpenAPI schema
+  // using probed media durations (preview mode substitutes a synthetic 5s duration).
+  if (!preview && !error && def.endpoint === "/v1/userWan30/start") {
+    const media = Array.isArray(body.input?.media) ? body.input.media : [];
+    const refVids = media.filter((m: any) => m?.type === "reference_video" && typeof m.duration === "number" && m.duration > 0);
+    const badClip = refVids.find((m: any) => m.duration < 1 || m.duration > 15);
+    if (badClip) {
+      error = `Wan 3.0 reference videos must each be 1–15s (got ${badClip.duration}s).`;
+    } else if (refVids.length) {
+      const totalRef = Math.round(refVids.reduce((sum: number, m: any) => sum + m.duration, 0) * 10) / 10;
+      const outDur = Number(body.parameters?.duration);
+      if (totalRef > 15) {
+        error = `Wan 3.0 reference videos total ${totalRef}s (max 15s).`;
+      } else if (outDur > 0 && totalRef + outDur > 30) {
+        error = `Wan 3.0 reference videos (${totalRef}s) + output (${outDur}s) = ${Math.round((totalRef + outDur) * 10) / 10}s (max 30s).`;
+      }
+    }
+  }
   // Character limits, measured on the body that is about to be sent.
   //
   // Not on the prompt node's text, and not on the parser's: a parser sends nothing — it hands out

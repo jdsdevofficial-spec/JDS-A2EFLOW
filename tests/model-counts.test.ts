@@ -22,7 +22,7 @@ describe("variants count as models", () => {
   it("a single-model node counts as 1", () => {
     expect(variantCount(getDef("seedance-2.5")!)).toBe(1);
     expect(variantCount(getDef("wan-2.5")!)).toBe(1);
-    expect(variantCount(getDef("seedance-1.5")!)).toBe(1);
+    expect(getDef("seedance-1.5")).toBeUndefined();
   });
 
   it("modes and quality are not models", () => {

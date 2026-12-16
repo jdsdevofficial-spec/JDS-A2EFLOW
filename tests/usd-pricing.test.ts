@@ -84,6 +84,73 @@ describe("live USD catalog estimates", () => {
     })).toBeNull();
   });
 
+  it("restricts Wan 2.6 to 720p/1080p and prices Wan 2.6 Flash with the audio multiplier", async () => {
+    const { getDef, normalizeParams } = await import("../src/lib/registry");
+    const wan26 = getDef("wan-2.6")!;
+    const wan25 = getDef("wan-2.5")!;
+    const resOpts = (def: typeof wan26) =>
+      ((def.fields.find((f) => f.key === "resolution") as any).options as { value: string }[]).map((x) => x.value);
+
+    expect(resOpts(wan26)).toEqual(["720p", "1080p"]);
+    expect(resOpts(wan25)).toEqual(["480p", "720p", "1080p"]);
+    expect(normalizeParams(wan26, { resolution: "480p" }).resolution).toBe("720p");
+    expect(wan26.validate?.({ resolution: "480p" }, {})).toContain("720p or 1080p");
+
+    const prices = {
+      wan26_image2video_720p_per_sec: 0.08,
+      wan26_image2video_1080p_per_sec: 0.1,
+      wan26_flash_image2video_720p_per_sec: 0.02,
+      wan26_flash_image2video_1080p_per_sec: 0.03,
+    };
+    const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_second"]));
+    const multipliers = { wan26_flash_audio_multiplier: 2 };
+    const model = { id: "wan-2.6", endpoint: "/v1/userWan25/start" };
+    const img = "https://example.test/frame.png";
+
+    expect(estimateFromUsdCatalog(prices, units, model, { model: "wan2.6-i2v", image_url: img, resolution: "480p", duration: 5 })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, { model: "wan2.6-i2v", image_url: img, resolution: "720p", duration: 5 }))
+      .toMatchObject({ key: "wan26_image2video_720p_per_sec", unitUsd: 0.08, totalUsd: 0.4 });
+    expect(estimateFromUsdCatalog(prices, units, model, { model: "wan2.6-i2v-flash", image_url: img, resolution: "720p", duration: 5, audio: false }, multipliers))
+      .toMatchObject({ key: "wan26_flash_image2video_720p_per_sec", unitUsd: 0.02, totalUsd: 0.1 });
+    expect(estimateFromUsdCatalog(prices, units, model, { model: "wan2.6-i2v-flash", image_url: img, resolution: "720p", duration: 5, audio: true }, multipliers))
+      .toMatchObject({ key: "wan26_flash_image2video_720p_per_sec", unitUsd: 0.04, totalUsd: 0.2 });
+    expect(estimateFromUsdCatalog(prices, units, model, { model: "wan2.6-i2v-flash", image_url: img, resolution: "1080p", duration: 5, audio: true }, multipliers))
+      .toMatchObject({ key: "wan26_flash_image2video_1080p_per_sec", unitUsd: 0.06, totalUsd: 0.3 });
+    expect(estimateFromUsdCatalog(prices, units, model, { model: "wan2.6-i2v-flash", image_url: img, resolution: "720p", duration: 5, audio: true })).toBeNull();
+  });
+
+  it("prices Wan 2.6 Reference for image-only inputs and fails closed when video inputs are present", () => {
+    const prices = {
+      wan26_r2v_flash_720p_no_audio_per_sec: 0.02,
+      wan26_r2v_flash_720p_audio_per_sec: 0.04,
+      wan26_r2v_flash_1080p_no_audio_per_sec: 0.03,
+      wan26_r2v_flash_1080p_audio_per_sec: 0.05,
+      wan26_r2v_std_720p_per_sec: 0.08,
+      wan26_r2v_std_1080p_per_sec: 0.1,
+    };
+    const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_second"]));
+    const model = { id: "wan-2.6-r2v", endpoint: "/v1/userWan26R2V/start" };
+
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.6-r2v-flash", reference_durations: [0], duration: "5", resolution: "720p", audio: true,
+    })).toMatchObject({ key: "wan26_r2v_flash_720p_audio_per_sec", unitUsd: 0.04, totalUsd: 0.2 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.6-r2v-flash", reference_durations: [0], duration: "5", resolution: "720p", audio: false,
+    })).toMatchObject({ key: "wan26_r2v_flash_720p_no_audio_per_sec", unitUsd: 0.02, totalUsd: 0.1 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.6-r2v-flash", reference_durations: [0], duration: "5", resolution: "1080p", audio: true,
+    })).toMatchObject({ key: "wan26_r2v_flash_1080p_audio_per_sec", unitUsd: 0.05, totalUsd: 0.25 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.6-r2v", reference_durations: [0], duration: "5", resolution: "1080p", audio: true,
+    })).toMatchObject({ key: "wan26_r2v_std_1080p_per_sec", unitUsd: 0.1, totalUsd: 0.5 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.6-r2v-flash", reference_durations: [5], duration: "5", resolution: "720p", audio: true,
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.6-r2v-flash", duration: "5", resolution: "720p", audio: true,
+    })).toBeNull();
+  });
+
   it("limits Wan 2.7 pricing to its cataloged image-to-video modes", () => {
     const prices = { wan27_image2video_720p_per_sec: 0.08 };
     const units = { wan27_image2video_720p_per_sec: "per_second" };

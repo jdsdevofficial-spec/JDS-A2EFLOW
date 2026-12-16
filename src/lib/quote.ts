@@ -36,12 +36,15 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
       table.units ?? {},
       { id: def.id, name: def.name, endpoint: def.endpoint },
       body ?? {},
+      table.multipliers,
     );
     const node = st().nodes.find((n) => n.id === id);
     const label = (node?.data.title as string) || exactModelName(def, normalizeParams(def, node?.data.params));
     if (!estimate) {
       const reason = def.endpoint === "/v1/userGrokImage/start"
         ? "No USD catalog price or billing unit is published for Grok Imagine Image; only the completed task's reported charge can be shown."
+        : def.endpoint === "/v1/userWan26R2V/start" && Array.isArray(body?.reference_durations) && body.reference_durations.some((d: any) => Number(d) !== 0)
+          ? "Wan 2.6 Reference with video inputs bills input-video duration plus output duration; image-only references show live estimates."
         : def.endpoint === "/v1/userImage2Video/start" && body?.generation_mode === "reference-to-video"
           ? "Cheap.dev publishes no separate USD catalog rate for A2E Video Reference mode; only the completed task's reported charge can be shown."
           : def.endpoint === "/v1/userImage2Video/start" && body?.starting_video_url

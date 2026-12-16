@@ -24,6 +24,19 @@ describe("live USD catalog estimates", () => {
     expect(result?.unit).toBe("per_use");
   });
 
+  it("maps A2E Image v2 preset resolutions to Cheap.dev's text2image_a2e_* catalog keys", () => {
+    const prices = { text2image_a2e_1k: 0.1, text2image_a2e_1080p: 0.1, text2image_a2e_2k: 0.25 };
+    const units = { text2image_a2e_1k: "per_use", text2image_a2e_1080p: "per_use", text2image_a2e_2k: "per_use" };
+    const model = { id: "a2e-image", name: "A2E Image", endpoint: "/v1/userText2Image/start" };
+    expect(estimateFromUsdCatalog(prices, units, model, { model_type: "a2e-v2", resolution: "1K", max_images: 1 }))
+      .toMatchObject({ key: "text2image_a2e_1k", unitUsd: 0.1, unitCount: 1, unit: "per_use", totalUsd: 0.1 });
+    expect(estimateFromUsdCatalog(prices, units, model, { model_type: "a2e-v2", resolution: "1080P", max_images: 1 }))
+      .toMatchObject({ key: "text2image_a2e_1080p", unitUsd: 0.1, unitCount: 1, unit: "per_use", totalUsd: 0.1 });
+    expect(estimateFromUsdCatalog(prices, units, model, { model_type: "a2e-v2", resolution: "2K", max_images: 2 }))
+      .toMatchObject({ key: "text2image_a2e_2k", unitUsd: 0.25, unitCount: 1, unit: "per_use", totalUsd: 0.25 });
+    expect(estimateFromUsdCatalog(prices, units, model, { model_type: "a2e-v2", resolution: "", max_images: 1 })).toBeNull();
+  });
+
   it("multiplies per-second USD by requested duration and output count", () => {
     const result = estimateFromUsdCatalog(
       { kling40_flash_video_720p_per_second: 0.5 },

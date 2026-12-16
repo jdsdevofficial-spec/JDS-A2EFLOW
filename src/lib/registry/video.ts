@@ -636,7 +636,9 @@ const a2eVideo: ModelDef = {
     // These are upstream model-version identifiers. Price is estimated separately from the
     // selected request and Cheap.dev's live USD catalog, never from a baked-in credit label.
     sel("model_version", "Model", o(["a2e", "A2E v1"], ["a2e-v2", "A2E v2"], ["a2e-v2-flash", "A2E v2 Flash"]), "a2e-v2", { full: true }),
-    sel("gmode", "Mode", o(["image-to-video", "Image → Video"], ["text-to-video", "Text → Video"], ["reference-to-video", "Reference"], ["first-last-frame", "First + Last frame"], ["extend-video", "Extend video"]), "image-to-video", { full: true }),
+    sel("gmode", "Mode", (p) => (p.model_version === "a2e"
+      ? o(["image-to-video", "Image → Video"], ["reference-to-video", "Reference"], ["first-last-frame", "First + Last frame"], ["extend-video", "Extend video"])
+      : o(["image-to-video", "Image → Video"], ["text-to-video", "Text → Video"], ["reference-to-video", "Reference"], ["first-last-frame", "First + Last frame"], ["extend-video", "Extend video"])), "image-to-video", { full: true }),
     sld("video_time", "Duration", 3, 20, 5, { unit: "s", show: (p) => p.gmode === "image-to-video" || p.gmode === "first-last-frame" }),
     sld("video_time_ext", "Duration", 5, 20, 5, { unit: "s", show: (p) => p.gmode === "extend-video" }),
     // 20 s is a real option: the node's own validation accepts 3–20 s for image-to-video and
@@ -648,7 +650,7 @@ const a2eVideo: ModelDef = {
     tog("auto_add_audio", "Add audio", true, {
       disabled: (p) => p.model_version === "a2e",
       disabledValue: false,
-      hint: "v2 / Flash only — off on v1",
+      hint: (p) => (p.model_version === "a2e" ? "Off on v1" : "Native audio"),
     }),
     tog("extend_prompt", "Extend prompt", true),
     tog("skip_face_enhance", "Skip face enhance", false, { adv: true }),
@@ -660,11 +662,11 @@ const a2eVideo: ModelDef = {
     pImg("image", "Start image", 1, {
       show: (p) => p.gmode === "image-to-video" || p.gmode === "first-last-frame" || p.gmode === "extend-video",
       min: (p) => (p.gmode === "extend-video" ? 0 : 1),
-      hint: "Required for this mode — A2E animates this frame",
+      hint: (p) => (p.gmode === "extend-video" ? "Optional — overrides the opening frame" : "Required for this mode — A2E animates this frame"),
     }),
-    pImg("endImage", "End image", 1, { show: (p) => p.gmode === "first-last-frame", min: 1 }),
-    pVid("startVideo", "Video to extend", 1, { show: (p) => p.gmode === "extend-video", min: 1 }),
-    pImg("refImages", "Reference images", 9, { show: (p) => p.gmode === "reference-to-video" }),
+    pImg("endImage", "End image", 1, { show: (p) => p.gmode === "first-last-frame", min: 1, hint: "Required for First + Last frame" }),
+    pVid("startVideo", "Video to extend", 1, { show: (p) => p.gmode === "extend-video", min: 1, hint: "Required for Extend mode" }),
+    pImg("refImages", "Reference images", 9, { show: (p) => p.gmode === "reference-to-video", hint: "Connect at least one image, video, or audio" }),
     pVid("refVideos", "Reference videos", 3, { show: (p) => p.gmode === "reference-to-video", hint: "Each 2–15s, total ≤15s" }),
     pAud("refAudios", "Reference audio", 3, { show: (p) => p.gmode === "reference-to-video", hint: "Each 2–15s, total ≤15s" }),
   ],
@@ -684,9 +686,10 @@ const a2eVideo: ModelDef = {
     // node fails immediately with a useful sentence instead of a 400 from the API.
     if (g === "image-to-video" && !i.image?.length) return "Connect a start image — A2E video is image-to-video, it cannot generate from a prompt alone.";
     if (g === "first-last-frame" && !i.image?.length) return "First + last frame mode needs a start image (and an end image).";
+    if (g === "first-last-frame" && !i.endImage?.length) return "First + last frame mode needs an end image.";
     if (g === "extend-video" && !i.startVideo?.length) return "Extend mode needs a video to extend.";
     if (g === "reference-to-video") {
-      const n = i.refImages.length + i.refVideos.length + i.refAudios.length;
+      const n = (i.refImages?.length ?? 0) + (i.refVideos?.length ?? 0) + (i.refAudios?.length ?? 0);
       if (!n) return "Reference mode needs at least one asset.";
       if (n > 12) return `At most 12 reference assets (${n}).`;
     }
@@ -700,6 +703,7 @@ const a2eVideo: ModelDef = {
       number_of_images: p.number_of_images, auto_add_audio: p.model_version === "a2e" ? false : !!p.auto_add_audio, force_generate: !!p.force_generate,
       generation_mode: g === "text-to-video" ? "text-to-video" : g === "reference-to-video" ? "reference-to-video" : "image-to-video",
     };
+    if (p.skip_face_enhance) b.skip_face_enhance = true;
     if (g === "first-last-frame") b.model_type = "FLF2V";
     if (g === "image-to-video" || g === "first-last-frame" || g === "extend-video") b.image_url = first(i.image);
     if (g === "first-last-frame") b.end_image_url = first(i.endImage);

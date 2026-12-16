@@ -73,6 +73,30 @@ describe("collapsed nodes", () => {
     );
     expect(m.text).toContain("No price · retry");
     await m.unmount();
+
+    const inv = await mountNode(
+      ModelNode,
+      { id: "m2a", type: "model", position: { x: 0, y: 0 }, data: { modelId: "a2e-video", params: {}, manual: {}, collapsed: true } },
+      { m2a: { status: "idle", quote: null, quoteError: "Start image: needs at least 1, has 0.", quoteStatus: "invalid" } },
+    );
+    expect(inv.text).toContain("Needs input");
+    await inv.unmount();
+
+    const unp = await mountNode(
+      ModelNode,
+      { id: "m2b", type: "model", position: { x: 0, y: 0 }, data: { modelId: "a2e-video", params: {}, manual: {}, collapsed: true } },
+      { m2b: { status: "idle", quote: null, quoteError: "No separate Reference rate.", quoteStatus: "unpriced" } },
+    );
+    expect(unp.text).toContain("No live rate");
+    await unp.unmount();
+
+    const err = await mountNode(
+      ModelNode,
+      { id: "m2c", type: "model", position: { x: 0, y: 0 }, data: { modelId: "a2e-video", params: {}, manual: {}, collapsed: true } },
+      { m2c: { status: "idle", quote: null, quoteError: "Live USD catalog unavailable", quoteStatus: "error" } },
+    );
+    expect(err.text).toContain("Retry price");
+    await err.unmount();
   });
 
   it("hides the CharacterNode body when collapsed and shows it when expanded", async () => {

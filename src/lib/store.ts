@@ -672,7 +672,11 @@ export const useStore = create<State>((set, get) => ({
         if (n.id !== id) return n;
         const prevPinned = Array.isArray(n.data.pinned) ? (n.data.pinned as string[]) : [];
         const pinned = [...new Set([...prevPinned, ...patchKeys])];
-        return { ...n, data: { ...n.data, params: { ...n.data.params, ...patch }, pinned } };
+        const nextParams = { ...n.data.params, ...patch };
+        if (n.data.modelId === "a2e-video" && patch.model_version === "a2e" && !("gmode" in patch) && nextParams.gmode === "text-to-video") {
+          nextParams.gmode = "image-to-video";
+        }
+        return { ...n, data: { ...n.data, params: nextParams, pinned } };
       }),
     }));
     // A price depends on the parameters — including switching from an unpriced mode/model to a

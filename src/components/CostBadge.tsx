@@ -10,15 +10,25 @@ export function CostBadge({ id, hideBasis = false, compact = false }: { id: stri
   const quoting = !!runtime?.quoting;
   const priced = runtime?.quote != null;
   const hasErr = !!runtime?.quoteError;
+  const status = runtime?.quoteStatus;
+  const isUnpriced = hasErr && status === "unpriced";
+  const isInvalid = hasErr && status === "invalid";
+  const invalidLabel = /does not support|mode accepts/i.test(runtime?.quoteError ?? "") ? "Check mode" : "Needs input";
   const label = priced
     ? `≈ ${formatUsd(runtime!.quote!)}${runtime?.quoteBasis ? " · live" : ""}`
     : quoting
       ? (compact ? "Pricing…" : "Checking live price…")
-      : hasErr
-        ? "No price · retry"
-        : runtime?.quote === null
-          ? "No USD price"
-          : "Estimate in USD";
+      : isInvalid
+        ? invalidLabel
+        : isUnpriced
+          ? "No live rate"
+          : status === "error"
+            ? "Retry price"
+            : hasErr
+              ? "No price · retry"
+              : runtime?.quote === null
+                ? "No USD price"
+                : "Estimate in USD";
 
   const button = (
     <button
@@ -27,12 +37,14 @@ export function CostBadge({ id, hideBasis = false, compact = false }: { id: stri
         compact ? "py-0.5" : "py-1",
         priced
           ? "border-ok/30 bg-ok-soft font-mono font-semibold tabular-nums text-ok"
-          : hasErr
-            ? "border-warn/40 bg-warn-soft font-medium text-warn"
-            : "border-line bg-field text-mute hover:text-ink",
+          : isUnpriced
+            ? "border-line bg-field font-medium text-mute hover:text-ink"
+            : hasErr
+              ? "border-warn/40 bg-warn-soft font-medium text-warn"
+              : "border-line bg-field text-mute hover:text-ink",
       )}
       onClick={() => void quoteNode(id)}
-      title={runtime?.quoteError ? `${runtime.quoteError} — click to retry` : runtime?.quoteBasis ?? "Estimate from Cheap.dev's live USD price catalog and billing unit"}
+      title={runtime?.quoteError ? `${runtime.quoteError} — click to ${isUnpriced ? "re-check" : "retry"}` : runtime?.quoteBasis ?? "Estimate from Cheap.dev's live USD price catalog and billing unit"}
     >
       {quoting ? <Loader2 size={11} className="shrink-0 animate-spin" /> : <DollarSign size={11} className="shrink-0" />}
       <span className="truncate">{label}</span>

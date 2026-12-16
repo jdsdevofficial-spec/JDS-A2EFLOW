@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { ContactLinks } from "./ContactLinks";
 import { defaultSettings, feedsPreview, imageSeat, imageSeatWhy, inPorts, nodeGroup, nodeLabel, outTypes, portMaxFor, useStore } from "../lib/store";
 import { getDef, normalizeParams, portMin } from "../lib/registry";
+import { rv } from "../lib/registry/helpers";
 import { auth, buildApiCurl } from "../lib/api";
 import { buildRequest, decideApproval, rerunFrom, rerunNode, runNodes } from "../lib/engine";
 import type { TextContribution } from "../lib/build";
@@ -500,7 +501,7 @@ function PortSemantics({ node, def }: { node: import("../lib/types").FlowNode; d
                 <span className="text-[11px] font-medium text-ink">{port.label}</span>
                 <span className="shrink-0 font-mono text-[9px] text-mute">{types.join(" / ")} · {minimum > 0 ? "required" : "optional"} · up to {maximum}</span>
               </div>
-              {port.hint && <p className="mt-1 text-[10px] leading-snug text-mute">{port.hint}</p>}
+              {rv(port.hint, params) && <p className="mt-1 text-[10px] leading-snug text-mute">{rv(port.hint, params)}</p>}
               {port.textKey && <p className="mt-1 text-[10px] leading-snug text-mute">Connected text is merged into “{port.textKey}” in request order.</p>}
               <p className="mt-1 text-[10px] leading-snug text-mute">{sources.length ? `${sourceEdges.length} connection${sourceEdges.length === 1 ? "" : "s"}: ${sources.join(" · ")}` : "No connected source"}{types.includes("text") && sourceEdges.some((edge) => nodes.find((source) => source.id === edge.source)?.type === "parser") ? " · parser outputs may contain multiple items" : ""}</p>
             </div>

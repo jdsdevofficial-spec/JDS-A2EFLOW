@@ -40,11 +40,11 @@ const a2eImage = base({
   fields: [
     sel("model_type", "Model", o(["a2e", "A2E v1"], ["a2e-v2", "A2E v2"], ["a2e-v3", "A2E v3"], ["zimage", "Z-Image"]), "a2e-v3", { full: true }),
     sel("aspect_ratio", "Aspect ratio", A("1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9"), "1:1", { show: (p) => p.model_type === "a2e-v3" }),
-    // V3 accepts 1080P / 2K / 4K; V1 / V2 / Z-Image also accept 1K, and blank keeps the
-    // width × height. Pricing is estimated separately from Cheap.dev's live USD catalog.
+    // V3 accepts 1080P / 2K / 4K; V1 / V2 / Z-Image accept 1K / 1080P / 2K.
+    // Pricing is estimated separately from Cheap.dev's live USD catalog.
     sel("resolution", "Resolution", (p) => (p.model_type === "a2e-v3"
       ? o("1080P", "2K", "4K")
-      : o(["", "Custom width × height"], ["1K", "1K"], ["1080P", "1080P"], ["2K", "2K"])), "", { full: true }),
+      : o("1K", "1080P", "2K")), "1080P", { full: true }),
     num("width", "Width", 1024, { show: (p) => p.model_type !== "a2e-v3", min: 256, max: 2048, hint: "Aspect-ratio hint" }),
     num("height", "Height", 1024, { show: (p) => p.model_type !== "a2e-v3", min: 256, max: 2048 }),
     sld("max_images", "Outputs", 1, 8, 1),
@@ -55,7 +55,7 @@ const a2eImage = base({
     prompt: c.prompt, model_type: p.model_type, input_images: i.images, max_images: p.max_images,
     ...(p.model_type === "a2e-v3"
       ? { aspect_ratio: p.aspect_ratio, resolution: p.resolution || "1080P" }
-      : { width: Number(p.width), height: Number(p.height), resolution: p.resolution || undefined }),
+      : { width: Number(p.width), height: Number(p.height), resolution: p.resolution || "1K" }),
   }),
 });
 

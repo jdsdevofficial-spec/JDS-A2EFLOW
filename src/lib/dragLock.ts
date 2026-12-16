@@ -23,11 +23,17 @@ import type { FlowNode } from "./types";
  */
 
 /** The nodes a press holds still: everything unselected, or everything when the press is a pan. */
-export function heldAtPress(nodes: FlowNode[], pressedOn: { id: string | null; modifier: boolean }): string[] {
-  const { id, modifier } = pressedOn;
-  // Empty canvas, or a modifier press (shift / ctrl / cmd adds to a selection): this gesture is a pan
-  // or a multi-select, never "move this".
-  if (!id || modifier) return nodes.map((n) => n.id);
+export function heldAtPress(
+  nodes: FlowNode[],
+  pressedOn: { id: string | null; modifier: boolean; onSelection?: boolean },
+): string[] {
+  const { id, modifier, onSelection } = pressedOn;
+  // A modifier press (shift / ctrl / cmd) adds to or toggles a selection — never drag.
+  if (modifier) return nodes.map((n) => n.id);
+  // Pressing inside the multi-selection box moves the selected nodes together, so hold only the rest.
+  if (onSelection) return nodes.filter((n) => !n.selected).map((n) => n.id);
+  // Empty canvas: this gesture pans the viewport, so hold every node still.
+  if (!id) return nodes.map((n) => n.id);
   return nodes.filter((n) => !n.selected).map((n) => n.id);
 }
 

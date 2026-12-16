@@ -22,7 +22,21 @@ export interface HandleMenuState {
   kind: "source" | "target";
 }
 
-export function HandleConnectMenu({ menu, onClose }: { menu: HandleMenuState; onClose: () => void }) {
+export interface HandleHoverTarget {
+  nodeId: string;
+  sourceHandle?: string;
+  targetHandle?: string;
+}
+
+export function HandleConnectMenu({
+  menu,
+  onClose,
+  onHoverTarget,
+}: {
+  menu: HandleMenuState;
+  onClose: () => void;
+  onHoverTarget?: (target: HandleHoverTarget | null) => void;
+}) {
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
   const [query, setQuery] = useState("");
@@ -30,8 +44,11 @@ export function HandleConnectMenu({ menu, onClose }: { menu: HandleMenuState; on
   useEffect(() => {
     const close = () => onClose();
     window.addEventListener("blur", close);
-    return () => window.removeEventListener("blur", close);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener("blur", close);
+      onHoverTarget?.(null);
+    };
+  }, [onClose, onHoverTarget]);
 
   const owner = nodes.find((n) => n.id === menu.nodeId);
   const isTarget = menu.kind === "target";
@@ -142,7 +159,10 @@ export function HandleConnectMenu({ menu, onClose }: { menu: HandleMenuState; on
               className="a2e-field w-full !py-1 !pl-6 !text-[11px]"
               placeholder="Filter nodes…"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                onHoverTarget?.(null);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   e.stopPropagation();
@@ -153,7 +173,7 @@ export function HandleConnectMenu({ menu, onClose }: { menu: HandleMenuState; on
           </div>
         )}
 
-        <div className="max-h-64 overflow-y-auto">
+        <div className="max-h-64 overflow-y-auto" onMouseLeave={() => onHoverTarget?.(null)}>
           {totalCount === 0 && (
             <div className="space-y-2 p-3 text-[11px] text-mute">
               <div>
@@ -187,10 +207,13 @@ export function HandleConnectMenu({ menu, onClose }: { menu: HandleMenuState; on
                   key={c.key}
                   type="button"
                   className={cx(
-                    "flex w-full items-center gap-2 border-b border-line px-2.5 py-1.5 text-left text-[11px] transition last:border-0",
+                    "flex w-full items-center gap-2 border-b border-line px-2.5 py-1.5 text-left text-[11px] transition last:border-0 focus:bg-panel2 focus:outline-none",
                     on ? "bg-panel2" : "hover:bg-panel2",
                     disabled && "cursor-not-allowed opacity-40"
                   )}
+                  onMouseEnter={() => onHoverTarget?.({ nodeId: c.id, sourceHandle: c.sourceHandle })}
+                  onFocus={() => onHoverTarget?.({ nodeId: c.id, sourceHandle: c.sourceHandle })}
+                  onBlur={() => onHoverTarget?.(null)}
                   onClick={() => {
                     if (on) S().deleteEdge(c.connected!);
                     else if (c.addable)
@@ -238,10 +261,13 @@ export function HandleConnectMenu({ menu, onClose }: { menu: HandleMenuState; on
                   key={c.key}
                   type="button"
                   className={cx(
-                    "flex w-full items-center gap-2 border-b border-line px-2.5 py-1.5 text-left text-[11px] transition last:border-0",
+                    "flex w-full items-center gap-2 border-b border-line px-2.5 py-1.5 text-left text-[11px] transition last:border-0 focus:bg-panel2 focus:outline-none",
                     on ? "bg-panel2" : "hover:bg-panel2",
                     disabled && "cursor-not-allowed opacity-40"
                   )}
+                  onMouseEnter={() => onHoverTarget?.({ nodeId: c.id, targetHandle: c.targetHandle })}
+                  onFocus={() => onHoverTarget?.({ nodeId: c.id, targetHandle: c.targetHandle })}
+                  onBlur={() => onHoverTarget?.(null)}
                   onClick={() => {
                     if (on) S().deleteEdge(c.connected!);
                     else if (c.addable)

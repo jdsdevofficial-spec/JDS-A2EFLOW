@@ -16,7 +16,7 @@ import { FlowEdge } from "./FlowEdge";
 import { hasRun, liveEdges, nodeFaded } from "../lib/flowTrace";
 import { HOVER_HIGHLIGHT_DELAY_MS, connectedStream } from "../lib/hoverTrace";
 import { edgeGroupColor, membership } from "../lib/edgeGroups";
-import { HandleConnectMenu, type HandleMenuState } from "./HandleConnectMenu";
+import { HandleConnectMenu, type HandleHoverTarget, type HandleMenuState } from "./HandleConnectMenu";
 import { IconBtn, Kbd, Swatches, cx } from "./ui";
 import { heldAtPress, withLock } from "../lib/dragLock";
 import { TEMPLATES } from "../lib/templates";
@@ -66,6 +66,11 @@ export function Canvas() {
   const runtime = useStore((s) => s.runtime);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [handleMenu, setHandleMenu] = useState<HandleMenuState | null>(null);
+  const [menuHover, setMenuHover] = useState<HandleHoverTarget | null>(null);
+  const closeHandleMenu = useCallback(() => {
+    setHandleMenu(null);
+    setMenuHover(null);
+  }, []);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const drag = useRef<{ id: string; last: { x: number; y: number }; inside: string[] } | null>(null);
@@ -207,6 +212,35 @@ export function Canvas() {
     [hoveredId, nodes, edges],
   );
 
+  // Hovering a row in the handle connection picker immediately highlights both the pointed-at
+  // node and the handle's owner node (plus the matching wire if already connected).
+  const activeHighlight = useMemo(() => {
+    if (handleMenu && menuHover && nodes.some((n) => n.id === menuHover.nodeId)) {
+      const nodeIds = new Set<string>([handleMenu.nodeId, menuHover.nodeId]);
+      const edgeIds = new Set<string>();
+      for (const e of edges) {
+        const matchOut =
+          handleMenu.kind === "source" &&
+          e.source === handleMenu.nodeId &&
+          String(e.sourceHandle ?? "out") === handleMenu.handleId &&
+          e.target === menuHover.nodeId &&
+          (!menuHover.targetHandle || e.targetHandle === menuHover.targetHandle);
+        const matchIn =
+          handleMenu.kind === "target" &&
+          e.target === handleMenu.nodeId &&
+          e.targetHandle === handleMenu.handleId &&
+          e.source === menuHover.nodeId &&
+          (!menuHover.sourceHandle || String(e.sourceHandle ?? "out") === menuHover.sourceHandle);
+        if (matchOut || matchIn) edgeIds.add(e.id);
+      }
+      return { originId: menuHover.nodeId, nodeIds, edgeIds };
+    }
+    if (hoverTrace && hoveredId) {
+      return { originId: hoveredId, nodeIds: hoverTrace.nodeIds, edgeIds: hoverTrace.edgeIds };
+    }
+    return null;
+  }, [handleMenu, menuHover, hoverTrace, hoveredId, nodes, edges]);
+
   const displayNodes = useMemo(() => {
     const touched = new Set<string>();
     if (tracing && live) {
@@ -220,13 +254,13 @@ export function Canvas() {
         const { height: _h, ...rest } = next;
         next = rest as FlowNode;
       }
-      if (hoverTrace) {
+      if (activeHighlight) {
         if (n.type === "frame") {
           next = { ...next, style: { ...(next.style ?? {}), opacity: 0.45, transition: "opacity 180ms ease" } };
-        } else if (hoverTrace.nodeIds.has(n.id)) {
+        } else if (activeHighlight.nodeIds.has(n.id)) {
           next = {
             ...next,
-            className: cx(next.className, "a2e-stream-hi", n.id === hoveredId && "a2e-stream-origin"),
+            className: cx(next.className, "a2e-stream-hi", n.id === activeHighlight.originId && "a2e-stream-origin"),
             style: { ...(next.style ?? {}), opacity: 1, transition: "opacity 180ms ease" },
           };
         } else {
@@ -239,7 +273,7 @@ export function Canvas() {
       return next;
     });
     return withLock(prepared, held);
-  }, [tracing, live, hoverTrace, hoveredId, nodes, edges, runtime, held]);
+  }, [tracing, live, activeHighlight, nodes, edges, runtime, held]);
 
   const collapsible = nodes.filter((n) => n.type !== "frame" && n.type !== "note" && n.type !== "prompt");
   const allCollapsed = collapsible.length > 0 && collapsible.every((n) => !!n.data?.collapsed);
@@ -273,8 +307,8 @@ export function Canvas() {
       // Group colour wins where a node is in a group; everything else keeps the existing rule.
       const groupColor = member ? edgeGroupColor(e, member) : undefined;
       const stroke = groupColor ?? (settings.edgeColorByType ? MEDIA_COLORS[t] : "#64748b");
-      const highlighted = !!hoverTrace && hoverTrace.edgeIds.has(e.id);
-      const receded = hoverTrace ? !highlighted : !!live && !live.has(e.id);
+      const highlighted = !!activeHighlight && activeHighlight.edgeIds.has(e.id);
+      const receded = activeHighlight ? !highlighted : !!live && !live.has(e.id);
       return {
         ...e,
         type: "flow",
@@ -284,7 +318,7 @@ export function Canvas() {
         style: { stroke, strokeWidth: highlighted ? Number(settings.edgeWidth) + 1 : settings.edgeWidth },
       };
     });
-  }, [edges, nodes, runtime, settings.edgeAnimated, settings.edgeColorByType, settings.edgeColorByGroup, settings.edgeWidth, live, hoverTrace]);
+  }, [edges, nodes, runtime, settings.edgeAnimated, settings.edgeColorByType, settings.edgeColorByGroup, settings.edgeWidth, live, activeHighlight]);
 
   /* keyboard */
   useEffect(() => {
@@ -312,7 +346,7 @@ export function Canvas() {
       else if (!mod && k === "v") S().set({ tool: "select" });
       else if (!mod && k === "h") S().set({ tool: "hand" });
       else if (!mod && k === "f") rf.fitView({ padding: 0.2, duration: 400 });
-      else if (e.key === "Escape") { setMenu(null); setHandleMenu(null); clearHover(); }
+      else if (e.key === "Escape") { setMenu(null); closeHandleMenu(); clearHover(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -369,7 +403,7 @@ export function Canvas() {
 
   const openMenu = (e: React.MouseEvent | MouseEvent, kind: Menu["kind"], id?: string) => {
     e.preventDefault();
-    setHandleMenu(null);
+    closeHandleMenu();
     setMenu({ x: e.clientX, y: e.clientY, kind, id, flow: rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }) });
   };
 
@@ -391,6 +425,7 @@ export function Canvas() {
           e.stopPropagation();
           rfStore.setState({ connectionClickStartHandle: null });
           setMenu(null);
+          setMenuHover(null);
           clearHover();
           const rect = handle.getBoundingClientRect();
           setHandleMenu({
@@ -440,8 +475,8 @@ export function Canvas() {
           openMenu(e as any, "node", n.id);
         }}
         onEdgeContextMenu={(e, edge) => openMenu(e as any, "edge", edge.id)}
-        onPaneClick={() => { setMenu(null); setHandleMenu(null); clearHover(); }}
-        onMoveStart={() => { setMenu(null); setHandleMenu(null); clearHover(); }}
+        onPaneClick={() => { setMenu(null); closeHandleMenu(); clearHover(); }}
+        onMoveStart={() => { setMenu(null); closeHandleMenu(); clearHover(); }}
         elevateNodesOnSelect
       >
         {settings.background !== "none" && (
@@ -503,7 +538,7 @@ export function Canvas() {
       )}
 
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
-      {handleMenu && <HandleConnectMenu menu={handleMenu} onClose={() => setHandleMenu(null)} />}
+      {handleMenu && <HandleConnectMenu menu={handleMenu} onClose={closeHandleMenu} onHoverTarget={setMenuHover} />}
     </div>
   );
 }

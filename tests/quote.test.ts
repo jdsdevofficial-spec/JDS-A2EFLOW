@@ -17,6 +17,7 @@ beforeEach(async () => {
         text2image_a2e_v3_2k: { usd: 0.25, unit: "per_use" },
         kling40_flash_video_720p_per_second: { usd: 0.5, unit: "per_second" },
         image2video_base: { usd: 0.02, unit: "per_second" },
+        wan27_image2video_720p_per_sec: { usd: 0.08, unit: "per_second" },
       },
     },
   };
@@ -158,5 +159,35 @@ describe("USD catalog estimates", () => {
       expect(useStore.getState().runtime[refVid.id]?.quoteStatus).toBe("unpriced");
       expect(useStore.getState().runtime[refVid.id]?.quoteError).toMatch(/reference videos/);
     }
+  });
+
+  it("prices Wan 2.7 text-to-video, image-only reference, and extend video live while keeping video references and edit unpriced", async () => {
+    const t2v = withPrompt(model("wan-2.7", { task_type: "text_to_video", resolution: "720p", duration: "5" }));
+    await quoteNode(t2v.id, { silent: true });
+    expect(q(t2v.id)).toBeCloseTo(0.4);
+    expect(useStore.getState().runtime[t2v.id]?.quoteBasis).toContain("$0.08 / second × 5 seconds");
+
+    const imgRef = withPrompt(model("wan-2.7", { task_type: "reference_image", resolution: "720p", duration: "5" }));
+    useStore.getState().updateData(imgRef.id, { manual: { refImages: "https://example.test/ref.png" } });
+    await quoteNode(imgRef.id, { silent: true });
+    expect(q(imgRef.id)).toBeCloseTo(0.4);
+    expect(useStore.getState().runtime[imgRef.id]?.quoteBasis).toContain("$0.08 / second × 5 seconds");
+
+    useStore.getState().updateData(imgRef.id, { manual: { refImages: "https://example.test/ref.png", refVideos: "https://example.test/ref.mp4" } });
+    await quoteNode(imgRef.id, { silent: true });
+    expect(useStore.getState().runtime[imgRef.id]?.quoteStatus).toBe("unpriced");
+    expect(useStore.getState().runtime[imgRef.id]?.quoteError).toMatch(/video inputs/);
+
+    const ext = withPrompt(model("wan-2.7", { task_type: "video_extend", resolution: "720p", duration: "10" }));
+    useStore.getState().updateData(ext.id, { manual: { clip: "https://example.test/source.mp4" } });
+    await quoteNode(ext.id, { silent: true });
+    expect(q(ext.id)).toBeCloseTo(0.8);
+    expect(useStore.getState().runtime[ext.id]?.quoteBasis).toContain("$0.08 / second × 10 seconds");
+
+    const edit = withPrompt(model("wan-2.7", { task_type: "video_edit", resolution: "720p", duration: "5" }));
+    useStore.getState().updateData(edit.id, { manual: { editVideo: "https://example.test/source.mp4" } });
+    await quoteNode(edit.id, { silent: true });
+    expect(useStore.getState().runtime[edit.id]?.quoteStatus).toBe("unpriced");
+    expect(useStore.getState().runtime[edit.id]?.quoteError).toMatch(/video edit mode/);
   });
 });

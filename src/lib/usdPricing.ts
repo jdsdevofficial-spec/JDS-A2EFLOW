@@ -173,8 +173,21 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>): string | 
     if (model === "wan2.6-i2v" && withInput) return `wan26_image2video_${res}_per_sec`;
     if (model === "wan2.6-i2v-flash" && withInput) return `wan26_flash_image2video_${res}_per_sec`;
     // Wan 2.7 shares this endpoint with text, reference, edit and extend modes, but the export
-    // only has the image-to-video price family. Keep estimates to first-frame image requests.
-    if (model === "wan2.7-i2v" && ["first_frame", "first_last_frame"].includes(body.task_type) && withInput) return `wan27_image2video_${res}_per_sec`;
+    // only has the image-to-video price family. Live runs confirm text_to_video, image-only
+    // reference_image, and video_extend (total output duration, not input+output) bill the same
+    // output-duration rate; keep video-ref and video_edit unpriced until separate USD rows or
+    // verified charges exist.
+    if (model === "wan2.7-i2v") {
+      if (body.task_type === "text_to_video" && (res === "720p" || res === "1080p")) return `wan27_image2video_${res}_per_sec`;
+      if (["first_frame", "first_last_frame"].includes(body.task_type) && withInput) return `wan27_image2video_${res}_per_sec`;
+      if (body.task_type === "video_extend" && body.first_clip_url && (res === "720p" || res === "1080p")) return `wan27_image2video_${res}_per_sec`;
+      if (body.task_type === "reference_image" && (res === "720p" || res === "1080p")) {
+        const refMedia = Array.isArray(body.reference_media) ? body.reference_media : null;
+        const imageOnlyMedia = Boolean(refMedia && refMedia.length > 0 && refMedia.every((item: any) => item?.type === "reference_image"));
+        const legacyImages = !refMedia && Array.isArray(body.reference_image_urls) && body.reference_image_urls.length > 0;
+        if (imageOnlyMedia || legacyImages) return `wan27_image2video_${res}_per_sec`;
+      }
+    }
     return null;
   }
   if (endpoint === "/v1/userWan26R2V/start") {

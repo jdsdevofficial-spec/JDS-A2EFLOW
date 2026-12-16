@@ -47,8 +47,10 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
           ? "Wan 3.0 Intelligent duration (-1) chooses the output length during generation, so cost cannot be estimated before running; only the completed task's reported charge can be shown."
         : def.endpoint === "/v1/userWan30/start" && Array.isArray(body?.input?.media) && body.input.media.some((item: any) => item?.type === "reference_video")
           ? "Wan 3.0 with reference videos bills input-video duration plus output duration; only the completed task's reported charge can be shown."
-        : def.endpoint === "/v1/userWan25/start" && body?.model === "wan2.7-i2v" && !["first_frame", "first_last_frame"].includes(body?.task_type)
-          ? `Cheap.dev publishes no separate USD catalog rate for Wan 2.7 ${String(body?.task_type ?? "this").replace(/_/g, " ")} mode (only first frame and first + last frame at 720p/1080p); only the completed task's reported charge can be shown.`
+        : def.endpoint === "/v1/userWan25/start" && body?.model === "wan2.7-i2v" && body?.task_type === "reference_image" && Array.isArray(body?.reference_media) && body.reference_media.some((item: any) => item?.type === "reference_video")
+          ? "Wan 2.7 Reference with video inputs bills input-video duration plus output duration; image-only references show live estimates."
+        : def.endpoint === "/v1/userWan25/start" && body?.model === "wan2.7-i2v" && !["text_to_video", "first_frame", "first_last_frame", "video_extend"].includes(body?.task_type)
+          ? `Cheap.dev publishes no separate USD catalog rate for Wan 2.7 ${String(body?.task_type ?? "this").replace(/_/g, " ")} mode (only text to video, first frame, first + last frame, image-only reference, and extend video at 720p/1080p are priced live); only the completed task's reported charge can be shown.`
         : def.endpoint === "/v1/userWan26R2V/start" && Array.isArray(body?.reference_durations) && body.reference_durations.some((d: any) => Number(d) !== 0)
           ? "Wan 2.6 Reference with video inputs bills input-video duration plus output duration; image-only references show live estimates."
         : def.endpoint === "/v1/userImage2Video/start" && body?.generation_mode === "reference-to-video"

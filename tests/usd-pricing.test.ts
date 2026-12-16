@@ -187,9 +187,36 @@ describe("live USD catalog estimates", () => {
     })).toBeNull();
     expect(estimateFromUsdCatalog(prices, units, model, {
       model: "wan2.7-i2v", task_type: "text_to_video", resolution: "720p", duration: 5,
+    })).toMatchObject({ key: "wan27_image2video_720p_per_sec", totalUsd: 0.4 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "text_to_video", resolution: "1080p", duration: 5,
+    })).toMatchObject({ key: "wan27_image2video_1080p_per_sec", totalUsd: 0.5 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "text_to_video", resolution: "480p", duration: 5,
     })).toBeNull();
     expect(estimateFromUsdCatalog(prices, units, model, {
-      model: "wan2.7-i2v", task_type: "video_extend", last_frame_url: "https://example.test/end.png", first_clip_url: "https://example.test/source.mp4", resolution: "720p", duration: 5,
+      model: "wan2.7-i2v", task_type: "reference_image", reference_media: [{ type: "reference_image", url: "https://example.test/ref.png" }], resolution: "720p", duration: 5,
+    })).toMatchObject({ key: "wan27_image2video_720p_per_sec", totalUsd: 0.4 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "reference_image", reference_media: [{ type: "reference_image", url: "https://example.test/ref.png" }], resolution: "1080p", duration: 5,
+    })).toMatchObject({ key: "wan27_image2video_1080p_per_sec", totalUsd: 0.5 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "reference_image", reference_image_urls: ["https://example.test/ref.png"], resolution: "720p", duration: 5,
+    })).toMatchObject({ key: "wan27_image2video_720p_per_sec", totalUsd: 0.4 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "reference_image", reference_media: [{ type: "reference_image", url: "https://example.test/ref.png" }, { type: "reference_video", url: "https://example.test/ref.mp4" }], resolution: "720p", duration: 5,
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "video_extend", last_frame_url: "https://example.test/end.png", first_clip_url: "https://example.test/source.mp4", resolution: "720p", duration: 10,
+    })).toMatchObject({ key: "wan27_image2video_720p_per_sec", unitCount: 10, totalUsd: 0.8 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "video_extend", first_clip_url: "https://example.test/source.mp4", resolution: "1080p", duration: 10,
+    })).toMatchObject({ key: "wan27_image2video_1080p_per_sec", unitCount: 10, totalUsd: 1 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "video_extend", resolution: "720p", duration: 10,
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "video_edit", edit_video_url: "https://example.test/source.mp4", resolution: "720p", duration: 5,
     })).toBeNull();
     expect(estimateFromUsdCatalog(prices, units, { id: "wan-2.7-image", endpoint: "/v1/userWan27Image/start" }, {
       model: "wan2.7-image",

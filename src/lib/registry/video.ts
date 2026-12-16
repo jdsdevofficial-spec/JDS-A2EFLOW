@@ -271,6 +271,13 @@ const wan30: ModelDef = {
     pAud("refAudios", "Reference audio", 3, { show: (p) => p.mode === "reference" }),
   ],
   validate: (p, i) => {
+    if (p.resolution !== "480P" && p.resolution !== "720P" && p.resolution !== "1080P") {
+      return `Wan 3.0 supports 480P, 720P, or 1080P (${p.resolution} is not supported).`;
+    }
+    const d = Number(p.duration);
+    if (!p.auto_duration && (!Number.isInteger(d) || d < 2 || d > 30)) {
+      return `Wan 3.0 supports 2–30s or Intelligent duration (${p.duration}s is not supported).`;
+    }
     if (p.mode === "reference" && !i.refImages.length && !i.refVideos.length && !i.refAudios.length) return "Reference mode needs at least one asset.";
   },
   build: async (p, i, c) => {
@@ -297,14 +304,14 @@ const wan27: ModelDef = {
   fields: [
     sel("task_type", "Mode", o(["text_to_video", "Text → Video"], ["first_frame", "First frame"], ["first_last_frame", "First + Last frame"], ["reference_image", "Reference (images/videos)"], ["video_extend", "Extend video"], ["video_edit", "Edit video"]), "text_to_video", { full: true }),
     sel("resolution", "Resolution", o("720p", "1080p"), "720p"),
-    dur("wan-2.7", 15, 5),
+    dur("wan-2.7", (p) => (p.task_type === "video_edit" ? 10 : 15), 5),
     sel("ratio", "Aspect ratio", o("16:9", "9:16", "1:1", "4:3", "3:4"), "16:9", { show: (p) => p.task_type === "text_to_video" || p.task_type === "reference_image" }),
     tog("audio", "Generate audio", true),
     tog("enable_prompt_expansion", "Prompt expansion", false, { adv: true }),
     tog("multi_shots", "Multi-shot", false, { adv: true, show: (p) => p.enable_prompt_expansion }),
   ],
   ports: [
-    pPrompt(),
+    pPrompt({ min: 1 }),
     pImg("image", "First frame", 1, { show: (p) => p.task_type === "first_frame" || p.task_type === "first_last_frame", min: 1 }),
     pImg("lastFrame", "Last frame", 1, { show: (p) => p.task_type === "first_last_frame" || p.task_type === "video_extend", min: (p) => (p.task_type === "first_last_frame" ? 1 : 0) }),
     pImg("refImages", "Reference images", (p) => (p.task_type === "video_edit" ? 3 : 5), { show: (p) => p.task_type === "reference_image" || p.task_type === "video_edit", hint: "Images + videos ≤ 5 in reference mode" }),
@@ -317,10 +324,17 @@ const wan27: ModelDef = {
     if (p.resolution !== "720p" && p.resolution !== "1080p") {
       return `Wan 2.7 supports 720p or 1080p (${p.resolution} is not supported).`;
     }
+    const d = Number(p.duration);
+    if (p.task_type === "video_edit" && (d < 5 || d > 10)) {
+      return `Wan 2.7 Edit video accepts 5–10s (${p.duration}s is not supported).`;
+    }
     if (p.task_type === "reference_image") {
       const n = i.refImages.length + i.refVideos.length;
       if (n < 1) return "Reference mode needs at least one image or video.";
       if (n > 5) return `Reference media ${n}/5.`;
+      if (i.refVideos.length > 0 && d > 10) {
+        return `Wan 2.7 Reference with video inputs accepts 2–10s (${p.duration}s is not supported).`;
+      }
     }
   },
   build: (p, i, c) => {
@@ -361,7 +375,7 @@ function wanI2V(cfg: {
       tog("enable_prompt_expansion", "Prompt expansion", false, { adv: true }),
       tog("multi_shots", "Multi-shot", false, { adv: true, show: (p) => p.enable_prompt_expansion }),
     ],
-    ports: [pPrompt(), pImg("image", "Image", 1, { min: 1 }), pAud("audioIn", "Driving audio", 1, { hint: "WAV/MP3, 3–30s" })],
+    ports: [pPrompt({ min: 1 }), pImg("image", "Image", 1, { min: 1 }), pAud("audioIn", "Driving audio", 1, { hint: "WAV/MP3, 3–30s" })],
     validate: (p) => {
       if (!resolutions.includes(String(p.resolution))) {
         return `${cfg.name} supports ${resolutions.join(" or ")} (${p.resolution} is not supported).`;

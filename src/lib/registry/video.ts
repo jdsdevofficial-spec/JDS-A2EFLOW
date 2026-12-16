@@ -254,7 +254,7 @@ const wan30: ModelDef = {
   textLimits: WAN30_LIMITS,
   fields: [
     sel("mode", "Mode", o(["text-to-video", "Text → Video"], ["first-frame", "First frame"], ["first-last-frames", "First + Last frame"], ["reference", "Reference"]), "text-to-video", { full: true }),
-    sel("model", "Model", o(["wan3.0-video", "Wan 3.0 (≈14 min)"], ["wan3.0-video-prime", "Wan 3.0 Prime (≈2 min)"]), "wan3.0-video", { full: true }),
+    sel("model", "Model", o(["wan3.0-video", "Standard (≈14 min)"], ["wan3.0-video-prime", "Prime (≈2 min)"]), "wan3.0-video", { full: true }),
     sel("resolution", "Resolution", o("480P", "720P", "1080P"), "1080P"),
     sel("ratio", "Aspect ratio", o("adaptive", "16:9", "4:3", "1:1", "3:4", "9:16"), "adaptive"),
     tog("auto_duration", "Intelligent duration", false),
@@ -539,7 +539,9 @@ const grok: ModelDef = {
   ports: [pPrompt(), pImg("images", "Images", 7, { show: (p) => p.model_type === "image-to-video" || p.model_version === "1.5", min: 1 })],
   build: (p, i, c) => ({
     model_type: p.model_version === "1.5" ? "image-to-video" : p.model_type, model_version: p.model_version, prompt: c.prompt, mode: p.mode,
-    image_urls: p.model_type === "image-to-video" || p.model_version === "1.5" ? i.images : undefined, aspect_ratio: p.aspect_ratio, duration: p.duration,
+    image_urls: p.model_type === "image-to-video" || p.model_version === "1.5" ? i.images : undefined,
+    aspect_ratio: p.aspect_ratio === "auto" && p.model_version !== "1.5" && p.model_type !== "image-to-video" ? "16:9" : p.aspect_ratio,
+    duration: p.duration,
     resolution: p.resolution, nsfw_checker: p.model_version === "1.5" && p.nsfw_checker ? true : undefined,
   }),
 };
@@ -666,6 +668,9 @@ const a2eVideo: ModelDef = {
   ],
   validate: (p, i) => {
     const g = p.gmode as string;
+    if (g === "text-to-video" && p.model_version === "a2e") {
+      return "A2E v1 does not support Text → Video — switch Model to A2E v2 or A2E v2 Flash, or choose Image → Video.";
+    }
     // A2E accepts a fixed set of lengths per mode and rejects anything else with a bare
     // "Validation Failed" — catch it here so the message names the actual problem.
     const t = Number(g === "extend-video" ? p.video_time_ext : g === "text-to-video" || g === "reference-to-video" ? p.video_time_sel : p.video_time);

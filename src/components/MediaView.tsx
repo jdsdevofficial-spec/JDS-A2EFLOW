@@ -74,7 +74,7 @@ export function ResultView({ results, color, compact, box }: { results: Result[]
                 <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-medium text-white/90 backdrop-blur">{r.label}</span>
               )}
               <div className="absolute right-1 top-1 flex gap-0.5 rounded-md bg-black/60 p-0.5 opacity-0 backdrop-blur transition group-hover/img:opacity-100">
-                <Actions url={r.url!} type="image" onExpand={() => view(r.url!, "image")} toast={toast} />
+                <Actions url={r.url!} type="image" onExpand={() => view(r.url!, "image")} onDark toast={toast} />
               </div>
             </div>
           ))}
@@ -85,7 +85,7 @@ export function ResultView({ results, color, compact, box }: { results: Result[]
           <MediaFrame
             src={r.url!}
             kind="video"
-            {...(box ? { box } : { max: compact ? 150 : 250 })}
+            {...(box ? { box } : { max: compact ? 150 : 320 })}
             className="rounded-none border-0 bg-black"
             /*
               A generated clip is a shot to judge, not a decoration: it plays once and stops on its
@@ -102,7 +102,7 @@ export function ResultView({ results, color, compact, box }: { results: Result[]
                 <button className="nodrag rounded border border-line px-1 py-0.5 text-[9px] text-mute hover:text-ink" onClick={() => void uploadLocal(r)}>Upload</button>
               </span>
             )}
-            <Actions url={r.url!} type="video" toast={toast} />
+            <Actions url={r.url!} type="video" onExpand={() => view(r.url!, "video")} toast={toast} />
           </div>
         </div>
       ))}
@@ -120,10 +120,10 @@ export function ResultView({ results, color, compact, box }: { results: Result[]
   );
 }
 
-function Actions({ url, type, onExpand, toast }: { url: string; type: Media; onExpand?: () => void; toast: (m: string, k?: any) => void }) {
+function Actions({ url, type, onExpand, onDark, toast }: { url: string; type: Media; onExpand?: () => void; onDark?: boolean; toast: (m: string, k?: any) => void }) {
   return (
     <>
-      {onExpand && <IconBtn className="!h-6 !w-6 text-white/80 hover:text-white" onClick={onExpand} title="View"><Maximize2 size={12} /></IconBtn>}
+      {onExpand && <IconBtn className={cx("!h-6 !w-6", onDark && "text-white/80 hover:text-white")} onClick={onExpand} title="View"><Maximize2 size={12} /></IconBtn>}
       <IconBtn className="!h-6 !w-6" onClick={() => { navigator.clipboard?.writeText(url); toast("URL copied", "ok"); }} title="Copy URL"><Copy size={12} /></IconBtn>
       <IconBtn className="!h-6 !w-6" onClick={() => downloadUrl(url, type)} title="Download"><Download size={12} /></IconBtn>
       <IconBtn className="!h-6 !w-6" onClick={() => window.open(url, "_blank")} title="Open in new tab"><ExternalLink size={12} /></IconBtn>

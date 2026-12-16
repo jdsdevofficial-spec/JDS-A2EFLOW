@@ -89,7 +89,7 @@ export function TextInputPort({ nodeId, portId, label, hint }: { nodeId: string;
               <span className="font-mono text-mute">#{i + 1}</span>
               <span className="max-w-[96px] truncate">{c.title}</span>
               {c.idx != null && (
-                <span className="rounded bg-cyan-500/15 px-1 font-mono text-[9px] text-cyan-300" title="This edge carries parsed prompt (index)">
+                <span className="rounded bg-info-soft px-1 font-mono text-[9px] text-info" title="This edge carries parsed prompt (index)">
                   #{c.idx + 1}
                 </span>
               )}

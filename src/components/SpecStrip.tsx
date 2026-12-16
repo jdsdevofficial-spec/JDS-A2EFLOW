@@ -21,18 +21,18 @@ export function SpecStrip({ specs }: { specs: PromptSpec[] }) {
   const rows = specs.filter((s) => !(s.status === "unsupported" && /no .* control/.test(s.reason ?? "")));
   if (!rows.length) return null;
   return (
-    <div className="space-y-1 border-t border-line px-2.5 py-1.5">
+    <div className="space-y-1 border-t border-line bg-panel2/30 px-2.5 py-1.5">
       <div className="text-[9px] font-bold uppercase tracking-wider text-mute">From the prompt</div>
       {rows.map((s) => (
         <div key={s.phrase + s.label} className="flex items-start gap-1.5 text-[10px] leading-snug">
           <span className="mt-0.5 shrink-0">
-            {s.status === "applied" ? <Check size={10} className="text-emerald-400" />
-              : s.status === "conflict" ? <AlertTriangle size={10} className="text-amber-300" />
+            {s.status === "applied" ? <Check size={10} className="text-ok" />
+              : s.status === "conflict" ? <AlertTriangle size={10} className="text-warn" />
                 : <X size={10} className="text-mute" />}
           </span>
           <span className="min-w-0 flex-1">
             <b className="font-semibold text-ink/90">{s.label}</b>{" "}
-            <span className={s.status === "applied" ? "text-emerald-300" : s.status === "conflict" ? "text-amber-200" : "text-mute"}>
+            <span className={s.status === "applied" ? "font-medium text-ok" : s.status === "conflict" ? "font-medium text-warn" : "text-mute"}>
               {s.asked}
             </span>
             {s.status === "conflict" && (
@@ -40,10 +40,10 @@ export function SpecStrip({ specs }: { specs: PromptSpec[] }) {
             )}
             {s.status === "unsupported" && s.reason && <span className="text-mute"> — {s.reason}</span>}
           </span>
-          <span className="shrink-0 font-mono text-[9px] text-mute/70" title={`Written in the prompt as “${s.phrase}”`}>“{s.phrase}”</span>
+          <span className="shrink-0 font-mono text-[9px] text-mute/80" title={`Written in the prompt as “${s.phrase}”`}>“{s.phrase}”</span>
         </div>
       ))}
-      <div className={cx("text-[8px]", "text-mute/70")}>
+      <div className={cx("text-[9.5px] leading-snug", "text-mute/80")}>
         The phrase stays in the prompt. Only the settings are read.
       </div>
     </div>

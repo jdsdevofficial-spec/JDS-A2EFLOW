@@ -7,7 +7,7 @@ import { getDef, normalizeParams, portMax, portMin, visibleFields, visiblePorts 
 import { decideApproval, handleIndex, outputCount, outputsOf, rerunFrom, rerunNode, runNode, stopNode } from "../lib/engine";
 import { enhanceModelPrompt, isPositivePromptKey } from "../lib/enhance";
 import { EnhanceButton } from "./EnhanceButton";
-import { CostBadge } from "./CostBadge";
+import { CostBadge, CostBasis } from "./CostBadge";
 import { hasDroppedUrl, readDroppedUrl } from "../lib/media";
 import { NodeShell } from "./NodeShell";
 import { exactModelName } from "../lib/modelName";
@@ -18,7 +18,7 @@ import { promptSpecs, type PromptSpec } from "../lib/nodeSpecs";
 import { SpecStrip } from "./SpecStrip";
 import { ResultView } from "./MediaView";
 import { CaretSafeTextarea } from "./inputs";
-import { IconBtn, cx } from "./ui";
+import { cx } from "./ui";
 
 export const KIND_ICON = { video: Film, image: ImageIcon, audio: AudioLines, tool: Wrench } as const;
 
@@ -172,11 +172,9 @@ function PortRow({ nodeId, port, params, manual, collapsed, showHints, onParams,
                 >
                   <span className={cx("h-2.5 w-2.5 rounded-full bg-white transition-transform", on && "translate-x-[5px]")} />
                 </span>
-                {c.thumb ? (
+                {c.thumb && (
                   // eslint-disable-next-line @next/next/no-img-element -- tiny model thumbnails from remote URLs; next/image buys nothing here
                   <img src={c.thumb} alt="" className="h-5 w-5 shrink-0 rounded object-cover" />
-                ) : (
-                  <span className="h-5 w-5 shrink-0 rounded bg-field" />
                 )}
                 <span className="min-w-0 flex-1 truncate">{c.title}</span>
                 {on && <X size={10} className="shrink-0 text-mute" />}
@@ -309,11 +307,15 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
     if (!p) return "";
     return s.edges.filter((e) => e.target === id && e.targetHandle === p.id).map((e) => textAt(e.source, handleIndex(e.sourceHandle) ?? 0)).join("\n");
   });
-  const specs = useMemo<PromptSpec[]>(() => (promptSig ? promptSpecs(def, params, promptSig) : []), [def, params, promptSig]);
+  const pinnedKey = Array.isArray(data.pinned) ? (data.pinned as string[]).join(",") : "";
+  const specs = useMemo<PromptSpec[]>(
+    () => (promptSig ? promptSpecs(def, params, promptSig, pinnedKey ? pinnedKey.split(",") : undefined) : []),
+    [def, params, promptSig, pinnedKey],
+  );
   /** Field key → its mark, so the control shows where its value came from. */
   const marks = useMemo(() => {
-    const m: Record<string, { status: PromptSpec["status"]; asked: string }> = {};
-    for (const s of specs) if (s.field) m[s.field] = { status: s.status, asked: s.asked };
+    const m: Record<string, { status: PromptSpec["status"]; asked: string; value?: string | number }> = {};
+    for (const s of specs) if (s.field) m[s.field] = { status: s.status, asked: s.asked, value: s.value };
     return m;
   }, [specs]);
 
@@ -362,13 +364,8 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
       placeholderTitle={def.name}
       exactModel={exactModelName(def, params)}
       sub={`${def.group} · ${def.kind}`} badge={def.badge} collapsed={collapsed} running={running} hasError={rt?.status === "error"} out={def.out[0]} resize="both" minH={140}
-      actions={
-        <IconBtn onClick={() => (running ? stopNode(id) : runNode(id))} title={running ? "Stop waiting" : "Run this node (upstream runs first if needed)"} style={{ color: running ? "#f87171" : color }}>
-          {running ? <Square size={13} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
-        </IconBtn>
-      }
     >
-      <div className="py-0.5">
+      <div className={collapsed ? "py-1" : "py-0.5"}>
         {ports.map((p) => (
           <PortRow key={p.id} nodeId={id} port={p} params={params} manual={data.manual?.[p.id] ?? ""} collapsed={collapsed} showHints={showHints && !compactSetting}
             limits={limits} lens={lens} bound={bound[p.id]} onParams={(patch) => updParams(id, patch)} onManual={(v) => setManual(p.id, v)} />
@@ -399,14 +396,14 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
       {/* Over the provider's published limit. Amber, not red: nothing has failed yet, and the
           number is the point — how many characters to cut, and what happens to the rest. */}
       {[...over, ...bodyFlags.filter((b) => !over.some((o) => o.key === b.key && o.used === b.used))].length > 0 && !collapsed && (
-        <div className="space-y-1 border-t border-amber-500/25 bg-amber-500/[0.07] px-3 py-2">
+        <div className="space-y-1 border-t border-warn/30 bg-warn-soft px-3 py-2">
           {[...over, ...bodyFlags.filter((b) => !over.some((o) => o.key === b.key && o.used === b.used))].map((o) => (
-            <div key={o.key} className="flex items-start gap-1.5 text-[10px] leading-snug text-amber-300">
+            <div key={o.key} className="flex items-start gap-1.5 text-[10px] leading-snug text-warn">
               <AlertTriangle size={11} className="mt-0.5 shrink-0" />
               <span>
                 <b className="font-semibold">{namedField(o)}</b> {o.used.toLocaleString()} / {o.max.toLocaleString()} characters
                 {" — "}
-                <span className="text-amber-200/80">
+                <span className="opacity-85">
                   {o.truncates ? `${o.source} keeps the first ${o.max.toLocaleString()}` : `${o.source} rejects anything over ${o.max.toLocaleString()}`}
                   {" · "}{(o.used - o.max).toLocaleString()} to cut
                 </span>
@@ -424,13 +421,13 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
               <Loader2 size={13} className="animate-spin" style={{ color }} />
               <span className="font-medium capitalize">{rt!.status === "processing" ? "Generating" : rt!.status}</span>
               <span className="truncate text-mute">{rt!.message}</span>
-              <span className="ml-auto font-mono text-mute">{elapsed}</span>
+              <span className="ml-auto font-mono tabular-nums text-mute">{elapsed}</span>
             </div>
           )}
           {rt?.status === "awaitingApproval" && (
-            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2 text-[10px] text-amber-200">
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-warn/35 bg-warn-soft p-2 text-[10px] text-warn">
               <span className="mr-auto">Review request · not sent</span>
-              <button className="nodrag rounded border border-emerald-500/40 px-2 py-1 text-emerald-200 hover:bg-emerald-500/10" onClick={() => decideApproval(id, true)}>Approve</button>
+              <button className="nodrag rounded border border-ok/40 px-2 py-1 text-ok hover:bg-ok-soft" onClick={() => decideApproval(id, true)}>Approve</button>
               <button className="nodrag rounded border border-line px-2 py-1 text-mute hover:text-ink" onClick={() => decideApproval(id, false)}>Decline</button>
             </div>
           )}
@@ -443,14 +440,14 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
             </div>
           )}
           {rt?.status === "error" && (
-            <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-2 text-[11px] text-red-300">
+            <div className="flex items-start gap-2 rounded-lg border border-danger/35 bg-danger-soft p-2 text-[11px] text-danger">
               <AlertTriangle size={13} className="mt-0.5 shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="break-words">{rt.error}</div>
                 {/* One-click recovery for A2E's provider-side restrictions. */}
                 {/AUTO_AUDIO_WEB_ONLY/.test(rt.error ?? "") && (
                   <button
-                    className="nodrag mt-1 rounded border border-red-400/40 px-1.5 py-0.5 text-[10px] text-red-100 hover:bg-red-500/20"
+                    className="nodrag mt-1 rounded border border-danger/40 px-1.5 py-0.5 text-[10px] text-danger hover:bg-danger-soft"
                     onClick={() => { updParams(id, { auto_add_audio: false }); void runNode(id); }}
                     title="A2E only offers automatic audio for A2E v1 on the web app — run it silent instead"
                   >
@@ -458,7 +455,7 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
                   </button>
                 )}
               </div>
-              <button className="nodrag shrink-0 text-red-200 hover:text-white" onClick={() => void rerunNode(id)} title="Retry this node — finished upstream is reused"><RotateCcw size={12} /></button>
+              <button className="nodrag shrink-0 text-danger opacity-80 hover:opacity-100" onClick={() => void rerunNode(id)} title="Retry this node — finished upstream is reused"><RotateCcw size={12} /></button>
             </div>
           )}
           {done && toPreview && (
@@ -474,9 +471,10 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
         </div>
       ) : null}
 
-      {!collapsed && (
-        <div className="flex items-center gap-1.5 rounded-b-2xl border-t border-line bg-panel2/60 px-2.5 py-1.5">
-          <CostBadge id={id} />
+      {/* Always visible (expanded and collapsed) so live USD estimates, retry prompts, and run controls stay readable. */}
+      <div className={cx("flex flex-col gap-1 rounded-b-2xl border-t border-line bg-panel2/60 px-2.5", collapsed ? "py-1.5" : "py-1.5")}>
+        <div className="flex items-center gap-1.5">
+          <CostBadge id={id} hideBasis compact={collapsed} />
           <span className="flex-1" />
           {/*
             Three recovery actions, each saying what it re-runs. "Run again" was already here and
@@ -491,13 +489,13 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
           {done && !running && (
             <>
               <button
-                className="nodrag grid h-6 w-6 place-items-center rounded-lg border border-line text-mute transition hover:text-ink"
+                className="nodrag grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-line text-mute transition hover:text-ink"
                 onClick={() => void rerunNode(id)}
                 title="Re-run this node only — finished upstream nodes are reused, not charged again"
                 aria-label="Re-run this node only"
               ><RotateCcw size={12} /></button>
               <button
-                className="nodrag grid h-6 w-6 place-items-center rounded-lg border border-line text-mute transition hover:text-ink"
+                className="nodrag grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-line text-mute transition hover:text-ink"
                 onClick={() => void rerunFrom(id)}
                 title="Re-run this node and everything it feeds — use after changing a result the rest of the flow was built on"
                 aria-label="Re-run this node and everything after it"
@@ -505,15 +503,19 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
             </>
           )}
           <button
-            className="nodrag flex h-7 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white transition hover:brightness-110"
+            className={cx(
+              "nodrag flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-semibold text-white transition hover:brightness-110",
+              collapsed ? "h-6 px-2.5 text-[11px]" : "h-7 px-3",
+            )}
             style={{ background: running ? "#ef4444" : color }}
             onClick={() => (running ? stopNode(id) : (done ? rerunNode(id) : runNode(id)))}
             title={running ? "Stop waiting for this task" : done ? "Re-run this node — upstream results are reused" : "Run this node (upstream runs first if needed)"}
           >
-            {running ? <><Square size={11} fill="currentColor" /> Stop</> : <><Play size={12} fill="currentColor" /> {done ? "Run again" : "Run"}</>}
+            {running ? <><Square size={10} fill="currentColor" /> Stop</> : <><Play size={11} fill="currentColor" /> {done ? "Run again" : "Run"}</>}
           </button>
         </div>
-      )}
+        <CostBasis id={id} />
+      </div>
     </NodeShell>
     </div>
   );
@@ -521,6 +523,6 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
 
 export const ModelNode = memo(function ModelNode({ id, data, selected }: NodeProps<FlowNode>) {
   const def = getDef(data.modelId);
-  if (!def) return <div className="rounded-xl border border-red-500/40 bg-panel p-3 text-xs text-red-300">Unknown model “{String(data.modelId)}”</div>;
+  if (!def) return <div className="rounded-xl border border-danger/40 bg-panel p-3 text-xs text-danger">Unknown model “{String(data.modelId)}”</div>;
   return <Inner id={id} data={data} selected={!!selected} def={def} />;
 });

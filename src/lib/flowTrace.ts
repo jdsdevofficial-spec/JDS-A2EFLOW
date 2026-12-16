@@ -101,5 +101,15 @@ export function nodeInRun(r: RuntimeState | undefined): boolean {
   return r?.status === "done" || r?.status === "processing" || r?.status === "submitting" || r?.status === "queued" || r?.status === "awaitingApproval" || r?.status === "skipped";
 }
 
+/**
+ * Whether a model node should recede during/after a run.
+ *
+ * Skipped branches and nodes outside the run dim so live paths stand out; errored nodes stay at
+ * full opacity so their error message and retry controls remain readable and opaque over wires.
+ */
+export function nodeFaded(r: RuntimeState | undefined, touched: boolean): boolean {
+  return r?.status === "skipped" || (r?.status !== "error" && !nodeInRun(r) && !touched);
+}
+
 /** Only used to keep the port minimums honest for a caller that needs them; exported for tests. */
 export const portMinimum = portMin;

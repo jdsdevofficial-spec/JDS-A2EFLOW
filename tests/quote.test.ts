@@ -66,4 +66,37 @@ describe("USD catalog estimates", () => {
     model("grok-image");
     expect(totalQuote()).toBeCloseTo(2.75);
   });
+
+  it("re-quotes after an unmatched price error when params switch back to a priced mode", async () => {
+    vi.useFakeTimers();
+    try {
+      const n = withPrompt(model("a2e-image", { model_type: "a2e-v2", resolution: "2K" }));
+      await quoteNode(n.id, { silent: true });
+      expect(q(n.id)).toBeNull();
+      expect(useStore.getState().runtime[n.id]?.quoteError).toBeTruthy();
+
+      useStore.getState().updateParams(n.id, { model_type: "a2e-v3" });
+      await vi.advanceTimersByTimeAsync(450);
+      await vi.waitFor(() => expect(q(n.id)).toBeCloseTo(0.25));
+      expect(useStore.getState().runtime[n.id]?.quoteError).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-quotes a quoted downstream model node when its upstream prompt text changes", async () => {
+    vi.useFakeTimers();
+    try {
+      const n = withPrompt(model("kling-4.0", { version: "4.0-flash", mode: "text-to-video", resolution: "720p" }));
+      const promptEdge = useStore.getState().edges.find((e) => e.target === n.id && e.targetHandle === "prompt")!;
+      await quoteNode(n.id, { silent: true });
+      expect(q(n.id)).toBeCloseTo(5.0);
+
+      useStore.getState().updateData(promptEdge.source, { text: "city street, 15 seconds" });
+      await vi.advanceTimersByTimeAsync(450);
+      await vi.waitFor(() => expect(q(n.id)).toBeCloseTo(7.5));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

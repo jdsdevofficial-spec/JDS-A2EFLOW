@@ -143,6 +143,47 @@ describe("applying", () => {
     expect(r.params).toEqual(params);
     expect(r.applied).toEqual([]);
   });
+
+  it("respects a pinned default value when the user chose it by hand", () => {
+    const r = applyDirectives({
+      prompt: "portrait 9:16",
+      params: { aspect_ratio: "1:1" },
+      defaults: { aspect_ratio: "1:1" },
+      pinned: ["aspect_ratio"],
+      fields: [{ key: "aspect_ratio", options: [{ value: "1:1" }, { value: "9:16" }] }],
+    });
+    expect(r.params.aspect_ratio).toBe("1:1");
+    expect(r.applied).toEqual([]);
+    expect(r.ignored).toEqual([]);
+  });
+
+  it("refuses a duration or aspect control that is hidden in the current mode", () => {
+    const r = applyDirectives({
+      prompt: "9:16, 4 seconds",
+      params: { mode: "i2v", aspect_ratio: "16:9", duration: 5 },
+      defaults: { mode: "i2v", aspect_ratio: "16:9", duration: 5 },
+      fields: [
+        { key: "aspect_ratio", options: [{ value: "16:9" }, { value: "9:16" }], show: (p) => p.mode !== "i2v" },
+        { key: "duration", min: 3, max: 10, def: 5, show: (p) => p.mode !== "i2v" },
+      ],
+    });
+    expect(r.applied).toEqual([]);
+    expect(r.ignored).toEqual([
+      { kind: "duration", value: "4s", phrase: "4 seconds", reason: "this model has no duration control in this mode" },
+      { kind: "aspect", value: "9:16", phrase: "9:16", reason: "this model has no aspect-ratio control in this mode" },
+    ]);
+  });
+
+  it("stores a numeric slider duration as a number when field.def is numeric", () => {
+    const r = applyDirectives({
+      prompt: "6 seconds clip",
+      params: { video_time: 5 },
+      defaults: { video_time: 5 },
+      fields: [{ key: "video_time", min: 3, max: 20, def: 5 }],
+    });
+    expect(r.params.video_time).toBe(6);
+    expect(typeof r.params.video_time).toBe("number");
+  });
 });
 
 describe("through the build", () => {
@@ -199,5 +240,16 @@ describe("through the build", () => {
     const image = await setup("a2e-video", { gmode: "image-to-video" });
     expect(String(image.body.video_time)).toBe("3");
     expect(image.note).toContain("video_time 3s");
+  });
+
+  it("records manually edited default params as pinned so prompts cannot override them", async () => {
+    const { useStore } = await import("../src/lib/store");
+    const { buildRequest } = await import("../src/lib/build");
+    await setup("a2e-image", { model_type: "a2e-v3" });
+    useStore.getState().updateParams("m", { aspect_ratio: "1:1" });
+    const pinned = useStore.getState().nodes.find((n) => n.id === "m")?.data.pinned;
+    expect(pinned).toContain("aspect_ratio");
+    const { body } = await buildRequest("m", true);
+    expect(body.aspect_ratio).toBe("1:1");
   });
 });

@@ -15,9 +15,9 @@ export function CostBadge({ id, hideBasis = false, compact = false }: { id: stri
     : quoting
       ? (compact ? "Pricing…" : "Checking live price…")
       : hasErr
-        ? "Price unavailable · retry"
+        ? "No price · retry"
         : runtime?.quote === null
-          ? "USD price unavailable"
+          ? "No USD price"
           : "Estimate in USD";
 
   const button = (

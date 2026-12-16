@@ -2,8 +2,9 @@ import { featurePricing } from "./api";
 import { estimateFromUsdCatalog, formatUsd, usdEstimateBasis } from "./usdPricing";
 import { useStore } from "./store";
 import { buildRequest } from "./build";
-import { getDef } from "./registry";
+import { getDef, normalizeParams } from "./registry";
 import { durationValue } from "./duration";
+import { exactModelName } from "./modelName";
 
 /*
  * Estimates come from Cheap.dev's public live USD catalog and its declared billing units.
@@ -30,18 +31,24 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
       { id: def.id, name: def.name, endpoint: def.endpoint },
       body ?? {},
     );
+    const node = st().nodes.find((n) => n.id === id);
+    const label = (node?.data.title as string) || exactModelName(def, normalizeParams(def, node?.data.params));
     if (!estimate) {
       const reason = def.endpoint === "/v1/userGrokImage/start"
         ? "No USD catalog price or billing unit is published for Grok Imagine Image; only the completed task's reported charge can be shown."
-        : `No unambiguous USD catalog price and billing unit matched ${def.name}.`;
+        : def.endpoint === "/v1/userText2Image/start" && body?.model_type === "a2e-v2"
+          ? "No verified USD catalog key is mapped for A2E Image v2 yet; only the completed task's reported charge can be shown."
+          : def.endpoint === "/v1/userText2Image/start" && body?.model_type === "a2e" && !body?.resolution
+            ? "Select a Resolution preset (1K / 1080P / 2K) for a live USD estimate; custom width × height is unpriced until completion."
+            : `No unambiguous USD catalog price and billing unit matched ${label}.`;
       st().setRuntime(id, { quote: null, quoting: false, quoteError: reason, quoteBasis: undefined });
-      if (!silent) st().addLog(def.name, "info", `No estimate: ${reason} Check the live USD price catalog.`);
+      if (!silent) st().addLog(label, "info", `No estimate: ${reason} Check the live USD price catalog.`);
       return;
     }
 
     const basis = usdEstimateBasis(estimate);
     st().setRuntime(id, { quote: estimate.totalUsd, quoting: false, quoteError: undefined, quoteBasis: basis });
-    if (!silent) st().addLog(def.name, "info", `USD estimate: ${formatUsd(estimate.totalUsd)} · ${basis}`);
+    if (!silent) st().addLog(label, "info", `USD estimate: ${formatUsd(estimate.totalUsd)} · ${basis}`);
   } catch (error: any) {
     const msg = error?.message ?? String(error);
     st().setRuntime(id, { quote: null, quoting: false, quoteError: `Live USD catalog unavailable: ${msg}`, quoteBasis: undefined });

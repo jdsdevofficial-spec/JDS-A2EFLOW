@@ -13,6 +13,7 @@ import { rv } from "./registry/helpers";
 import { playSound } from "./sound";
 import { submitHappyWan } from "./happyWanStart";
 import { formatUsd, gatewayCoinsToUsd } from "./usdPricing";
+import { exactModelName } from "./modelName";
 
 /**
  * Execution only: submit, poll, extract results, join, stop. Request building lives in
@@ -259,7 +260,7 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
       S.addLog(node.data.title || "Node", "err", missing);
       return false;
     }
-    const title = node.data.title || def.name;
+    const title = node.data.title || exactModelName(def, normalizeParams(def, node.data.params));
     const rt = S.runtime[id];
     if (!ctx.force(id) && rt?.status === "done" && rt.results?.length) return true;
 

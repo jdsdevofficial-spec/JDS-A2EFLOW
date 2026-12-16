@@ -36,11 +36,9 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
     if (!estimate) {
       const reason = def.endpoint === "/v1/userGrokImage/start"
         ? "No USD catalog price or billing unit is published for Grok Imagine Image; only the completed task's reported charge can be shown."
-        : def.endpoint === "/v1/userText2Image/start" && body?.model_type === "a2e-v2"
-          ? "No verified USD catalog key is mapped for A2E Image v2 yet; only the completed task's reported charge can be shown."
-          : def.endpoint === "/v1/userText2Image/start" && body?.model_type === "a2e" && !body?.resolution
-            ? "Select a Resolution preset (1K / 1080P / 2K) for a live USD estimate; custom width × height is unpriced until completion."
-            : `No unambiguous USD catalog price and billing unit matched ${label}.`;
+        : def.endpoint === "/v1/userText2Image/start" && (body?.model_type === "a2e" || body?.model_type === "a2e-v2") && !body?.resolution
+          ? "Select a Resolution preset (1K / 1080P / 2K) for a live USD estimate; custom width × height is unpriced until completion."
+          : `No unambiguous USD catalog price and billing unit matched ${label}.`;
       st().setRuntime(id, { quote: null, quoting: false, quoteError: reason, quoteBasis: undefined });
       if (!silent) st().addLog(label, "info", `No estimate: ${reason} Check the live USD price catalog.`);
       return;

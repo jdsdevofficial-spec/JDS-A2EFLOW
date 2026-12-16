@@ -86,7 +86,8 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>): string | 
   }
   if (endpoint === "/v1/userText2Image/start") {
     if (body.model_type === "a2e-v3") return ({ "1080p": "text2image_a2e_v3_1080p", "2k": "text2image_a2e_v3_2k", "4k": "text2image_a2e_v3_4k" } as Record<string, string>)[res] ?? null;
-    if (body.model_type === "a2e") return ({ "1k": "text2image_a2e_1k", "1080p": "text2image_a2e_1080p", "2k": "text2image_a2e_2k" } as Record<string, string>)[res] ?? null;
+    // Cheap.dev publishes no separate text2image_a2e_v2_* rows; live A2E v2 runs share the base text2image_a2e_* tier keys.
+    if (body.model_type === "a2e" || body.model_type === "a2e-v2") return ({ "1k": "text2image_a2e_1k", "1080p": "text2image_a2e_1080p", "2k": "text2image_a2e_2k" } as Record<string, string>)[res] ?? null;
     if (body.model_type === "zimage") return "text2image_zimage";
     if (body.model_type === "seedream") {
       const inputs = Array.isArray(body.input_images) ? body.input_images.length : 0;

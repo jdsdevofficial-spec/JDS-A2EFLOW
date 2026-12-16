@@ -144,4 +144,19 @@ describe("USD catalog estimates", () => {
     expect(useStore.getState().runtime[flf.id]?.quoteStatus).toBe("unpriced");
     expect(useStore.getState().runtime[flf.id]?.quoteError).toMatch(/First \+ Last frame/);
   });
+
+  it("explains Wan 3.0 and Wan 3.0 Prime unpriced intelligent-duration and reference-video states", async () => {
+    for (const mdl of ["wan3.0-video", "wan3.0-video-prime"]) {
+      const auto = withPrompt(model("wan-3.0", { model: mdl, mode: "text-to-video", resolution: "1080P", auto_duration: true }));
+      await quoteNode(auto.id, { silent: true });
+      expect(useStore.getState().runtime[auto.id]?.quoteStatus).toBe("unpriced");
+      expect(useStore.getState().runtime[auto.id]?.quoteError).toMatch(/Intelligent duration/);
+
+      const refVid = withPrompt(model("wan-3.0", { model: mdl, mode: "reference", resolution: "1080P", duration: "5" }));
+      useStore.getState().updateData(refVid.id, { manual: { refVideos: "https://example.test/v.mp4" } });
+      await quoteNode(refVid.id, { silent: true });
+      expect(useStore.getState().runtime[refVid.id]?.quoteStatus).toBe("unpriced");
+      expect(useStore.getState().runtime[refVid.id]?.quoteError).toMatch(/reference videos/);
+    }
+  });
 });

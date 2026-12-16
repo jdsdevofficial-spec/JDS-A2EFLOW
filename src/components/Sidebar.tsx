@@ -58,7 +58,7 @@ function Item({ it, onAdd }: { it: LibItem; onAdd: () => void }) {
       <div className="min-w-0 flex-1">
         <div className="truncate text-xs font-medium">{it.label}</div>
         <div className="flex items-center gap-1.5 text-[10px] text-mute">
-          {it.badge && <span className="shrink-0 rounded-full px-1.5 font-semibold" style={{ background: `${it.color}22`, color: it.color }}>{it.badge}</span>}
+          {it.badge && <span className="shrink-0 rounded-full bg-panel2 px-1.5 font-medium text-mute">{it.badge}</span>}
           <span className="truncate">{it.desc}</span>
         </div>
       </div>

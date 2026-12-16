@@ -156,10 +156,7 @@ export function TopBar() {
       {!sidebar && <IconBtn onClick={() => S().set({ sidebar: true })} title="Show library"><PanelLeftOpen size={16} /></IconBtn>}
       <div className="flex items-center gap-2 pr-1">
         <div className="grid h-7 w-7 place-items-center rounded-lg bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white shadow-[0_4px_16px_-4px_#a855f7]"><Sparkles size={15} /></div>
-        <div className="hidden leading-none sm:block">
-          <div className="text-[13px] font-bold tracking-tight">A2E Flow</div>
-          <div className="text-[9px] uppercase tracking-widest text-mute">node canvas</div>
-        </div>
+        <div className="hidden text-[13px] font-bold tracking-tight sm:block">A2E Flow</div>
       </div>
       <div className="mx-1 h-5 w-px bg-line" />
       <CaretSafeInput className="hidden w-44 truncate rounded-md bg-transparent px-2 py-1 text-xs font-medium outline-none hover:bg-panel2 focus:bg-panel2 lg:block" value={name} onValue={setName} spellCheck={false} aria-label="Workflow name" />
@@ -198,7 +195,6 @@ export function TopBar() {
 
       <div className="flex-1" />
 
-      <IconBtn className="hidden xl:grid" onClick={() => S().set({ modal: "prices" })} title="Browse Cheap.dev's USD price catalog" aria-label="Cheap.dev price catalog"><Receipt size={15} /></IconBtn>
       <Btn
         variant="subtle"
         className="px-2 tabular-nums sm:px-3"
@@ -209,8 +205,6 @@ export function TopBar() {
       >
         {quoting ? <Loader2 size={13} className="animate-spin" /> : <DollarSign size={13} />} <span className="hidden sm:inline">{total ? `≈ ${formatUsd(total)}` : quoting ? "Estimating…" : "Estimate USD"}</span><span className="sm:hidden">{total ? `≈${formatUsd(total)}` : quoting ? "…" : "USD"}</span>
       </Btn>
-      <IconBtn className="hidden sm:grid" onClick={() => S().set({ modal: "plan" })} title="Inspect a read-only graph-level execution plan" aria-label="Workflow dry-run plan"><ClipboardList size={15} /></IconBtn>
-      <IconBtn className="hidden sm:grid" onClick={() => S().set({ modal: "runs" })} title="Run snapshots, outcomes and graph diffs" aria-label="Workflow run history"><History size={15} /></IconBtn>
       {running > 0 ? (
         <>
           <span className="hidden items-center gap-1 text-[10px] text-mute xl:flex" title="Nodes finished and in flight this session">
@@ -222,19 +216,11 @@ export function TopBar() {
         <RunScope />
       )}
 
-      <div className="mx-1 h-5 w-px bg-line" />
+      <div className="mx-1 hidden h-5 w-px bg-line xl:block" />
       <Btn className="hidden xl:inline-flex" onClick={() => S().set({ modal: "templates" })}><LayoutTemplate size={14} />Templates</Btn>
       <Btn className="hidden xl:inline-flex" onClick={() => S().set({ modal: "library" })}><FolderOpen size={14} />Library</Btn>
-      <IconBtn className="hidden xl:grid"
-        onClick={() => S().set({ modal: "reset" })}
-        title={`Reset workflow — clear prompts, media and results, keep the connections and settings${resetSize() ? ` (${resetSize()} items)` : ""}`}
-        aria-label="Reset workflow"
-      ><Eraser size={15} /></IconBtn>
-      <IconBtn className="hidden xl:grid" onClick={() => exportWf("json")} title="Export stable, versioned workflow JSON" aria-label="Export workflow JSON"><FileDown size={15} /></IconBtn>
-      <IconBtn className="hidden xl:grid" onClick={() => exportWf("yaml")} title="Export stable, versioned workflow YAML" aria-label="Export workflow YAML"><FileDown size={15} /></IconBtn>
-      <IconBtn className="hidden xl:grid" onClick={() => file.current?.click()} title="Import workflow JSON or YAML" aria-label="Import workflow"><Upload size={15} /></IconBtn>
       <input ref={file} type="file" hidden accept="application/json,application/yaml,application/x-yaml,.json,.yaml,.yml" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importWf(f); e.target.value = ""; }} />
-      <div className="relative xl:hidden" ref={moreRef}>
+      <div className="relative" ref={moreRef}>
         <IconBtn
           onClick={() => setMoreOpen((v) => !v)}
           title="More workflow actions"
@@ -254,16 +240,18 @@ export function TopBar() {
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 lg:hidden" onClick={() => { S().redo(); setMoreOpen(false); }} disabled={!canRedo}><Redo2 size={14} /> Redo <span className="ml-auto text-[10px] text-mute">Ctrl Shift Z</span></button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "plan" }); setMoreOpen(false); }}><ClipboardList size={14} /> Workflow dry-run plan</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "runs" }); setMoreOpen(false); }}><History size={14} /> Run history & diffs</button>
-            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 xl:hidden" onClick={() => { S().set({ modal: "prices" }); setMoreOpen(false); }}><Receipt size={14} /> Cheap.dev price catalog</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "prices" }); setMoreOpen(false); }}><Receipt size={14} /> Cheap.dev price catalog</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 xl:hidden" onClick={() => { S().set({ modal: "templates" }); setMoreOpen(false); }}><LayoutTemplate size={14} /> Templates</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 xl:hidden" onClick={() => { S().set({ modal: "library" }); setMoreOpen(false); }}><FolderOpen size={14} /> Library</button>
-            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 xl:hidden" onClick={() => { S().set({ modal: "reset" }); setMoreOpen(false); }}><Eraser size={14} /> Reset workflow</button>
-            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 xl:hidden" onClick={() => { exportWf("json"); setMoreOpen(false); }}><FileDown size={14} /> Export workflow JSON</button>
-            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 xl:hidden" onClick={() => { exportWf("yaml"); setMoreOpen(false); }}><FileDown size={14} /> Export workflow YAML</button>
-            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 xl:hidden" onClick={() => { file.current?.click(); setMoreOpen(false); }}><Upload size={14} /> Import workflow JSON or YAML</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "reset" }); setMoreOpen(false); }} title={`Clear prompts, media and results${resetSize() ? ` (${resetSize()} items)` : ""}`}><Eraser size={14} /> Reset workflow</button>
+            <div className="my-1 h-px bg-line" />
+            <div className="px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-mute">Files & help</div>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { exportWf("json"); setMoreOpen(false); }}><FileDown size={14} /> Export workflow JSON</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { exportWf("yaml"); setMoreOpen(false); }}><FileDown size={14} /> Export workflow YAML</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { file.current?.click(); setMoreOpen(false); }}><Upload size={14} /> Import workflow JSON or YAML</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().setPanel(panel.open && panel.tab === "downloads" ? { open: false } : { open: true, tab: "downloads" }); setMoreOpen(false); }}><FolderDown size={14} /> Finished files</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "shortcuts" }); setMoreOpen(false); }}><Keyboard size={14} /> Keyboard shortcuts</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 sm:hidden" onClick={() => { S().setPanel({ open: !panel.open }); setMoreOpen(false); }}><PanelRight size={14} /> Toggle side panel</button>
-            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 lg:hidden" onClick={() => { S().setPanel(panel.open && panel.tab === "downloads" ? { open: false } : { open: true, tab: "downloads" }); setMoreOpen(false); }}><FolderDown size={14} /> Finished files</button>
-            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 lg:hidden" onClick={() => { S().set({ modal: "shortcuts" }); setMoreOpen(false); }}><Keyboard size={14} /> Keyboard shortcuts</button>
           </div>
         )}
       </div>
@@ -286,14 +274,6 @@ export function TopBar() {
       >
         <KeyRound size={13} /> <span className="hidden sm:inline">{keySet ? "Token set" : "Add token"}</span>
       </button>
-      <IconBtn
-        className="hidden lg:grid"
-        active={panel.open && panel.tab === "downloads"}
-        onClick={() => S().setPanel(panel.open && panel.tab === "downloads" ? { open: false } : { open: true, tab: "downloads" })}
-        title="Finished files — download outputs"
-        aria-label="Finished files and downloads"
-      ><FolderDown size={16} /></IconBtn>
-      <IconBtn className="hidden lg:grid" onClick={() => S().set({ modal: "shortcuts" })} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><Keyboard size={16} /></IconBtn>
       <IconBtn className="hidden sm:grid" active={panel.open} onClick={() => S().setPanel({ open: !panel.open })} title="Toggle side panel" aria-label="Toggle side panel"><PanelRight size={16} /></IconBtn>
     </header>
   );

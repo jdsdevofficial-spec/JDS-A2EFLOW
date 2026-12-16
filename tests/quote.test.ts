@@ -13,6 +13,7 @@ beforeEach(async () => {
     code: 0,
     data: {
       prices: {
+        text2image_a2e_1k: { usd: 0.1, unit: "per_use" },
         text2image_a2e_v3_2k: { usd: 0.25, unit: "per_use" },
         kling40_flash_video_720p_per_second: { usd: 0.5, unit: "per_second" },
         image2video_base: { usd: 0.02, unit: "per_second" },
@@ -101,16 +102,16 @@ describe("USD catalog estimates", () => {
     }
   });
 
-  it("explains custom resolution on A2E Image v1 and v2 instead of a generic error", async () => {
+  it("repairs blank A2E Image v1 and v2 resolution to 1K so they quote live", async () => {
     const v2 = withPrompt(model("a2e-image", { model_type: "a2e-v2", resolution: "" }));
     await quoteNode(v2.id, { silent: true });
-    expect(q(v2.id)).toBeNull();
-    expect(useStore.getState().runtime[v2.id]?.quoteError).toMatch(/Resolution preset/);
+    expect(q(v2.id)).toBeCloseTo(0.1);
+    expect(useStore.getState().runtime[v2.id]?.quoteError).toBeUndefined();
 
     const v1 = withPrompt(model("a2e-image", { model_type: "a2e", resolution: "" }));
     await quoteNode(v1.id, { silent: true });
-    expect(q(v1.id)).toBeNull();
-    expect(useStore.getState().runtime[v1.id]?.quoteError).toMatch(/Resolution preset/);
+    expect(q(v1.id)).toBeCloseTo(0.1);
+    expect(useStore.getState().runtime[v1.id]?.quoteError).toBeUndefined();
   });
 
   it("prices A2E Video v1 image-to-video once auto_add_audio is forced off for the API", async () => {
@@ -119,5 +120,28 @@ describe("USD catalog estimates", () => {
     await quoteNode(vid.id, { silent: true });
     expect(q(vid.id)).toBeCloseTo(0.1);
     expect(useStore.getState().runtime[vid.id]?.quoteBasis).toContain("$0.02 / second × 5 seconds");
+  });
+
+  it("classifies missing inputs vs unpriced A2E Video modes instead of generic retry errors", async () => {
+    const refEmpty = withPrompt(model("a2e-video", { model_version: "a2e-v2", gmode: "reference-to-video", video_time_sel: "5" }));
+    await quoteNode(refEmpty.id, { silent: true });
+    expect(useStore.getState().runtime[refEmpty.id]?.quoteStatus).toBe("invalid");
+
+    useStore.getState().updateData(refEmpty.id, { manual: { refImages: "https://example.test/r.png" } });
+    await quoteNode(refEmpty.id, { silent: true });
+    expect(useStore.getState().runtime[refEmpty.id]?.quoteStatus).toBe("unpriced");
+    expect(useStore.getState().runtime[refEmpty.id]?.quoteError).toMatch(/Reference mode/);
+
+    const ext = model("a2e-video", { model_version: "a2e-v2", gmode: "extend-video", video_time_ext: 5 });
+    useStore.getState().updateData(ext.id, { manual: { startVideo: "https://example.test/v.mp4" } });
+    await quoteNode(ext.id, { silent: true });
+    expect(useStore.getState().runtime[ext.id]?.quoteStatus).toBe("unpriced");
+    expect(useStore.getState().runtime[ext.id]?.quoteError).toMatch(/Extend mode/);
+
+    const flf = model("a2e-video", { model_version: "a2e-v2", gmode: "first-last-frame", video_time: 5 });
+    useStore.getState().updateData(flf.id, { manual: { image: "https://example.test/a.png", endImage: "https://example.test/b.png" } });
+    await quoteNode(flf.id, { silent: true });
+    expect(useStore.getState().runtime[flf.id]?.quoteStatus).toBe("unpriced");
+    expect(useStore.getState().runtime[flf.id]?.quoteError).toMatch(/First \+ Last frame/);
   });
 });

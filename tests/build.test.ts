@@ -153,14 +153,18 @@ describe("Grok Imagine Video sends its string-enum duration", () => {
     expect(body.aspect_ratio).toBe("16:9");
   });
 
-  it("rejects a2e-video v1 when set to text-to-video", async () => {
+  it("repairs a2e-video v1 text-to-video to image-to-video and still rejects it in direct validate()", async () => {
+    const def = getDef("a2e-video")!;
     const n = withPrompt(model("a2e-video", {
       model_version: "a2e",
       gmode: "text-to-video",
       video_time_sel: "5",
     }));
-    const { error } = await buildRequest(n.id, true);
-    expect(error).toMatch(/A2E v1 does not support Text → Video/);
+    const { body, error } = await buildRequest(n.id, true);
+    expect(error).toBeUndefined();
+    expect(body.generation_mode).toBe("image-to-video");
+    expect(def.validate!({ model_version: "a2e", gmode: "text-to-video", video_time_sel: "5" } as any, { prompt: ["p"], image: [], endImage: [], startVideo: [], refImages: [], refVideos: [], refAudios: [] }))
+      .toMatch(/A2E v1 does not support Text → Video/);
   });
 
   it("forces auto_add_audio off on a2e-video v1 while preserving it on v2", async () => {
@@ -176,6 +180,35 @@ describe("Grok Imagine Video sends its string-enum duration", () => {
     const builtV2 = await buildRequest(v2.id, true);
     expect(builtV2.error).toBeUndefined();
     expect(builtV2.body.auto_add_audio).toBe(true);
+  });
+
+  it("hides Text → Video on a2e-video v1, coerces switching from v2 text mode, validates endImage, sends skip_face_enhance, and updates dynamic hints", async () => {
+    const { useStore } = await import("../src/lib/store");
+    const { rv } = await import("../src/lib/registry/helpers");
+    const def = getDef("a2e-video")!;
+    const gmodeField = def.fields.find((f) => f.key === "gmode")!;
+    const audioField = def.fields.find((f) => f.key === "auto_add_audio")!;
+    const imagePort = def.ports.find((p) => p.id === "image")!;
+
+    expect(rv(gmodeField.options, { model_version: "a2e" })!.map((x) => x.value)).not.toContain("text-to-video");
+    expect(rv(gmodeField.options, { model_version: "a2e-v2" })!.map((x) => x.value)).toContain("text-to-video");
+    expect(rv(audioField.hint, { model_version: "a2e" })).toBe("Off on v1");
+    expect(rv(audioField.hint, { model_version: "a2e-v2" })).toBe("Native audio");
+    expect(rv(imagePort.hint, { gmode: "extend-video" })).toMatch(/Optional/i);
+    expect(rv(imagePort.hint, { gmode: "image-to-video" })).toMatch(/Required/i);
+
+    const n = model("a2e-video", { model_version: "a2e-v2", gmode: "text-to-video" });
+    useStore.getState().updateParams(n.id, { model_version: "a2e" });
+    expect(useStore.getState().nodes.find((x) => x.id === n.id)?.data.params.gmode).toBe("image-to-video");
+
+    const flf = model("a2e-video", { model_version: "a2e-v2", gmode: "first-last-frame", video_time: 5 });
+    expect(def.validate!({ model_version: "a2e-v2", gmode: "first-last-frame", video_time: 5 }, { image: ["https://example.test/a.png"], endImage: [] })).toMatch(/end image/i);
+    useStore.getState().updateData(flf.id, { manual: { image: "https://example.test/a.png", endImage: "https://example.test/b.png" } });
+    const flfDefault = await buildRequest(flf.id, true);
+    expect(flfDefault.body.skip_face_enhance).toBeUndefined();
+    useStore.getState().updateParams(flf.id, { skip_face_enhance: true });
+    const flfSkip = await buildRequest(flf.id, true);
+    expect(flfSkip.body.skip_face_enhance).toBe(true);
   });
 });
 

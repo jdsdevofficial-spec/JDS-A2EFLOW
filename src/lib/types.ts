@@ -29,7 +29,7 @@ export interface Field {
   step?: number;
   def?: any;
   unit?: string;
-  hint?: string;
+  hint?: Dyn<string>;
   placeholder?: string;
   adv?: boolean; // shown in "Advanced" section
   full?: boolean; // span both columns
@@ -53,7 +53,7 @@ export interface Port {
   max: Dyn<number>;
   min?: Dyn<number>;
   show?: (p: Params) => boolean;
-  hint?: string;
+  hint?: Dyn<string>;
   textKey?: string; // inline textarea bound to params[textKey]
   placeholder?: string;
 }
@@ -147,8 +147,10 @@ export interface RuntimeState {
   error?: string;
   quote?: number | null;
   quoting?: boolean;
-  /** Why a live USD catalog estimate could not be matched. */
+  /** Why a live USD catalog estimate could not be matched or built. */
   quoteError?: string;
+  /** Classifies `quoteError` so the badge does not tell users to retry unpriced modes or missing inputs. */
+  quoteStatus?: "unpriced" | "invalid" | "error";
   /** Catalog billing basis used for the live USD estimate. */
   quoteBasis?: string;
   /**

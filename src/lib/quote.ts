@@ -43,6 +43,8 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
     if (!estimate) {
       const reason = def.endpoint === "/v1/userGrokImage/start"
         ? "No USD catalog price or billing unit is published for Grok Imagine Image; only the completed task's reported charge can be shown."
+        : def.endpoint === "/v1/userWan25/start" && body?.model === "wan2.7-i2v" && !["first_frame", "first_last_frame"].includes(body?.task_type)
+          ? `Cheap.dev publishes no separate USD catalog rate for Wan 2.7 ${String(body?.task_type ?? "this").replace(/_/g, " ")} mode (only first frame and first + last frame at 720p/1080p); only the completed task's reported charge can be shown.`
         : def.endpoint === "/v1/userWan26R2V/start" && Array.isArray(body?.reference_durations) && body.reference_durations.some((d: any) => Number(d) !== 0)
           ? "Wan 2.6 Reference with video inputs bills input-video duration plus output duration; image-only references show live estimates."
         : def.endpoint === "/v1/userImage2Video/start" && body?.generation_mode === "reference-to-video"

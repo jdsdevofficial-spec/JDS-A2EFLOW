@@ -41,6 +41,8 @@ export interface PromptSpec {
   reason?: string;
   /** The control this belongs to, so the field itself can be marked as well as the strip. */
   field?: string;
+  /** The effective option value selected when `status === "applied"`. */
+  value?: string | number;
 }
 
 const LABEL: Record<string, string> = {
@@ -69,21 +71,21 @@ const labelFor = (def: ModelDef, field: string) =>
  * the build will put in the request, so this panel and the run cannot disagree. The extra information
  * here is the *why* for the rest — the model cannot express it, or the node is set to something else.
  */
-export function promptSpecs(def: ModelDef, params: Params, prompt: string): PromptSpec[] {
+export function promptSpecs(def: ModelDef, params: Params, prompt: string, pinned?: string[]): PromptSpec[] {
   const text = String(prompt ?? "").trim();
   if (!text) return [];
   const directives = readDirectives(text);
   if (!directives.length) return [];
   const defaults = defaultParams(def);
   const current = { ...defaults, ...params };
-  const r = applyDirectives({ prompt: text, params: current, defaults, fields: def.fields as any });
+  const r = applyDirectives({ prompt: text, params: current, defaults, pinned, fields: def.fields as any });
   const out: PromptSpec[] = [];
 
   for (const d of directives) {
     const asked = d.kind === "duration" ? `${d.value} s` : String(d.value);
     const applied = r.applied.find((a) => a.phrase === d.phrase);
     if (applied) {
-      out.push({ label: labelFor(def, applied.field), asked, phrase: d.phrase, status: "applied", field: applied.field });
+      out.push({ label: labelFor(def, applied.field), asked, phrase: d.phrase, status: "applied", field: applied.field, value: r.params[applied.field] as string | number | undefined });
       continue;
     }
     // Matched on the phrase the directive came from, not on a formatted value: the refusals are

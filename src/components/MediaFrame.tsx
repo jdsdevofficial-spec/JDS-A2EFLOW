@@ -48,11 +48,14 @@ export function MediaFrame({
   // placeholder keeps the layout from jumping.
   const budget = box ? fitInBox(ratio, box) : max ?? 260;
   const b = fitBox(ratio, budget);
+  // Portrait clips with native browser controls become unusable around ~140px wide; let unboxed
+  // controlled video players span the card width while keeping their height capped to `b.height`.
+  const wideControls = kind === "video" && !!videoProps?.controls && !box;
   const style = {
     width: "100%",
-    maxWidth: `${b.width}px`,
+    maxWidth: wideControls ? "100%" : `${b.width}px`,
     maxHeight: `${b.height}px`,
-    ...(ratio ? {} : { aspectRatio: "1 / 1" }),
+    ...(ratio ? (wideControls ? { height: `${b.height}px` } : {}) : { aspectRatio: wideControls ? "16 / 9" : "1 / 1" }),
   };
 
   const measure = (w?: number, h?: number) => {

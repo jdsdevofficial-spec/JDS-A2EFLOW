@@ -115,9 +115,8 @@ export function readDirectives(prompt: string): Directive[] {
 /**
  * Which parameter carries the aspect ratio for this model — models disagree on the key.
  *
- * `ratio` is deliberately absent. On the Wan family it is the aspect ratio, but on Seedance it is the
- * *reference-image* ratio and on several tools it is not a frame shape at all; writing 9:16 there
- * would be a wrong setting that looks applied. The unambiguous keys are tried first.
+ * The unambiguous keys are tried first, followed by `ratio` (used as the aspect-ratio control on
+ * Wan 3.0, Wan 2.7, HappyHorse, and HappyWan).
  */
 const ASPECT_KEYS = ["aspect_ratio", "aspectRatio", "image_ratio", "size_ratio", "ratio"];
 const RESOLUTION_KEYS = ["resolution", "image_size", "quality", "size"];
@@ -198,11 +197,14 @@ export interface Applied {
  * Apply a prompt's stated settings to a node's params.
  *
  * `current` is the node's params *before* this prompt arrived, which is what makes the "already set by
- * hand" check possible: a field whose value differs from the model default was chosen deliberately.
+ * hand" check possible: a field listed in `pinned` or whose value differs from the model default was
+ * chosen deliberately.
  */
 export function applyDirectives(
   opts: {
     prompt: string; params: Params; defaults: Params;
+    /** Field keys explicitly edited by the user, so even the model's default value wins over a prompt. */
+    pinned?: string[];
     fields: {
       key: string; def?: any; min?: any; max?: any;
       options?: { value: string }[] | ((p: Params) => { value: string }[]);
@@ -214,19 +216,26 @@ export function applyDirectives(
   const out: Params = { ...opts.params };
   const applied: Applied["applied"] = [];
   const ignored: Applied["ignored"] = [];
+  const pinned = new Set(opts.pinned ?? []);
+  const isManual = (key: string) =>
+    pinned.has(key) || String(opts.params[key] ?? "") !== String(opts.defaults[key] ?? "");
 
   for (const d of readDirectives(opts.prompt)) {
     if (d.kind === "aspect") {
       const key = resolveKey(ASPECT_KEYS, opts.fields, opts.defaults, opts.params);
       if (!key) { ignored.push({ kind: d.kind, value: d.value, phrase: d.phrase, reason: "this model has no aspect-ratio control" }); continue; }
       const field = opts.fields.find((f) => f.key === key);
+      if (field?.show && !field.show(opts.params)) {
+        ignored.push({ kind: d.kind, value: String(d.value), phrase: d.phrase, reason: "this model has no aspect-ratio control in this mode" });
+        continue;
+      }
       const offered = optsOf(field, opts.params);
       const pick = offered?.length ? offeredValue(offered, String(d.value)) : String(d.value);
       if (!pick) {
         ignored.push({ kind: d.kind, value: String(d.value), phrase: d.phrase, reason: `this model offers ${shown(offered ?? [])}` });
         continue;
       }
-      if (String(opts.params[key] ?? "") !== String(opts.defaults[key] ?? "")) continue; // set by hand
+      if (isManual(key)) continue; // set by hand
       out[key] = pick;
       applied.push({ field: key, value: String(d.value), phrase: d.phrase });
       continue;
@@ -251,7 +260,7 @@ export function applyDirectives(
         ignored.push({ kind: d.kind, value: String(d.value), phrase: d.phrase, reason: `this model offers ${shown(offered ?? [])}` });
         continue;
       }
-      if (String(opts.params[key] ?? "") !== String(opts.defaults[key] ?? "")) continue; // set by hand
+      if (isManual(key)) continue; // set by hand
       out[key] = pick;
       applied.push({ field: key, value: String(pick), phrase: d.phrase });
       continue;
@@ -260,6 +269,10 @@ export function applyDirectives(
     const key = resolveKey(DURATION_KEYS, opts.fields, opts.defaults, opts.params);
     if (!key) { ignored.push({ kind: d.kind, value: `${d.value}s`, phrase: d.phrase, reason: "this model has no duration control" }); continue; }
     const field = opts.fields.find((f) => f.key === key);
+    if (field?.show && !field.show(opts.params)) {
+      ignored.push({ kind: d.kind, value: `${d.value}s`, phrase: d.phrase, reason: "this model has no duration control in this mode" });
+      continue;
+    }
     const offered = optsOf(field, opts.params);
     if (offered?.length) {
       if (!offered.includes(String(d.value))) {
@@ -275,8 +288,9 @@ export function applyDirectives(
         continue;
       }
     }
-    if (String(opts.params[key] ?? "") !== String(opts.defaults[key] ?? "")) continue; // set by hand
-    out[key] = String(d.value);
+    if (isManual(key)) continue; // set by hand
+    const nextValue = !offered?.length && typeof field?.def === "number" ? Number(d.value) : String(d.value);
+    out[key] = nextValue;
     applied.push({ field: key, value: `${d.value}s`, phrase: d.phrase });
   }
 

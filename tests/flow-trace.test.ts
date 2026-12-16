@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { edgeIsLive, hasRun, liveEdges, nodeInRun } from "../src/lib/flowTrace";
+import { edgeIsLive, hasRun, liveEdges, nodeFaded, nodeInRun } from "../src/lib/flowTrace";
 
 /**
  * While a run is happening, the canvas should show the wires that are carrying something and let the
@@ -123,6 +123,14 @@ describe("when to trace at all", () => {
     expect(nodeInRun({ status: "skipped" })).toBe(true);
     expect(nodeInRun({ status: "done" })).toBe(true);
     expect(nodeInRun(undefined)).toBe(false);
+  });
+
+  it("keeps errored nodes opaque even when their edge was not marked touched", () => {
+    expect(nodeFaded({ status: "error" }, false)).toBe(false);
+    expect(nodeFaded({ status: "done" }, false)).toBe(false);
+    expect(nodeFaded({ status: "idle" }, true)).toBe(false);
+    expect(nodeFaded(undefined, false)).toBe(true);
+    expect(nodeFaded({ status: "idle" }, false)).toBe(true);
   });
 });
 

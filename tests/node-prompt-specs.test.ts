@@ -115,6 +115,17 @@ describe("applying a prompt's settings to a node", () => {
   it("marks which control each row belongs to, so the field can be marked too", () => {
     const rows = specs("seedream", { model_version: "5.5" });
     expect(by(rows, "Aspect ratio").field).toBe("aspect_ratio");
+    expect(by(rows, "Aspect ratio").value).toBe("9:16");
     expect(by(rows, "Resolution").field).toBe("resolution");
+  });
+
+  it("treats a pinned default value as a conflict instead of applied", () => {
+    const rows = promptSpecs(
+      getDef("a2e-image")!,
+      { model_type: "a2e-v3", aspect_ratio: "1:1" },
+      "portrait 9:16",
+      ["aspect_ratio"],
+    );
+    expect(by(rows, "Aspect ratio")).toMatchObject({ status: "conflict", current: "1:1", field: "aspect_ratio" });
   });
 });

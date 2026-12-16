@@ -478,6 +478,25 @@ export const subworkflowLibrary = {
   },
 };
 
+const hasQuoteState = (rt?: RuntimeState) => rt?.quote !== undefined || rt?.quoteError != null;
+
+function requoteDownstream(nodes: FlowNode[], edges: Edge[], runtime: Record<string, RuntimeState>, startId: string, includeStart = false) {
+  const seen = new Set<string>();
+  const stack = [startId];
+  const targets: string[] = [];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    if (includeStart || cur !== startId) {
+      const node = nodes.find((n) => n.id === cur);
+      if (node?.type === "model" && hasQuoteState(runtime[cur])) targets.push(cur);
+    }
+    for (const e of edges) if (e.source === cur) stack.push(e.target);
+  }
+  for (const tid of targets) requoteSoon(tid);
+}
+
 /**
  * Debounced re-quote. Param edits fire per keystroke, so collapse a burst into one call
  * and let the estimate follow the control instead of disappearing until the user asks.
@@ -584,7 +603,9 @@ export const useStore = create<State>((set, get) => ({
     if (portMaxFor(t, port) === 1 || isPromptInput(t, port)) edges = edges.filter((e) => !(e.target === c.target && e.targetHandle === c.targetHandle));
     if (!canConnect(s.nodes, edges, c as any)) return;
     s.snapshot();
-    set({ edges: [...edges, { id: `e-${uid()}`, source: c.source, sourceHandle: c.sourceHandle ?? "out", target: c.target, targetHandle: c.targetHandle ?? undefined }] });
+    const nextEdges = [...edges, { id: `e-${uid()}`, source: c.source, sourceHandle: c.sourceHandle ?? "out", target: c.target, targetHandle: c.targetHandle ?? undefined }];
+    set({ edges: nextEdges });
+    requoteDownstream(s.nodes, nextEdges, s.runtime, c.target, true);
   },
 
   /**
@@ -637,13 +658,26 @@ export const useStore = create<State>((set, get) => ({
   updateData: (id, patch, tag) => {
     get().snapshot(tag ?? `d:${id}:${Object.keys(patch).join(",")}`);
     set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)) }));
+    const s = get();
+    const node = s.nodes.find((n) => n.id === id);
+    if (node && (("text" in patch && (node.type === "prompt" || node.type === "parser")) || ("description" in patch && node.type === "character"))) {
+      requoteDownstream(s.nodes, s.edges, s.runtime, id, false);
+    }
   },
   updateParams: (id, patch) => {
     get().snapshot(`p:${id}:${Object.keys(patch).join(",")}`);
-    set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, params: { ...n.data.params, ...patch } } } : n)) }));
-    // A price depends on the parameters. Re-price instead of blanking: a number that
-    // vanishes while dragging a control reads as "costs are broken".
-    if (get().runtime[id]?.quote != null) {
+    const patchKeys = Object.keys(patch);
+    set((s) => ({
+      nodes: s.nodes.map((n) => {
+        if (n.id !== id) return n;
+        const prevPinned = Array.isArray(n.data.pinned) ? (n.data.pinned as string[]) : [];
+        const pinned = [...new Set([...prevPinned, ...patchKeys])];
+        return { ...n, data: { ...n.data, params: { ...n.data.params, ...patch }, pinned } };
+      }),
+    }));
+    // A price depends on the parameters — including switching from an unpriced mode/model to a
+    // priced one. Re-price instead of leaving either a stale estimate or a stale error badge.
+    if (hasQuoteState(get().runtime[id])) {
       set((s) => ({ runtime: { ...s.runtime, [id]: { ...s.runtime[id], quoting: true } } }));
       requoteSoon(id);
     }
@@ -705,6 +739,10 @@ export const useStore = create<State>((set, get) => ({
     }
     s.snapshot();
     set((st) => ({ edges: st.edges.filter((x) => x.id !== id) }));
+    if (e) {
+      const after = get();
+      requoteDownstream(after.nodes, after.edges, after.runtime, e.target, true);
+    }
   },
 
   copy: () => {

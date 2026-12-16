@@ -159,8 +159,8 @@ export const ParserNode = memo(function ParserNode({ id, data, selected }: NodeP
                     style={{ top: top - 9 }}
                     title={p || "no prompt parsed for this address yet"}
                   >
-                    <span className={cx("font-mono", empty ? "text-amber-400/70" : repeated ? "text-mute/60" : "text-cyan-400")}>{String(i + 1).padStart(2, "0")}</span>
-                    <span className={cx("truncate", empty ? "text-amber-300/80" : repeated ? "text-mute/50" : "text-mute")}>
+                    <span className={cx("font-mono", empty ? "text-warn" : repeated ? "text-mute/60" : "text-info")}>{String(i + 1).padStart(2, "0")}</span>
+                    <span className={cx("truncate", empty ? "text-warn/85" : repeated ? "text-mute/50" : "text-mute")}>
                       {p || <em className="not-italic opacity-70" data-empty="1">no prompt — skipped</em>}
                     </span>
                   </span>
@@ -195,7 +195,7 @@ export const ParserNode = memo(function ParserNode({ id, data, selected }: NodeP
           />
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-mute">
-          <span className={cx("rounded px-1", prompts.length ? "bg-cyan-500/15 text-cyan-300" : "")}>{prompts.length} parsed</span>
+          <span className={cx("rounded px-1", prompts.length ? "bg-info-soft text-info" : "")}>{prompts.length} parsed</span>
           <span>{text.length} chars</span>
           <span className="opacity-60">{totalChars} kept</span>
           {dropped > 0 && <span className="text-amber-400">{dropped} duplicate{dropped > 1 ? "s" : ""} dropped</span>}

@@ -71,9 +71,9 @@ function Shots({ value, max, onChange }: { value: { prompt: string; duration: st
   );
 }
 
-export function FieldInput({ field, params, onChange, mark }: { field: Field; params: Params; onChange: (patch: Params) => void; mark?: { status: "applied" | "conflict" | "unsupported"; asked: string } }) {
+export function FieldInput({ field, params, onChange, mark }: { field: Field; params: Params; onChange: (patch: Params) => void; mark?: { status: "applied" | "conflict" | "unsupported"; asked: string; value?: string | number } }) {
   const locked = field.disabled?.(params) ?? false;
-  const v = params[field.key];
+  const v = mark?.status === "applied" && mark.value !== undefined ? mark.value : params[field.key];
   const set = (x: any) => onChange({ [field.key]: x });
   let control: React.ReactNode = null;
   switch (field.type) {
@@ -129,8 +129,9 @@ export function FieldInput({ field, params, onChange, mark }: { field: Field; pa
       break;
     case "toggle":
       control = (
-        <div className="flex h-[26px] items-center">
+        <div className="flex min-h-[26px] items-center gap-2">
           <Switch on={!!v} onChange={set} color="var(--nc)" disabled={locked} />
+          {field.hint && <span className="min-w-0 text-[10px] leading-tight text-mute">{field.hint}</span>}
         </div>
       );
       break;
@@ -143,9 +144,9 @@ export function FieldInput({ field, params, onChange, mark }: { field: Field; pa
   }
   return (
     <div className={cx(field.full || field.type === "textarea" || field.type === "shots" || field.type === "slider" ? "col-span-2" : "", locked && "opacity-45")} title={field.hint}>
-      <div className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-mute">
-        {field.label}
-        {field.hint && <span className="truncate font-normal normal-case tracking-normal opacity-60">· {field.hint}</span>}
+      <div className="mb-0.5 flex min-w-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-mute">
+        <span className="truncate">{field.label}</span>
+        {field.hint && field.type !== "toggle" && <span className="min-w-0 truncate font-normal normal-case tracking-normal opacity-60">· {field.hint}</span>}
         {/* The control's own mark, so a value that came from the prompt is visible where the value
             is — not only in the strip below it. A refusal is marked too, because "the prompt asked
             for 8K and this stayed at 2K" is exactly what must not be silent. */}
@@ -153,8 +154,8 @@ export function FieldInput({ field, params, onChange, mark }: { field: Field; pa
           <span
             className={cx(
               "ml-auto shrink-0 rounded px-1 py-px font-mono text-[8px] normal-case tracking-normal",
-              mark.status === "applied" ? "bg-emerald-500/15 text-emerald-300"
-                : "bg-amber-500/15 text-amber-300",
+              mark.status === "applied" ? "bg-ok-soft text-ok"
+                : "bg-warn-soft text-warn",
             )}
             title={mark.status === "applied" ? `Set from the prompt: ${mark.asked}` : `The prompt asks for ${mark.asked}; this node keeps its own value`}
           >

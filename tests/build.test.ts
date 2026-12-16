@@ -141,6 +141,27 @@ describe("Grok Imagine Video sends its string-enum duration", () => {
     });
     expect(typeof body.duration).toBe("string");
   });
+
+  it("coerces grok-video auto aspect_ratio to 16:9 in text-to-video", async () => {
+    const n = withPrompt(model("grok-video", {
+      model_version: "legacy",
+      model_type: "text-to-video",
+      aspect_ratio: "auto",
+    }));
+    const { body, error } = await buildRequest(n.id, true);
+    expect(error).toBeUndefined();
+    expect(body.aspect_ratio).toBe("16:9");
+  });
+
+  it("rejects a2e-video v1 when set to text-to-video", async () => {
+    const n = withPrompt(model("a2e-video", {
+      model_version: "a2e",
+      gmode: "text-to-video",
+      video_time_sel: "5",
+    }));
+    const { error } = await buildRequest(n.id, true);
+    expect(error).toMatch(/A2E v1 does not support Text → Video/);
+  });
 });
 
 /**

@@ -58,6 +58,7 @@ describe("a generated video plays once", () => {
     expect(v.hasAttribute("controls")).toBe(true);
     // Not muted: these are finished shots, not autoplaying previews.
     expect(v.hasAttribute("autoplay")).toBe(false);
+    expect(r.container.querySelector('button[title="View"]')).not.toBeNull();
     await r.unmount();
   });
 

@@ -105,7 +105,7 @@ export function Canvas() {
    * drag — panning the canvas past an object, dragging one object across others — must never change
    * what is selected.
    */
-  const [press, setPress] = useState<{ on: string | null; held: string[]; at: { x: number; y: number }; click: boolean } | null>(null);
+  const [press, setPress] = useState<{ on: string | null; onSelection?: boolean; held: string[]; at: { x: number; y: number }; click: boolean } | null>(null);
   const pressRef = useRef<typeof press>(null);
   const setP = (p: typeof press) => { pressRef.current = p; setPress(p); };
   const S = useStore.getState;
@@ -118,10 +118,11 @@ export function Canvas() {
   const cursor = useMemo(() => {
     if (drag.current) return "grabbing";
     if (!press) return undefined;
+    if (press.onSelection) return press.held.length === nodes.length ? "default" : "grabbing";
     if (!press.on) return "grab";           // empty canvas: this press pans
     if (press.held.length) return "default"; // selecting: nothing moves yet
     return "grab";                           // selected object: this press moves it
-  }, [press]);
+  }, [press, nodes.length]);
 
   useEffect(() => {
     const down = (e: MouseEvent) => {
@@ -140,9 +141,13 @@ export function Canvas() {
         return;
       }
       const modifier = e.shiftKey || e.ctrlKey || e.metaKey;
-      const on = t?.closest(".react-flow__node")?.getAttribute("data-id") ?? null;
+      // ReactFlow overlays `.react-flow__nodesselection-rect` on top of multi-selected nodes so the
+      // group can be dragged as one unit (in either Select or Hand tool). Treat it as dragging the
+      // current selection instead of empty-canvas pan, or every selected node gets locked in place.
+      const onSelection = !!t?.closest(".react-flow__nodesselection-rect");
+      const on = onSelection ? null : t?.closest(".react-flow__node")?.getAttribute("data-id") ?? null;
       const nodes = S().nodes;
-      setP({ on, held: heldAtPress(nodes, { id: on, modifier }), at, click: !!on && !modifier });
+      setP({ on, onSelection, held: heldAtPress(nodes, { id: on, modifier, onSelection }), at, click: !!on && !modifier });
     };
     /** A gesture that became a drag never delivers a click-worthy mouseup in place. */
     const CLICK_SLOP = 4;
@@ -385,7 +390,7 @@ export function Canvas() {
 
   const onNodeDragStart: OnNodeDrag<FlowNode> = (_, node) => {
     S().snapshot();
-    if (node.type === "frame") {
+    if (node?.type === "frame") {
       const w = node.width ?? 520, h = node.height ?? 360;
       const inside = S().nodes.filter((n) => n.id !== node.id && n.type !== "frame" && !n.selected && (() => {
         const cx0 = n.position.x + (n.measured?.width ?? n.width ?? 300) / 2, cy0 = n.position.y + 30;
@@ -467,6 +472,7 @@ export function Canvas() {
         onNodeDragStart={(e, node, ns) => { clearHover(); onNodeDragStart(e, node, ns); }}
         onNodeDrag={onNodeDrag}
         onNodeDragStop={() => { drag.current = null; setP(null); }}
+        onSelectionDragStop={() => { drag.current = null; setP(null); }}
         onNodeMouseEnter={(_, n) => scheduleHover(n as FlowNode)}
         onNodeMouseLeave={() => clearHover()}
         onPaneContextMenu={(e) => openMenu(e as any, "pane")}

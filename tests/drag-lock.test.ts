@@ -39,6 +39,14 @@ describe("what a press holds still", () => {
     // gesture do two things at once.
     expect(heldAtPress([n("a", true)], { id: "a", modifier: true })).toEqual(["a"]);
   });
+
+  it("keeps multi-selected nodes draggable when pressing inside the selection rect", () => {
+    expect(heldAtPress([n("a", true), n("b", true), n("c", false)], { id: null, modifier: false, onSelection: true })).toEqual(["c"]);
+  });
+
+  it("still holds everything when a modifier is down on the selection rect", () => {
+    expect(heldAtPress([n("a", true), n("b", true)], { id: null, modifier: true, onSelection: true }).sort()).toEqual(["a", "b"]);
+  });
 });
 
 describe("putting the lock on the nodes ReactFlow receives", () => {

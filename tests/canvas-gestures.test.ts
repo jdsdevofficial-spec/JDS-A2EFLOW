@@ -161,4 +161,46 @@ describe("pressing on the canvas", () => {
     expect(cls(container, "a")).not.toContain("nopan");
     await release(win);
   });
+
+  it("keeps multi-selected nodes draggable in the hand tool when pressing the selection box", async () => {
+    const { container, win, useStore } = await mount();
+    await act(async () => {
+      useStore.setState((st) => ({
+        tool: "select",
+        nodes: [
+          ...st.nodes.map((n) => ({ ...n, selected: true })),
+          { id: "c", type: "model", position: { x: 1000, y: 0 }, width: 300, height: 400, selected: false, data: { modelId: "a2e-image", params: {}, manual: {} } } as any,
+        ],
+      }));
+    });
+    await act(async () => {
+      useStore.setState({ tool: "hand" });
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+
+    // ReactFlow mounts `.react-flow__nodesselection-rect` when nodesSelectionActive is true; simulate
+    // pressing on it directly as a user does after box-selecting in Select tool and switching to Hand.
+    let selRect = container.querySelector(".react-flow__nodesselection-rect");
+    if (!selRect) {
+      const selBox = win.document.createElement("div");
+      selBox.className = "react-flow__nodesselection nopan";
+      selRect = win.document.createElement("div");
+      selRect.className = "react-flow__nodesselection-rect";
+      selBox.appendChild(selRect);
+      container.querySelector(".react-flow")!.appendChild(selBox);
+    }
+
+    await press(win, selRect);
+    expect(cls(container, "a")).toContain("nopan");
+    expect(cls(container, "a")).toContain("draggable");
+    expect(cls(container, "b")).toContain("nopan");
+    expect(cls(container, "b")).toContain("draggable");
+    expect(cls(container, "c")).not.toContain("nopan");
+    expect(cls(container, "c")).not.toContain("draggable");
+
+    // Releasing on the selection rect must preserve the multi-selection.
+    await release(win);
+    expect(useStore.getState().nodes.find((n) => n.id === "a")!.selected).toBe(true);
+    expect(useStore.getState().nodes.find((n) => n.id === "b")!.selected).toBe(true);
+  });
 });

@@ -595,32 +595,7 @@ const minimaxH3: ModelDef = {
   }),
 };
 
-/* ───────────────────────── Seedance 1.5 / A2E native ───────────────────────── */
-const seedance15: ModelDef = {
-  id: "seedance-1.5", name: "Seedance 1.5 Pro", group: "Seedance", kind: "video", out: ["video"],
-  desc: "BytePlus Seedance 1.5 Pro: text, image and first→last frame.",
-  endpoint: "/v1/seedanceVideo/start", detail: (id) => `/v1/seedanceVideo/${id}`,
-  textLimits: SEEDANCE_LIMITS,
-  fields: [
-    sel("mode", "Mode", o(["text-to-video", "Text → Video"], ["image-to-video", "Image → Video"], ["flf", "First + Last frame"]), "text-to-video", { full: true }),
-    sel("duration", "Duration", o(["5", "5s"], ["10", "10s"]), "5"),
-    sel("aspect_ratio", "Aspect ratio", o("16:9", "9:16", "1:1"), "16:9"),
-    sel("resolution", "Resolution", o("480p", "720p"), "720p"),
-    tog("camera_fixed", "Fixed camera", false),
-    tog("generate_audio", "Generate audio", false),
-  ],
-  ports: [
-    pPrompt({ min: 1 }),
-    pImg("image", "First frame", 1, { show: (p) => p.mode !== "text-to-video", min: 1 }),
-    pImg("endImage", "Last frame", 1, { show: (p) => p.mode === "flf", min: 1 }),
-  ],
-  build: (p, i, c) => ({
-    mode: p.mode === "text-to-video" ? "text-to-video" : "image-to-video", prompt: c.prompt, image_url: p.mode !== "text-to-video" ? first(i.image) : undefined,
-    end_image_url: p.mode === "flf" ? first(i.endImage) : undefined, duration: p.duration, aspect_ratio: p.aspect_ratio, resolution: p.resolution,
-    camera_fixed: !!p.camera_fixed, generate_audio: !!p.generate_audio,
-  }),
-};
-
+/* ───────────────────────── A2E native ───────────────────────── */
 const a2eVideo: ModelDef = {
   id: "a2e-video", name: "A2E Video", group: "A2E", kind: "video", out: ["video"], badge: "v1 · v2 · Flash",
   desc: "A2E video v1 / v2 / v2 Flash — prompt-only text→video (v2 / Flash), image→video, reference and extend. Up to 8 outputs.",
@@ -725,7 +700,6 @@ export const VIDEO_MODELS: ModelDef[] = [
   seedance2({ id: "seedance-2.5", name: "Seedance 2.5", versions: [["2.5", "Seedance 2.5"]], def: "2.5", badge: "30 img · 10 vid · 10 aud", desc: "Flagship: up to 30s, 4K, edit & extend, 30 image + 10 video + 10 audio references." }),
   seedance2({ id: "seedance-2.5-flash", name: "Seedance 2.5 Flash", versions: [["2.5-flash", "Seedance 2.5 Flash"]], def: "2.5-flash", badge: "10 img · 5 vid · 5 aud", desc: "Faster 2.5: 480p/720p, up to 30s, 10 image + 5 video + 5 audio references." }),
   seedance2({ id: "seedance-2.0", name: "Seedance 2.0", versions: [["standard", "Standard"], ["fast", "Fast"], ["mini", "Mini"]], def: "standard", badge: "9 img · 3 vid · 3 aud", desc: "Seedance 2.0 standard / fast / mini, up to 15s, 9 image + 3 video + 3 audio references." }),
-  seedance15,
   kling4, klingLegacy("3.0"), klingLegacy("2.6"), klingOmni,
   wan30, wan27,
   wanI2V({ id: "wan-2.6", name: "Wan 2.6", desc: "Image-to-video, 2–15s, native audio. Flash variant included.", models: [["wan2.6-i2v", "Wan 2.6"], ["wan2.6-i2v-flash", "Wan 2.6 Flash"]], def: "wan2.6-i2v" }),

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Search, X } from "lucide-react";
+import { Check, Search, X } from "lucide-react";
 import {
   MEDIA_COLORS,
   connCandidates,
@@ -90,20 +90,20 @@ export function HandleConnectMenu({
   const heading = isTarget
     ? targetPort?.label ?? "Input"
     : parserIdx != null
-      ? `${ownerTitle} · #${parserIdx + 1}`
+      ? `#${parserIdx + 1}`
       : owner.type === "parser"
-        ? `${ownerTitle} · all`
+        ? "All"
         : ownerTitle;
   const badgeColor = MEDIA_COLORS[types[0] ?? "text"];
 
-  const menuW = 264;
+  const menuW = 208;
   const left =
     typeof window !== "undefined"
-      ? Math.max(12, Math.min(isTarget && menu.x >= menuW + 24 ? menu.x - menuW - 8 : menu.x + 8, window.innerWidth - menuW - 12))
+      ? Math.max(8, Math.min(isTarget && menu.x >= menuW + 16 ? menu.x - menuW - 8 : menu.x + 8, window.innerWidth - menuW - 8))
       : menu.x;
   const top =
     typeof window !== "undefined"
-      ? Math.max(12, Math.min(menu.y - 14, window.innerHeight - 360))
+      ? Math.max(8, Math.min(menu.y - 12, window.innerHeight - 260))
       : menu.y;
 
   const S = useStore.getState;
@@ -121,43 +121,37 @@ export function HandleConnectMenu({
       <div
         role="dialog"
         aria-label={isTarget ? `Connect nodes to ${heading}` : `Connect ${heading} to nodes`}
-        className="a2e-pop fixed z-[61] w-[264px] overflow-hidden rounded-xl border border-line bg-panel shadow-2xl"
+        className="a2e-pop fixed z-[61] w-[208px] overflow-hidden rounded-lg border border-line bg-panel/95 shadow-lg backdrop-blur-sm"
         style={{ left, top }}
       >
-        <div className="flex items-center gap-2 border-b border-line px-2.5 py-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-[11px] font-semibold text-ink">{heading}</span>
-              {types.length > 0 && (
-                <span
-                  className="shrink-0 rounded px-1 text-[9px] font-semibold uppercase"
-                  style={{ background: `${badgeColor}22`, color: badgeColor }}
-                >
-                  {types.join(" / ")}
-                </span>
-              )}
-            </div>
-            <div className="text-[10px] text-mute">
-              {isTarget ? "Connect source to this input" : "Connect this output to a node"}
-            </div>
-          </div>
+        <div className="flex items-center gap-1.5 border-b border-line/70 px-2 py-1">
+          <span className="min-w-0 truncate text-[10px] font-semibold text-ink">{heading}</span>
+          {types.length > 0 && (
+            <span
+              className="shrink-0 rounded px-1 text-[8px] font-semibold uppercase"
+              style={{ background: `${badgeColor}22`, color: badgeColor }}
+            >
+              {types.join("/")}
+            </span>
+          )}
+          <span className="flex-1" />
           <button
             type="button"
-            className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-mute hover:bg-panel2 hover:text-ink"
+            className="grid h-4 w-4 shrink-0 place-items-center rounded text-mute hover:bg-panel2 hover:text-ink"
             onClick={onClose}
             aria-label="Close connection list"
           >
-            <X size={12} />
+            <X size={10} />
           </button>
         </div>
 
-        {totalCount > 6 && (
-          <div className="relative border-b border-line px-2 py-1.5">
-            <Search size={12} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mute" />
+        {totalCount > 8 && (
+          <div className="relative border-b border-line/70 px-1.5 py-1">
+            <Search size={10} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-mute" />
             <input
               autoFocus
-              className="a2e-field w-full !py-1 !pl-6 !text-[11px]"
-              placeholder="Filter nodes…"
+              className="w-full rounded border border-line bg-field py-0.5 pl-5 pr-1.5 text-[10px] text-ink outline-none placeholder:text-mute focus:border-accent/60"
+              placeholder="Filter…"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -173,9 +167,9 @@ export function HandleConnectMenu({
           </div>
         )}
 
-        <div className="max-h-64 overflow-y-auto" onMouseLeave={() => onHoverTarget?.(null)}>
+        <div className="max-h-48 overflow-y-auto py-0.5" onMouseLeave={() => onHoverTarget?.(null)}>
           {totalCount === 0 && (
-            <div className="space-y-2 p-3 text-[11px] text-mute">
+            <div className="space-y-1.5 p-2 text-[10px] text-mute">
               <div>
                 {isTarget
                   ? `No other node in this workflow outputs ${types.join(" / ") || "this type"}.`
@@ -183,7 +177,7 @@ export function HandleConnectMenu({
               </div>
               <button
                 type="button"
-                className="w-full rounded-lg border border-line bg-field px-2.5 py-1.5 text-[11px] text-ink transition hover:bg-panel2"
+                className="w-full rounded border border-line bg-field px-2 py-1 text-[10px] text-ink transition hover:bg-panel2"
                 onClick={() => {
                   onClose();
                   S().set({ modal: "quick", quickPos: null });
@@ -195,7 +189,7 @@ export function HandleConnectMenu({
           )}
 
           {totalCount > 0 && shownCount === 0 && (
-            <div className="p-3 text-[11px] text-mute">No matching nodes.</div>
+            <div className="px-2 py-1.5 text-[10px] text-mute">No matches.</div>
           )}
 
           {isTarget &&
@@ -207,8 +201,8 @@ export function HandleConnectMenu({
                   key={c.key}
                   type="button"
                   className={cx(
-                    "flex w-full items-center gap-2 border-b border-line px-2.5 py-1.5 text-left text-[11px] transition last:border-0 focus:bg-panel2 focus:outline-none",
-                    on ? "bg-panel2" : "hover:bg-panel2",
+                    "flex w-full items-center gap-1.5 px-2 py-1 text-left text-[10px] transition focus:bg-panel2 focus:outline-none",
+                    on ? "bg-panel2/80" : "hover:bg-panel2",
                     disabled && "cursor-not-allowed opacity-40"
                   )}
                   onMouseEnter={() => onHoverTarget?.({ nodeId: c.id, sourceHandle: c.sourceHandle })}
@@ -225,28 +219,21 @@ export function HandleConnectMenu({
                       });
                   }}
                   disabled={disabled}
-                  title={
-                    on
-                      ? "Connected — click to disconnect"
-                      : disabled
-                        ? "Would exceed the input limit or create a loop"
-                        : "Click to connect"
-                  }
+                  title={disabled ? "Would exceed the input limit or create a loop" : undefined}
                 >
                   <span
                     className={cx(
-                      "grid h-3.5 w-6 shrink-0 place-items-center rounded-full border transition",
-                      on ? "border-emerald-500 bg-emerald-500" : "border-line bg-field"
+                      "grid h-3 w-3 shrink-0 place-items-center rounded-full border transition",
+                      on ? "border-emerald-500 bg-emerald-500 text-white" : "border-line bg-field"
                     )}
                   >
-                    <span className={cx("h-2.5 w-2.5 rounded-full bg-white transition-transform", on && "translate-x-[5px]")} />
+                    {on && <Check size={8} strokeWidth={3} />}
                   </span>
                   {c.thumb && (
                     // eslint-disable-next-line @next/next/no-img-element -- tiny model thumbnails from remote URLs
-                    <img src={c.thumb} alt="" className="h-5 w-5 shrink-0 rounded object-cover" />
+                    <img src={c.thumb} alt="" className="h-3.5 w-3.5 shrink-0 rounded-sm object-cover" />
                   )}
                   <span className="min-w-0 flex-1 truncate text-ink">{c.title}</span>
-                  {on && <X size={10} className="shrink-0 text-mute" />}
                 </button>
               );
             })}
@@ -261,8 +248,8 @@ export function HandleConnectMenu({
                   key={c.key}
                   type="button"
                   className={cx(
-                    "flex w-full items-center gap-2 border-b border-line px-2.5 py-1.5 text-left text-[11px] transition last:border-0 focus:bg-panel2 focus:outline-none",
-                    on ? "bg-panel2" : "hover:bg-panel2",
+                    "flex w-full items-center gap-1.5 px-2 py-1 text-left text-[10px] transition focus:bg-panel2 focus:outline-none",
+                    on ? "bg-panel2/80" : "hover:bg-panel2",
                     disabled && "cursor-not-allowed opacity-40"
                   )}
                   onMouseEnter={() => onHoverTarget?.({ nodeId: c.id, targetHandle: c.targetHandle })}
@@ -280,34 +267,29 @@ export function HandleConnectMenu({
                   }}
                   disabled={disabled}
                   title={
-                    on
-                      ? "Connected — click to disconnect"
-                      : disabled
-                        ? "Would exceed the input limit or create a loop"
-                        : c.replaces
-                          ? "Click to replace the existing connection on this input"
-                          : "Click to connect"
+                    disabled
+                      ? "Would exceed the input limit or create a loop"
+                      : c.replaces
+                        ? "Replaces existing connection"
+                        : undefined
                   }
                 >
                   <span
                     className={cx(
-                      "grid h-3.5 w-6 shrink-0 place-items-center rounded-full border transition",
-                      on ? "border-emerald-500 bg-emerald-500" : "border-line bg-field"
+                      "grid h-3 w-3 shrink-0 place-items-center rounded-full border transition",
+                      on ? "border-emerald-500 bg-emerald-500 text-white" : "border-line bg-field"
                     )}
                   >
-                    <span className={cx("h-2.5 w-2.5 rounded-full bg-white transition-transform", on && "translate-x-[5px]")} />
+                    {on && <Check size={8} strokeWidth={3} />}
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-ink">{c.title}</div>
-                    <div className="flex items-center gap-1 text-[10px] text-mute">
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: pc }} />
-                      <span className="truncate">{c.portLabel}</span>
-                    </div>
-                  </div>
+                  <span className="min-w-0 flex-1 truncate text-ink">{c.title}</span>
+                  <span className="flex max-w-[68px] shrink-0 items-center gap-1 text-[9px] text-mute">
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: pc }} />
+                    <span className="truncate">{c.portLabel}</span>
+                  </span>
                   {c.replaces && !on && (
-                    <span className="shrink-0 rounded bg-field px-1 py-0.5 text-[9px] text-mute">swap</span>
+                    <span className="shrink-0 rounded bg-field px-1 text-[8px] text-mute">swap</span>
                   )}
-                  {on && <X size={10} className="shrink-0 text-mute" />}
                 </button>
               );
             })}

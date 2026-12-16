@@ -151,16 +151,55 @@ describe("live USD catalog estimates", () => {
     })).toBeNull();
   });
 
-  it("limits Wan 2.7 pricing to its cataloged image-to-video modes", () => {
-    const prices = { wan27_image2video_720p_per_sec: 0.08 };
-    const units = { wan27_image2video_720p_per_sec: "per_second" };
+  it("restricts Wan 2.7 to 720p/1080p and limits pricing to its cataloged image-to-video modes", async () => {
+    const { getDef, normalizeParams } = await import("../src/lib/registry");
+    const wan27 = getDef("wan-2.7")!;
+    const resOpts = ((wan27.fields.find((f) => f.key === "resolution") as any).options as { value: string }[]).map((x) => x.value);
+    expect(resOpts).toEqual(["720p", "1080p"]);
+    expect(normalizeParams(wan27, { resolution: "480p" }).resolution).toBe("720p");
+    expect(wan27.validate?.({ resolution: "480p", task_type: "first_frame" }, { refImages: [], refVideos: [] })).toContain("720p or 1080p");
+
+    const prices = {
+      wan27_image2video_720p_per_sec: 0.08,
+      wan27_image2video_1080p_per_sec: 0.1,
+      wan27_image: 0.02,
+      wan27_image_pro: 0.05,
+      wan_spicy_27_720p_per_sec: 0.5,
+      wan_spicy_27_1080p_per_sec: 0.75,
+    };
+    const units = {
+      wan27_image2video_720p_per_sec: "per_second",
+      wan27_image2video_1080p_per_sec: "per_second",
+      wan27_image: "per_use",
+      wan27_image_pro: "per_use",
+      wan_spicy_27_720p_per_sec: "per_second",
+      wan_spicy_27_1080p_per_sec: "per_second",
+    };
     const model = { id: "wan-2.7", endpoint: "/v1/userWan25/start" };
     expect(estimateFromUsdCatalog(prices, units, model, {
       model: "wan2.7-i2v", task_type: "first_frame", image_url: "https://example.test/frame.png", resolution: "720p", duration: 5,
     })).toMatchObject({ key: "wan27_image2video_720p_per_sec", totalUsd: 0.4 });
     expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "first_frame", image_url: "https://example.test/frame.png", resolution: "1080p", duration: 5,
+    })).toMatchObject({ key: "wan27_image2video_1080p_per_sec", totalUsd: 0.5 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "first_frame", image_url: "https://example.test/frame.png", resolution: "480p", duration: 5,
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "wan2.7-i2v", task_type: "text_to_video", resolution: "720p", duration: 5,
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, {
       model: "wan2.7-i2v", task_type: "video_extend", last_frame_url: "https://example.test/end.png", first_clip_url: "https://example.test/source.mp4", resolution: "720p", duration: 5,
     })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, { id: "wan-2.7-image", endpoint: "/v1/userWan27Image/start" }, {
+      model: "wan2.7-image",
+    })).toMatchObject({ key: "wan27_image", totalUsd: 0.02 });
+    expect(estimateFromUsdCatalog(prices, units, { id: "wan-2.7-image", endpoint: "/v1/userWan27Image/start" }, {
+      model: "wan2.7-image-pro",
+    })).toMatchObject({ key: "wan27_image_pro", totalUsd: 0.05 });
+    expect(estimateFromUsdCatalog(prices, units, { id: "wan-spicy", endpoint: "/v1/userWanSpicy/start" }, {
+      model: "wan2.7-i2v-spicy", resolution: "720p", duration: 5,
+    })).toMatchObject({ key: "wan_spicy_27_720p_per_sec", totalUsd: 2.5 });
   });
 
   it("does not estimate HappyWan from output seconds when the request also bills source-video seconds", () => {

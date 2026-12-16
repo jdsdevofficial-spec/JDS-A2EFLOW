@@ -296,7 +296,7 @@ const wan27: ModelDef = {
   textLimits: WAN_LIMITS,
   fields: [
     sel("task_type", "Mode", o(["text_to_video", "Text → Video"], ["first_frame", "First frame"], ["first_last_frame", "First + Last frame"], ["reference_image", "Reference (images/videos)"], ["video_extend", "Extend video"], ["video_edit", "Edit video"]), "text_to_video", { full: true }),
-    sel("resolution", "Resolution", o("480p", "720p", "1080p"), "720p"),
+    sel("resolution", "Resolution", o("720p", "1080p"), "720p"),
     dur("wan-2.7", 15, 5),
     sel("ratio", "Aspect ratio", o("16:9", "9:16", "1:1", "4:3", "3:4"), "16:9", { show: (p) => p.task_type === "text_to_video" || p.task_type === "reference_image" }),
     tog("audio", "Generate audio", true),
@@ -314,6 +314,9 @@ const wan27: ModelDef = {
     pAud("audioIn", "Driving audio", 1, { show: (p) => p.task_type === "first_frame" || p.task_type === "first_last_frame", hint: "WAV/MP3, 3–30s" }),
   ],
   validate: (p, i) => {
+    if (p.resolution !== "720p" && p.resolution !== "1080p") {
+      return `Wan 2.7 supports 720p or 1080p (${p.resolution} is not supported).`;
+    }
     if (p.task_type === "reference_image") {
       const n = i.refImages.length + i.refVideos.length;
       if (n < 1) return "Reference mode needs at least one image or video.";

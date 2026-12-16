@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Edge } from "@xyflow/react";
-import { connCandidates, canConnect, useStore } from "../src/lib/store";
+import { connCandidates, outCandidates, canConnect, useStore } from "../src/lib/store";
 import type { FlowNode } from "../src/lib/types";
 
 /**
@@ -122,5 +122,38 @@ describe("prompt inputs are single-seat", () => {
     const body = (await buildRequest("m", true)).body;
     expect(String(body.prompt)).toContain("prompt one");
     expect(String(body.prompt)).toContain("prompt two");
+  });
+});
+
+describe("outCandidates", () => {
+  it("lists only compatible target nodes and ports for an output handle", () => {
+    const preview = { id: "pv", type: "preview", position: { x: 0, y: 0 }, data: {} } as any as FlowNode;
+    const nodes: FlowNode[] = [imgSet("a"), prompt("p"), model("m", "wan-2.6"), model("t", "tts"), preview];
+    const imgOuts = outCandidates(nodes, [], "a", "out");
+    expect(imgOuts.map((c) => `${c.id}:${c.targetHandle}`).sort()).toEqual(["m:image", "pv:in"]);
+
+    const txtOuts = outCandidates(nodes, [], "p", "out");
+    expect(txtOuts.some((c) => c.id === "m" && c.targetHandle === "prompt")).toBe(true);
+    expect(txtOuts.some((c) => c.id === "t" && c.targetHandle === "prompt")).toBe(true);
+    expect(txtOuts.some((c) => c.id === "pv" && c.targetHandle === "in")).toBe(true);
+    expect(txtOuts.some((c) => c.id === "a")).toBe(false);
+    expect(txtOuts.some((c) => c.id === "p")).toBe(false);
+  });
+
+  it("marks connected target ports first and flags single-seat swaps", () => {
+    const nodes: FlowNode[] = [prompt("p1"), prompt("p2"), model("m1", "wan-2.6"), model("m2", "wan-2.6")];
+    const es: Edge[] = [edge("p1", "m1", "prompt", "e1"), edge("p2", "m2", "prompt", "e2")];
+    const outs = outCandidates(nodes, es, "p1", "out");
+    expect(outs[0]).toMatchObject({ id: "m1", targetHandle: "prompt", connected: "e1", replaces: false });
+    const m2 = outs.find((c) => c.id === "m2" && c.targetHandle === "prompt")!;
+    expect(m2).toMatchObject({ connected: null, addable: true, replaces: true });
+  });
+
+  it("refuses targets that would create a loop", () => {
+    const nodes: FlowNode[] = [model("m", "wan-2.6"), model("r", "upscale")];
+    const es: Edge[] = [edge("m", "r", "source")];
+    const outs = outCandidates(nodes, es, "r", "out");
+    const back = outs.find((c) => c.id === "m" && c.targetHandle === "image");
+    expect(back).toMatchObject({ connected: null, addable: false });
   });
 });

@@ -105,11 +105,16 @@ export function NodeShell(p: Props) {
             title={p.exactModel ?? p.placeholderTitle}
             onValue={(v) => upd(p.id, { title: v }, `title:${p.id}`)}
           />
-          {/* The exact tier, not just the family: "Nano Banana" alone can't tell two nodes apart. */}
-          {!p.title && p.exactModel && (
-            <div className="truncate text-[9px] leading-tight" style={{ color: p.color }}>{p.exactModel}</div>
-          )}
-          {p.sub && <div className="truncate text-[10px] leading-tight text-mute">{p.sub}</div>}
+          {/* Show only the tier when the family name is already the header placeholder; keeps cards to two lines. */}
+          {!p.title && p.exactModel ? (
+            <div className="truncate text-[10px] leading-tight text-mute" title={p.exactModel}>
+              {p.placeholderTitle && p.exactModel.startsWith(`${p.placeholderTitle} · `)
+                ? p.exactModel.slice(p.placeholderTitle.length + 3)
+                : p.exactModel}
+            </div>
+          ) : p.sub ? (
+            <div className="truncate text-[10px] leading-tight text-mute">{p.sub}</div>
+          ) : null}
         </div>
         {p.badge && <span className="hidden shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold sm:inline" style={{ background: `${p.color}26`, color: p.color }}>{p.badge}</span>}
         {p.actions}
@@ -118,7 +123,16 @@ export function NodeShell(p: Props) {
             {p.collapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
           </IconBtn>
         )}
-        {p.out && <Handle type="source" id="out" position={Position.Right} className="a2e-handle" style={{ background: MEDIA_COLORS[p.out], top: 18 }} />}
+        {p.out && (
+          <Handle
+            type="source"
+            id="out"
+            position={Position.Right}
+            className="a2e-handle"
+            style={{ background: MEDIA_COLORS[p.out], top: 18 }}
+            title="Drag to connect · double-click to list compatible nodes"
+          />
+        )}
       </div>
       {p.running && <div className="a2e-shimmer h-0.5 w-full" />}
       {effectiveResize === "both" ? <div className={cx("nowheel min-h-0 flex-1 overflow-y-auto", p.fillBody && "flex flex-col")}>{p.children}</div> : p.children}

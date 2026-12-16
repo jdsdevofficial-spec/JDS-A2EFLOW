@@ -171,7 +171,7 @@ export const ParserNode = memo(function ParserNode({ id, data, selected }: NodeP
                   position={Position.Right}
                   className="a2e-handle"
                   style={{ background: empty ? "#f59e0b" : MEDIA_COLORS.text, top, opacity: repeated ? 0.55 : 1 }}
-                  title={empty ? `Address ${i + 1}: no prompt — the node here is skipped` : `Prompt ${i + 1}${repeated ? ` (repeats #${(i % prompts.length) + 1})` : ""}: ${p.slice(0, 60)}`}
+                  title={`${empty ? `Address ${i + 1}: no prompt — the node here is skipped` : `Prompt ${i + 1}${repeated ? ` (repeats #${(i % prompts.length) + 1})` : ""}: ${p.slice(0, 60)}`} · double-click to list compatible nodes`}
                 />
               </div>
             );

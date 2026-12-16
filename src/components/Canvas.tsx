@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Background, BackgroundVariant, Controls, MiniMap, Panel, ReactFlow, SelectionMode, useReactFlow, type Connection, type Edge, type OnNodeDrag,
+  Background, BackgroundVariant, Controls, MiniMap, Panel, ReactFlow, SelectionMode, useReactFlow, useStoreApi, type Connection, type Edge, type OnNodeDrag,
 } from "@xyflow/react";
 import { DollarSign, Copy, ClipboardPaste, Frame, Hand, LayoutGrid, Magnet, Map as MapIcon, Maximize, MousePointer2, Play, Plus, StickyNote, Trash2, ChevronsUpDown, CopyPlus, Square, Scissors } from "lucide-react";
 import type { FlowNode } from "../lib/types";
@@ -16,6 +16,7 @@ import { FlowEdge } from "./FlowEdge";
 import { hasRun, liveEdges, nodeFaded } from "../lib/flowTrace";
 import { HOVER_HIGHLIGHT_DELAY_MS, connectedStream } from "../lib/hoverTrace";
 import { edgeGroupColor, membership } from "../lib/edgeGroups";
+import { HandleConnectMenu, type HandleMenuState } from "./HandleConnectMenu";
 import { IconBtn, Kbd, Swatches, cx } from "./ui";
 import { heldAtPress, withLock } from "../lib/dragLock";
 import { TEMPLATES } from "../lib/templates";
@@ -56,6 +57,7 @@ interface Menu { x: number; y: number; kind: "node" | "pane" | "edge"; id?: stri
 
 export function Canvas() {
   const rf = useReactFlow();
+  const rfStore = useStoreApi();
   const addNode = useAddNode();
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
@@ -63,6 +65,7 @@ export function Canvas() {
   const tool = useStore((s) => s.tool);
   const runtime = useStore((s) => s.runtime);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [handleMenu, setHandleMenu] = useState<HandleMenuState | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const drag = useRef<{ id: string; last: { x: number; y: number }; inside: string[] } | null>(null);
@@ -309,7 +312,7 @@ export function Canvas() {
       else if (!mod && k === "v") S().set({ tool: "select" });
       else if (!mod && k === "h") S().set({ tool: "hand" });
       else if (!mod && k === "f") rf.fitView({ padding: 0.2, duration: 400 });
-      else if (e.key === "Escape") { setMenu(null); clearHover(); }
+      else if (e.key === "Escape") { setMenu(null); setHandleMenu(null); clearHover(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -366,6 +369,7 @@ export function Canvas() {
 
   const openMenu = (e: React.MouseEvent | MouseEvent, kind: Menu["kind"], id?: string) => {
     e.preventDefault();
+    setHandleMenu(null);
     setMenu({ x: e.clientX, y: e.clientY, kind, id, flow: rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }) });
   };
 
@@ -375,7 +379,30 @@ export function Canvas() {
       onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }}
       onDrop={onDrop}
       onDoubleClick={(e) => {
-        if ((e.target as HTMLElement).classList.contains("react-flow__pane")) S().set({ modal: "quick", quickPos: rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }) });
+        const target = e.target as HTMLElement | null;
+        const handle = target?.closest?.(".react-flow__handle") as HTMLElement | null;
+        if (handle) {
+          const nodeId = handle.getAttribute("data-nodeid");
+          if (!nodeId) return;
+          const kind: "source" | "target" = handle.classList.contains("source") ? "source" : "target";
+          const handleId = handle.getAttribute("data-handleid") || (kind === "source" ? "out" : "");
+          if (!handleId) return;
+          e.preventDefault();
+          e.stopPropagation();
+          rfStore.setState({ connectionClickStartHandle: null });
+          setMenu(null);
+          clearHover();
+          const rect = handle.getBoundingClientRect();
+          setHandleMenu({
+            x: kind === "target" ? rect.left : rect.right,
+            y: rect.top + rect.height / 2,
+            nodeId,
+            handleId,
+            kind,
+          });
+          return;
+        }
+        if (target?.classList.contains("react-flow__pane")) S().set({ modal: "quick", quickPos: rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }) });
       }}
     >
       <ReactFlow
@@ -413,8 +440,8 @@ export function Canvas() {
           openMenu(e as any, "node", n.id);
         }}
         onEdgeContextMenu={(e, edge) => openMenu(e as any, "edge", edge.id)}
-        onPaneClick={() => { setMenu(null); clearHover(); }}
-        onMoveStart={() => { setMenu(null); clearHover(); }}
+        onPaneClick={() => { setMenu(null); setHandleMenu(null); clearHover(); }}
+        onMoveStart={() => { setMenu(null); setHandleMenu(null); clearHover(); }}
         elevateNodesOnSelect
       >
         {settings.background !== "none" && (
@@ -476,6 +503,7 @@ export function Canvas() {
       )}
 
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
+      {handleMenu && <HandleConnectMenu menu={handleMenu} onClose={() => setHandleMenu(null)} />}
     </div>
   );
 }

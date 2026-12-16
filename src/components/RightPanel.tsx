@@ -230,7 +230,7 @@ function Inspector() {
         {[
           { n: "1", t: "Add your Cheap.dev API token", b: "Powers every model on the canvas.", action: true },
           { n: "2", t: "Drag a Prompt + a model from the library", b: "Left panel — click a row to add it." },
-          { n: "3", t: "Wire them together", b: "Drag a wire, or use the + Nodes toggles on any input." },
+          { n: "3", t: "Wire them together", b: "Drag a wire, or double-click any input or output dot to connect." },
           { n: "4", t: "Press Run", b: "Scope and cost are shown before anything is spent." },
         ].map((s) => (
           <div key={s.n} className="flex gap-2.5 rounded-lg border border-line bg-panel2/50 p-2.5">

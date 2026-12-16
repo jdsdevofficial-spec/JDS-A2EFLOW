@@ -1,8 +1,8 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
-import { MinusCircle, AlertTriangle, AudioLines, ChevronDown, ChevronsRight, Film, Image as ImageIcon, Link2, Loader2, Play, Plus, RotateCcw, Square, Wrench, X } from "lucide-react";
+import { MinusCircle, AlertTriangle, AudioLines, ChevronDown, ChevronsRight, Film, Image as ImageIcon, Link2, Loader2, Play, RotateCcw, Square, Wrench, X } from "lucide-react";
 import type { FlowNode, ModelDef, Params, Port } from "../lib/types";
-import { KIND_COLORS, MEDIA_COLORS, connCandidates, feedsPreview, useStore } from "../lib/store";
+import { KIND_COLORS, MEDIA_COLORS, feedsPreview, useStore } from "../lib/store";
 import { getDef, normalizeParams, portMax, portMin, visibleFields, visiblePorts } from "../lib/registry";
 import { rv } from "../lib/registry/helpers";
 import { decideApproval, handleIndex, outputCount, outputsOf, rerunFrom, rerunNode, runNode, stopNode } from "../lib/engine";
@@ -54,10 +54,6 @@ function PortRow({ nodeId, port, params, manual, collapsed, showHints, onParams,
   const key = useStore((s) => connKey(s, nodeId, port));
   const conns = useMemo(() => (key ? key.split("\n").map((l) => { const [eid, sid, title, cnt, thumb, idx] = l.split("\u0001"); return { eid, sid, title, cnt: Number(cnt), thumb, idx: idx === "" || idx == null ? null : Number(idx) }; }) : []), [key]);
   const [open, setOpen] = useState(false);
-  const [pick, setPick] = useState(false);
-  const nodes = useStore((s) => s.nodes);
-  const edges = useStore((s) => s.edges);
-  const cands = connCandidates(nodes, edges, nodeId, port.id);
   const types = Array.isArray(port.type) ? port.type : [port.type];
   const isText = types[0] === "text";
   const max = portMax(port, params), min = portMin(port, params);
@@ -65,29 +61,35 @@ function PortRow({ nodeId, port, params, manual, collapsed, showHints, onParams,
   const total = conns.reduce((a, c) => a + c.cnt, 0) + (isText ? 0 : manualN);
   const bad = total > max || (min > 0 && total < min && !isText);
   const hc = MEDIA_COLORS[types[0]];
+  const hideInlineText = !!port.textKey && conns.length > 0;
+  const localText = port.textKey ? String(params[port.textKey] ?? "").trim() : "";
   return (
     <div className="relative">
       <div className="relative flex items-center gap-1.5 px-2.5 py-0.5">
-        <Handle type="target" id={port.id} position={Position.Left} className="a2e-handle" style={{ background: hc }} />
+        <Handle
+          type="target"
+          id={port.id}
+          position={Position.Left}
+          className="a2e-handle"
+          style={{ background: hc }}
+          title="Drag to connect · double-click to list compatible nodes"
+        />
         <span className="text-[11px] font-medium">{port.label}</span>
         {min > 0 && <span className="text-[10px] text-red-400">*</span>}
         <span className="rounded px-1 text-[9px] font-semibold uppercase" style={{ background: `${hc}22`, color: hc }}>{types.join(" / ")}</span>
         <span className="flex-1" />
+        {!collapsed && hideInlineText && lim && (
+          <span className={cx("flex items-center gap-1 font-mono text-[9px]", isOver ? "text-amber-400" : "text-mute")}>
+            {isOver && <AlertTriangle size={9} />}
+            {len.toLocaleString()} / {lim.max.toLocaleString()}
+          </span>
+        )}
         {!isText && (max > 1 || max === 99) && (
           <span className={cx("font-mono text-[10px]", bad ? "text-red-400" : "text-mute")}>{total}/{max === 99 ? "∞" : max}</span>
         )}
         {!isText && !collapsed && (
           <button className="nodrag flex items-center gap-0.5 text-[10px] text-mute hover:text-ink" onClick={() => setOpen(!open)} title="Paste URLs directly">
             <Link2 size={11} /> URL
-          </button>
-        )}
-        {!collapsed && (
-          <button
-            className={cx("nodrag ml-1 flex items-center gap-0.5 text-[10px]", pick ? "text-ink" : "text-mute hover:text-ink")}
-            onClick={() => setPick(!pick)}
-            title="Connect other nodes to this input — toggle each one on or off"
-          >
-            <Plus size={11} /> Nodes
           </button>
         )}
       </div>
@@ -111,11 +113,23 @@ function PortRow({ nodeId, port, params, manual, collapsed, showHints, onParams,
           ))}
         </div>
       )}
-      {!collapsed && port.textKey && (
+      {!collapsed && hideInlineText && localText && (
+        <div className="flex items-center justify-between gap-2 px-2.5 pb-1 text-[10px] text-mute">
+          <span className="truncate">+{localText.length.toLocaleString()} local chars appended</span>
+          <button
+            type="button"
+            className="nodrag shrink-0 underline-offset-2 hover:text-ink hover:underline"
+            onClick={() => onParams({ [port.textKey!]: "" })}
+          >
+            Clear
+          </button>
+        </div>
+      )}
+      {!collapsed && port.textKey && !hideInlineText && (
         <div className="px-2.5 pb-1.5">
           <CaretSafeTextarea
             className="a2e-field nodrag nowheel min-h-[42px] resize-y leading-relaxed"
-            placeholder={conns.length ? "Extra text (appended to connected prompts)…" : port.placeholder ?? "Describe what you want…"}
+            placeholder={port.placeholder ?? "Describe what you want…"}
             value={params[port.textKey] ?? ""}
             onValue={(v) => onParams({ [port.textKey!]: v })}
           />
@@ -131,57 +145,6 @@ function PortRow({ nodeId, port, params, manual, collapsed, showHints, onParams,
               </span>
             )}
           </div>
-        </div>
-      )}
-      {!collapsed && pick && (
-        <div className="mx-3 mb-2 max-h-44 overflow-y-auto rounded-lg border border-line bg-panel">
-          {cands.length === 0 && (
-            <div className="p-2 text-[10px] text-mute">
-              No other node in this workflow outputs {types.join(" / ")}.
-            </div>
-          )}
-          {cands.map((c) => {
-            const on = c.connected != null;
-            const disabled = !on && !c.addable;
-            return (
-              <button
-                key={c.key}
-                className={cx(
-                  "nodrag flex w-full items-center gap-2 border-b border-line px-2 py-1.5 text-left text-[11px] last:border-0",
-                  on ? "bg-panel2" : "hover:bg-panel2",
-                  disabled && "cursor-not-allowed opacity-40"
-                )}
-                onClick={() => {
-                  if (on) useStore.getState().deleteEdge(c.connected!);
-                  else if (c.addable)
-                    useStore.getState().connect({ source: c.id, target: nodeId, sourceHandle: c.sourceHandle, targetHandle: port.id });
-                }}
-                disabled={disabled}
-                title={
-                  on
-                    ? "Connected — click to disconnect"
-                    : disabled
-                      ? "Would exceed the input limit or create a loop"
-                      : "Click to connect"
-                }
-              >
-                <span
-                  className={cx(
-                    "grid h-3.5 w-6 shrink-0 place-items-center rounded-full border transition",
-                    on ? "border-emerald-500 bg-emerald-500" : "border-line bg-field"
-                  )}
-                >
-                  <span className={cx("h-2.5 w-2.5 rounded-full bg-white transition-transform", on && "translate-x-[5px]")} />
-                </span>
-                {c.thumb && (
-                  // eslint-disable-next-line @next/next/no-img-element -- tiny model thumbnails from remote URLs; next/image buys nothing here
-                  <img src={c.thumb} alt="" className="h-5 w-5 shrink-0 rounded object-cover" />
-                )}
-                <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                {on && <X size={10} className="shrink-0 text-mute" />}
-              </button>
-            );
-          })}
         </div>
       )}
       {!collapsed && !isText && (open || manual) && (
@@ -364,7 +327,7 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
       // without opening both. An empty title keeps the family name in the sub-line below it.
       placeholderTitle={def.name}
       exactModel={exactModelName(def, params)}
-      sub={`${def.group} · ${def.kind}`} badge={def.badge} collapsed={collapsed} running={running} hasError={rt?.status === "error"} out={def.out[0]} resize="both" minH={140}
+      sub={`${def.group} · ${def.kind}`} collapsed={collapsed} running={running} hasError={rt?.status === "error"} out={def.out[0]} resize="both" minH={140}
     >
       <div className={collapsed ? "py-1" : "py-0.5"}>
         {ports.map((p) => (
@@ -381,10 +344,10 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
 
       {!collapsed && <SpecStrip specs={specs} />}
 
-      {!collapsed && (
+      {!collapsed && adv.length > 0 && (
         <div className="border-t border-line">
           <button className="nodrag flex w-full items-center gap-1 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-mute hover:text-ink" onClick={() => setAdvOpen(!advOpen)}>
-            <ChevronDown size={12} className={cx("transition", !advOpen && "-rotate-90")} /> Advanced {adv.length ? `(${adv.length})` : ""}
+            <ChevronDown size={12} className={cx("transition", !advOpen && "-rotate-90")} /> Advanced ({adv.length})
           </button>
           {advOpen && (
             <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 px-2.5 pb-2">
@@ -460,7 +423,7 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
             </div>
           )}
           {done && toPreview && (
-            <div className="rounded-lg border border-dashed border-line py-3 text-center text-[11px] text-mute">Output shown in the connected Preview</div>
+            <div className="rounded-lg border border-dashed border-line py-2 text-center text-[10px] text-mute">Output shown in the connected Preview</div>
           )}
           {done && !toPreview ? <ResultView results={rt!.results!} color={color} compact={collapsed} /> : null}
           {done && (
@@ -488,20 +451,12 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
               Skip upstream    this node and everything after it, upstream frozen
           */}
           {done && !running && (
-            <>
-              <button
-                className="nodrag grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-line text-mute transition hover:text-ink"
-                onClick={() => void rerunNode(id)}
-                title="Re-run this node only — finished upstream nodes are reused, not charged again"
-                aria-label="Re-run this node only"
-              ><RotateCcw size={12} /></button>
-              <button
-                className="nodrag grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-line text-mute transition hover:text-ink"
-                onClick={() => void rerunFrom(id)}
-                title="Re-run this node and everything it feeds — use after changing a result the rest of the flow was built on"
-                aria-label="Re-run this node and everything after it"
-              ><ChevronsRight size={12} /></button>
-            </>
+            <button
+              className="nodrag grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-line text-mute transition hover:text-ink"
+              onClick={() => void rerunFrom(id)}
+              title="Re-run this node and everything it feeds — use after changing a result the rest of the flow was built on"
+              aria-label="Re-run this node and everything after it"
+            ><ChevronsRight size={12} /></button>
           )}
           <button
             className={cx(

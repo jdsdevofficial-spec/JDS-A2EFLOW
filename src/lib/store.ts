@@ -291,6 +291,92 @@ export function connCandidates(
   return rows.sort((a, b) => Number(b.connected !== null) - Number(a.connected !== null) || a.title.localeCompare(b.title));
 }
 
+export type OutCandidate = {
+  id: string;
+  key: string;
+  targetHandle: string;
+  portLabel: string;
+  portType: Media;
+  title: string;
+  connected: string | null;
+  addable: boolean;
+  /** True when connecting replaces another existing wire on this single-seat slot. */
+  replaces: boolean;
+};
+
+/**
+ * Every compatible input port on other nodes that an output handle can wire into.
+ *
+ * Mirrors `connCandidates` in the opposite direction so the double-click handle
+ * menu offers exactly what `connect` accepts (including single-slot swaps).
+ */
+export function outCandidates(
+  nodes: FlowNode[],
+  edges: Edge[],
+  source: string,
+  sourceHandle = "out"
+): OutCandidate[] {
+  const s = nodes.find((n) => n.id === source);
+  if (!s) return [];
+  const outs = outTypes(s);
+  if (!outs.length) return [];
+  const sh = sourceHandle || "out";
+  const rows: OutCandidate[] = [];
+  for (const n of nodes) {
+    if (n.id === source) continue;
+    const ports = inPorts(n);
+    if (!ports.length) continue;
+    const title = nodeLabel(n);
+    for (const port of ports) {
+      const want = Array.isArray(port.type) ? port.type : [port.type];
+      const matchType = want.find((t) => outs.includes(t));
+      if (!matchType) continue;
+      const edge =
+        edges.find(
+          (e) =>
+            e.source === source &&
+            String(e.sourceHandle ?? "out") === sh &&
+            e.target === n.id &&
+            e.targetHandle === port.id
+        ) ?? null;
+      const max = portMaxFor(n, port);
+      const swappable = max === 1 || isPromptInput(n, port);
+      const slotEdges = swappable
+        ? edges.filter((e) => !(e.target === n.id && e.targetHandle === port.id))
+        : edges;
+      const addable =
+        !edge &&
+        canConnect(nodes, slotEdges, {
+          source,
+          target: n.id,
+          sourceHandle: sh,
+          targetHandle: port.id,
+        });
+      const replaces =
+        addable &&
+        swappable &&
+        edges.some((e) => e.target === n.id && e.targetHandle === port.id);
+      rows.push({
+        id: n.id,
+        key: `${n.id}|${port.id}`,
+        targetHandle: port.id,
+        portLabel: port.label,
+        portType: matchType,
+        title,
+        connected: edge?.id ?? null,
+        addable,
+        replaces,
+      });
+    }
+  }
+  return rows.sort(
+    (a, b) =>
+      Number(b.connected !== null) - Number(a.connected !== null) ||
+      a.title.localeCompare(b.title) ||
+      a.portLabel.localeCompare(b.portLabel)
+  );
+}
+
 /**
  * Where an image node's output would land on a video node, or null if it cannot land there.
  *
@@ -592,8 +678,9 @@ export const useStore = create<State>((set, get) => ({
   connect: (c) => {
     const s = get();
     if (!c.source || !c.target) return;
+    const src = s.nodes.find((n) => n.id === c.source);
     const t = s.nodes.find((n) => n.id === c.target);
-    if (!t) return;
+    if (!src || !t) return;
     const port = inPorts(t).find((p) => p.id === c.targetHandle);
     if (!port) return;
     let edges = s.edges;
@@ -603,9 +690,27 @@ export const useStore = create<State>((set, get) => ({
     if (portMaxFor(t, port) === 1 || isPromptInput(t, port)) edges = edges.filter((e) => !(e.target === c.target && e.targetHandle === c.targetHandle));
     if (!canConnect(s.nodes, edges, c as any)) return;
     s.snapshot();
+    // Transfer any text typed in the model's prompt box into the newly connected Prompt node.
+    const textKey = port.textKey;
+    const demoLocked = isDemoRoute() && (isLockedNode(src) || isLockedNode(t));
+    const localText =
+      !demoLocked && src.type === "prompt" && t.type === "model" && textKey
+        ? String((t.data.params as Record<string, unknown> | undefined)?.[textKey] ?? "").trim()
+        : "";
+    let nextNodes = s.nodes;
+    if (localText && textKey) {
+      const existing = String(src.data.text ?? "").trim();
+      const merged = !existing || existing === localText ? localText : `${existing}\n${localText}`;
+      nextNodes = s.nodes.map((n) => {
+        if (n.id === src.id) return { ...n, data: { ...n.data, text: merged } };
+        if (n.id === t.id) return { ...n, data: { ...n.data, params: { ...(n.data.params ?? {}), [textKey]: "" } } };
+        return n;
+      });
+    }
     const nextEdges = [...edges, { id: `e-${uid()}`, source: c.source, sourceHandle: c.sourceHandle ?? "out", target: c.target, targetHandle: c.targetHandle ?? undefined }];
-    set({ edges: nextEdges });
-    requoteDownstream(s.nodes, nextEdges, s.runtime, c.target, true);
+    set({ nodes: nextNodes, edges: nextEdges });
+    if (localText) get().toast("Moved prompt text to connected Prompt node", "ok");
+    requoteDownstream(nextNodes, nextEdges, s.runtime, c.target, true);
   },
 
   /**

@@ -22,13 +22,25 @@ describe("reading", () => {
     ]);
   });
 
-  it("reads a worded ratio when no explicit one is written", () => {
-    expect(readDirectives("a fox in snow, vertical")).toEqual([{ kind: "aspect", value: "9:16", phrase: "vertical" }]);
-    expect(readDirectives("a wide landscape shot")).toEqual([{ kind: "aspect", value: "16:9", phrase: "landscape" }]);
+  it("only reads explicit numeric aspect ratios, not framing words", () => {
+    expect(readDirectives("a fox in snow, portrait")).toEqual([]);
+    expect(readDirectives("a wide landscape shot")).toEqual([]);
+    expect(readDirectives("a widescreen frame")).toEqual([]);
+    expect(readDirectives("a square frame")).toEqual([]);
+    expect(
+      readDirectives(
+        "Small red fox looking around in natural forest, handheld gentle camera, slow horizontal pan left and right as it scans, smooth natural motion, 24fps, realistic fur texture, soft diffused daylight"
+      )
+    ).toEqual([]);
+    expect(readDirectives("a fox in snow, vertical camera tilt")).toEqual([]);
+    expect(readDirectives("portrait 4:3 shot")).toEqual([{ kind: "aspect", value: "4:3", phrase: "4:3" }]);
+    expect(readDirectives("square 1:1 and 3:4")).toEqual([
+      { kind: "aspect", value: "1:1", phrase: "1:1" },
+      { kind: "aspect", value: "3:4", phrase: "3:4" },
+    ]);
   });
 
   it("does not mistake a time for a ratio", () => {
-    // The word "vertical" would otherwise add 9:16 alongside the written 16:9.
     expect(readDirectives("a 16:9 frame, vertical camera move")).toEqual([{ kind: "aspect", value: "16:9", phrase: "16:9" }]);
   });
 

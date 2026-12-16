@@ -73,7 +73,11 @@ function Shots({ value, max, onChange }: { value: { prompt: string; duration: st
 
 export function FieldInput({ field, params, onChange, mark }: { field: Field; params: Params; onChange: (patch: Params) => void; mark?: { status: "applied" | "conflict" | "unsupported"; asked: string; value?: string | number } }) {
   const locked = field.disabled?.(params) ?? false;
-  const v = mark?.status === "applied" && mark.value !== undefined ? mark.value : params[field.key];
+  const v = locked && field.disabledValue !== undefined
+    ? field.disabledValue
+    : mark?.status === "applied" && mark.value !== undefined
+      ? mark.value
+      : params[field.key];
   const set = (x: any) => onChange({ [field.key]: x });
   let control: React.ReactNode = null;
   switch (field.type) {

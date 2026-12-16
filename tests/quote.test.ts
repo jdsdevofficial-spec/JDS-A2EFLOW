@@ -15,6 +15,7 @@ beforeEach(async () => {
       prices: {
         text2image_a2e_v3_2k: { usd: 0.25, unit: "per_use" },
         kling40_flash_video_720p_per_second: { usd: 0.5, unit: "per_second" },
+        image2video_base: { usd: 0.02, unit: "per_second" },
       },
     },
   };
@@ -98,5 +99,25 @@ describe("USD catalog estimates", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("explains unmapped A2E Image v2 and custom A2E Image v1 resolution instead of a generic error", async () => {
+    const v2 = withPrompt(model("a2e-image", { model_type: "a2e-v2", resolution: "" }));
+    await quoteNode(v2.id, { silent: true });
+    expect(q(v2.id)).toBeNull();
+    expect(useStore.getState().runtime[v2.id]?.quoteError).toMatch(/A2E Image v2/);
+
+    const v1 = withPrompt(model("a2e-image", { model_type: "a2e", resolution: "" }));
+    await quoteNode(v1.id, { silent: true });
+    expect(q(v1.id)).toBeNull();
+    expect(useStore.getState().runtime[v1.id]?.quoteError).toMatch(/Resolution preset/);
+  });
+
+  it("prices A2E Video v1 image-to-video once auto_add_audio is forced off for the API", async () => {
+    const vid = model("a2e-video", { model_version: "a2e", gmode: "image-to-video", video_time: 5, auto_add_audio: true });
+    useStore.getState().updateData(vid.id, { manual: { image: "https://example.test/start.png" } });
+    await quoteNode(vid.id, { silent: true });
+    expect(q(vid.id)).toBeCloseTo(0.1);
+    expect(useStore.getState().runtime[vid.id]?.quoteBasis).toContain("$0.02 / second × 5 seconds");
   });
 });

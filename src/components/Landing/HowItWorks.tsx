@@ -49,7 +49,7 @@ const STEPS: { n: number; title: string; do: string; happens: string; detail: st
   {
     n: 4,
     title: "Wire the steps together",
-    do: "Drag from a node's right dot to the next node's left input. Prefer clicking? Open the “+ Nodes” menu on any input and toggle each compatible node on or off — no dragging needed.",
+    do: "Drag from a node's right dot to the next node's left input. Prefer clicking? Double-click any input or output dot to toggle compatible nodes on or off — no dragging needed.",
     happens: "Wires carry media and text between steps: a prompt into a model, a generated image into a video model, audio into a talking photo. Inputs with a red * are required — the node won't run without them.",
     detail:
       "Each input shows what it accepts (text / image / video / audio) and how many it takes, with a live count like 2/10. Connected sources appear as chips you can disconnect with one click. A Parser node splits one block of text into many prompts and feeds them out one-by-one.",
@@ -57,7 +57,7 @@ const STEPS: { n: number; title: string; do: string; happens: string; detail: st
   {
     n: 5,
     title: "Write the prompts",
-    do: "Type into a Prompt node and wire it into whatever consumes text. Model nodes also have their own prompt box for extra words appended to wired text.",
+    do: "Type into a Prompt node and wire it into a model's prompt port — connecting a prompt node hides the model's inline prompt box so there's one clear source of truth.",
     happens: "Where the model publishes a text limit, a counter shows exactly what will be sent — wired text included — and warns before you cross it.",
     detail:
       "Prompts can state settings in plain words (“…, 9:16, 3 seconds”) — the app applies them to controls that fit the model and never overwrites a value you set by hand. Negative prompts live in each model's Advanced section.",

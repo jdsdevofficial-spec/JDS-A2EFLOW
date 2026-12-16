@@ -212,7 +212,14 @@ export const PreviewNode = memo(function PreviewNode({ id, data, selected }: Nod
     <NodeShell id={id} selected={!!selected} color={color} icon={<Eye size={15} />} title={data.title ?? ""} placeholderTitle="Preview" sub="Collects results · pass-through" collapsed={!!data.collapsed} out="video" resize="both" minW={260} minH={170}>
       <div className="relative">
         <div className={cx("relative flex items-center gap-2 px-2.5", data.collapsed ? "rounded-b-2xl py-1.5" : "py-1")}>
-          <Handle type="target" id="in" position={Position.Left} className="a2e-handle" style={{ background: "#22d3ee" }} />
+          <Handle
+            type="target"
+            id="in"
+            position={Position.Left}
+            className="a2e-handle"
+            style={{ background: "#22d3ee" }}
+            title="Drag to connect · double-click to list compatible nodes"
+          />
           <span className="text-[11px] font-medium">Results in</span>
           <span className="flex-1" />
           {!toPreview && media.length > 1 && (

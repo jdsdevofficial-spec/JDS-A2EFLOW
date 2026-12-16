@@ -15,12 +15,18 @@ const st = () => useStore.getState();
 
 export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
   const silent = !!opts.silent;
-  st().setRuntime(id, { quoting: true, quoteError: undefined });
+  st().setRuntime(id, { quoting: true, quoteError: undefined, quoteStatus: undefined });
 
   try {
     const { def, body, error } = await buildRequest(id, true);
     if (error || !def) {
-      st().setRuntime(id, { quote: null, quoting: false, quoteError: error ?? "Request could not be built." });
+      st().setRuntime(id, {
+        quote: null,
+        quoting: false,
+        quoteError: error ?? "Request could not be built.",
+        quoteStatus: "invalid",
+        quoteBasis: undefined,
+      });
       return;
     }
 
@@ -36,20 +42,24 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
     if (!estimate) {
       const reason = def.endpoint === "/v1/userGrokImage/start"
         ? "No USD catalog price or billing unit is published for Grok Imagine Image; only the completed task's reported charge can be shown."
-        : def.endpoint === "/v1/userText2Image/start" && (body?.model_type === "a2e" || body?.model_type === "a2e-v2") && !body?.resolution
-          ? "Select a Resolution preset (1K / 1080P / 2K) for a live USD estimate; custom width × height is unpriced until completion."
+        : def.endpoint === "/v1/userImage2Video/start" && body?.generation_mode === "reference-to-video"
+          ? "Cheap.dev publishes no separate USD catalog rate for A2E Video Reference mode; only the completed task's reported charge can be shown."
+          : def.endpoint === "/v1/userImage2Video/start" && body?.starting_video_url
+            ? "Cheap.dev publishes no separate USD catalog rate for A2E Video Extend mode; only the completed task's reported charge can be shown."
+        : def.endpoint === "/v1/userImage2Video/start" && body?.model_type === "FLF2V"
+          ? "Cheap.dev publishes no separate USD catalog rate for A2E Video First + Last frame mode; only the completed task's reported charge can be shown."
           : `No unambiguous USD catalog price and billing unit matched ${label}.`;
-      st().setRuntime(id, { quote: null, quoting: false, quoteError: reason, quoteBasis: undefined });
+      st().setRuntime(id, { quote: null, quoting: false, quoteError: reason, quoteStatus: "unpriced", quoteBasis: undefined });
       if (!silent) st().addLog(label, "info", `No estimate: ${reason} Check the live USD price catalog.`);
       return;
     }
 
     const basis = usdEstimateBasis(estimate);
-    st().setRuntime(id, { quote: estimate.totalUsd, quoting: false, quoteError: undefined, quoteBasis: basis });
+    st().setRuntime(id, { quote: estimate.totalUsd, quoting: false, quoteError: undefined, quoteStatus: undefined, quoteBasis: basis });
     if (!silent) st().addLog(label, "info", `USD estimate: ${formatUsd(estimate.totalUsd)} · ${basis}`);
   } catch (error: any) {
     const msg = error?.message ?? String(error);
-    st().setRuntime(id, { quote: null, quoting: false, quoteError: `Live USD catalog unavailable: ${msg}`, quoteBasis: undefined });
+    st().setRuntime(id, { quote: null, quoting: false, quoteError: `Live USD catalog unavailable: ${msg}`, quoteStatus: "error", quoteBasis: undefined });
     if (!silent) st().addLog("USD estimate", "err", `Could not load Cheap.dev's live USD catalog: ${msg}`);
   }
 }

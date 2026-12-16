@@ -4,6 +4,7 @@ import { MinusCircle, AlertTriangle, AudioLines, ChevronDown, ChevronsRight, Fil
 import type { FlowNode, ModelDef, Params, Port } from "../lib/types";
 import { KIND_COLORS, MEDIA_COLORS, connCandidates, feedsPreview, useStore } from "../lib/store";
 import { getDef, normalizeParams, portMax, portMin, visibleFields, visiblePorts } from "../lib/registry";
+import { rv } from "../lib/registry/helpers";
 import { decideApproval, handleIndex, outputCount, outputsOf, rerunFrom, rerunNode, runNode, stopNode } from "../lib/engine";
 import { enhanceModelPrompt, isPositivePromptKey } from "../lib/enhance";
 import { EnhanceButton } from "./EnhanceButton";
@@ -90,7 +91,7 @@ function PortRow({ nodeId, port, params, manual, collapsed, showHints, onParams,
           </button>
         )}
       </div>
-      {!collapsed && showHints && port.hint && <div className="px-2.5 pb-0.5 text-[10px] leading-snug text-mute">{port.hint}</div>}
+      {!collapsed && showHints && rv(port.hint, params) && <div className="px-2.5 pb-0.5 text-[10px] leading-snug text-mute">{rv(port.hint, params)}</div>}
       {conns.length > 0 && (
         <div className="flex flex-wrap gap-1 px-2.5 pb-1">
           {conns.map((c, i) => (

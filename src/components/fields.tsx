@@ -73,6 +73,7 @@ function Shots({ value, max, onChange }: { value: { prompt: string; duration: st
 
 export function FieldInput({ field, params, onChange, mark }: { field: Field; params: Params; onChange: (patch: Params) => void; mark?: { status: "applied" | "conflict" | "unsupported"; asked: string; value?: string | number } }) {
   const locked = field.disabled?.(params) ?? false;
+  const hint = rv(field.hint, params);
   const v = locked && field.disabledValue !== undefined
     ? field.disabledValue
     : mark?.status === "applied" && mark.value !== undefined
@@ -83,8 +84,11 @@ export function FieldInput({ field, params, onChange, mark }: { field: Field; pa
   switch (field.type) {
     case "select": {
       const opts = rv(field.options, params) ?? [];
+      const sv = String(v ?? "");
+      const missing = sv !== "" && !opts.some((o) => o.value === sv);
       control = (
-        <select className="a2e-field nodrag" value={String(v ?? "")} onChange={(e) => set(e.target.value)}>
+        <select className="a2e-field nodrag" value={sv} onChange={(e) => set(e.target.value)}>
+          {missing && <option value={sv} disabled>{sv} (unsupported)</option>}
           {opts.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
           ))}
@@ -135,7 +139,7 @@ export function FieldInput({ field, params, onChange, mark }: { field: Field; pa
       control = (
         <div className="flex min-h-[26px] items-center gap-2">
           <Switch on={!!v} onChange={set} color="var(--nc)" disabled={locked} />
-          {field.hint && <span className="min-w-0 text-[10px] leading-tight text-mute">{field.hint}</span>}
+          {hint && <span className="min-w-0 text-[10px] leading-tight text-mute">{hint}</span>}
         </div>
       );
       break;
@@ -147,10 +151,10 @@ export function FieldInput({ field, params, onChange, mark }: { field: Field; pa
       break;
   }
   return (
-    <div className={cx(field.full || field.type === "textarea" || field.type === "shots" || field.type === "slider" ? "col-span-2" : "", locked && "opacity-45")} title={field.hint}>
+    <div className={cx(field.full || field.type === "textarea" || field.type === "shots" || field.type === "slider" ? "col-span-2" : "", locked && "opacity-45")} title={hint}>
       <div className="mb-0.5 flex min-w-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-mute">
         <span className="truncate">{field.label}</span>
-        {field.hint && field.type !== "toggle" && <span className="min-w-0 truncate font-normal normal-case tracking-normal opacity-60">· {field.hint}</span>}
+        {hint && field.type !== "toggle" && <span className="min-w-0 truncate font-normal normal-case tracking-normal opacity-60">· {hint}</span>}
         {/* The control's own mark, so a value that came from the prompt is visible where the value
             is — not only in the strip below it. A refusal is marked too, because "the prompt asked
             for 8K and this stayed at 2K" is exactly what must not be silent. */}

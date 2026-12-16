@@ -290,7 +290,8 @@ export async function buildRequest(id: string, preview: boolean): Promise<{ def:
   // From `resolved`, not the raw params: `resolveInputs` writes a wired text port's text back into
   // its field (that is how a negative prompt arrives), and re-deriving from the untouched params
   // threw those away — the port existed, the text resolved, and the request still went out without it.
-  const directed = applyDirectives({ prompt, params: resolved, defaults, fields: def.fields as any });
+  const pinned = Array.isArray(node.data.pinned) ? (node.data.pinned as string[]) : undefined;
+  const directed = applyDirectives({ prompt, params: resolved, defaults, pinned, fields: def.fields as any });
   const effective = { ...resolved, ...directed.params };
   const title = node.data.title || def.name;
   // A request carries the selected model duration as-is. Price-unit rounding belongs to the

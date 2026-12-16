@@ -64,7 +64,7 @@ export const MediaNode = memo(function MediaNode({ id, data, selected }: NodePro
   const removeAll = () => upd(id, { items: [] }, `items:${id}`);
   const submit = () => { if (addUrls(id, url)) setUrl(""); };
   return (
-    <NodeShell id={id} selected={!!selected} color={color} icon={<Icon size={15} />} title={data.title ?? ""} placeholderTitle={`${meta.label} set`} sub={`${items.length} file${items.length === 1 ? "" : "s"} · drop, upload or paste`} out={media} resize="both" minW={300} minH={150} maxW={900}>
+    <NodeShell id={id} selected={!!selected} color={color} icon={<Icon size={15} />} title={data.title ?? ""} placeholderTitle={`${meta.label} set`} sub={`${items.length} file${items.length === 1 ? "" : "s"} · drop, upload or paste`} collapsed={!!data.collapsed} bottomRounded={!!data.collapsed} out={media} resize="both" minW={300} minH={150} maxW={900}>
       {!data.collapsed && (
         <div
           className={cx("relative space-y-2.5 rounded-b-2xl p-4 transition", drag && "bg-white/5")}
@@ -209,9 +209,9 @@ export const PreviewNode = memo(function PreviewNode({ id, data, selected }: Nod
   const color = data.color || "#22d3ee";
   const media = results.filter((r) => r.url);
   return (
-    <NodeShell id={id} selected={!!selected} color={color} icon={<Eye size={15} />} title={data.title ?? ""} placeholderTitle="Preview" sub="Collects results · pass-through" out="video" resize="both" minW={260} minH={170}>
+    <NodeShell id={id} selected={!!selected} color={color} icon={<Eye size={15} />} title={data.title ?? ""} placeholderTitle="Preview" sub="Collects results · pass-through" collapsed={!!data.collapsed} out="video" resize="both" minW={260} minH={170}>
       <div className="relative">
-        <div className="relative flex items-center gap-2 px-2.5 py-1">
+        <div className={cx("relative flex items-center gap-2 px-2.5 py-1", data.collapsed && "rounded-b-2xl")}>
           <Handle type="target" id="in" position={Position.Left} className="a2e-handle" style={{ background: "#22d3ee" }} />
           <span className="text-[11px] font-medium">Results in</span>
           <span className="flex-1" />

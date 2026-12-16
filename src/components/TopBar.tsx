@@ -27,6 +27,7 @@ export function TopBar() {
   const finished = useStore((s) => Object.values(s.runtime).filter((r) => r.status === "done").length);
   const total = useStore((s) => s.nodes.filter((n) => n.type === "model").reduce((a, n) => a + (s.runtime[n.id]?.quote ?? 0), 0));
   const models = useStore((s) => s.nodes.filter((n) => n.type === "model").length);
+  const priced = useStore((s) => s.nodes.filter((n) => n.type === "model" && s.runtime[n.id]?.quote != null).length);
   const quoting = useStore((s) => Object.values(s.runtime).some((r) => r.quoting));
   const file = useRef<HTMLInputElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
@@ -174,7 +175,7 @@ export function TopBar() {
           <Check size={11} className="text-emerald-400" /> Saved
           {save.cloud === "failed" && (
             <span
-              className="ml-1 inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 text-amber-300"
+              className="ml-1 inline-flex items-center gap-1 rounded border border-warn/40 bg-warn-soft px-1 py-0.5 text-warn"
               title={save.cloudMessage}
             >
               <AlertTriangle size={10} /> cloud
@@ -184,7 +185,7 @@ export function TopBar() {
       ) : (
         <button
           onClick={() => S().set({ modal: "library" })}
-          className="flex h-7 max-w-[280px] items-center gap-1.5 truncate rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 text-[10px] font-medium text-amber-300"
+          className="flex h-7 max-w-[280px] items-center gap-1.5 truncate rounded-lg border border-warn/40 bg-warn-soft px-2 text-[10px] font-medium text-warn"
           title={`${save.message} — open the Library to save a copy`}
         >
           <AlertTriangle size={11} /> {save.message}
@@ -198,7 +199,14 @@ export function TopBar() {
       <div className="flex-1" />
 
       <IconBtn className="hidden xl:grid" onClick={() => S().set({ modal: "prices" })} title="Browse Cheap.dev's USD price catalog" aria-label="Cheap.dev price catalog"><Receipt size={15} /></IconBtn>
-      <Btn variant="subtle" className="px-2 sm:px-3" onClick={() => void quoteAll()} disabled={!models} title="Refresh estimates from Cheap.dev's live USD price catalog" aria-label="Estimate workflow cost">
+      <Btn
+        variant="subtle"
+        className="px-2 tabular-nums sm:px-3"
+        onClick={() => void quoteAll()}
+        disabled={!models}
+        title={priced > 0 && priced < models ? `Refresh live USD estimates (${priced}/${models} model nodes priced)` : "Refresh estimates from Cheap.dev's live USD price catalog"}
+        aria-label="Estimate workflow cost"
+      >
         {quoting ? <Loader2 size={13} className="animate-spin" /> : <DollarSign size={13} />} <span className="hidden sm:inline">{total ? `≈ ${formatUsd(total)}` : quoting ? "Estimating…" : "Estimate USD"}</span><span className="sm:hidden">{total ? `≈${formatUsd(total)}` : quoting ? "…" : "USD"}</span>
       </Btn>
       <IconBtn className="hidden sm:grid" onClick={() => S().set({ modal: "plan" })} title="Inspect a read-only graph-level execution plan" aria-label="Workflow dry-run plan"><ClipboardList size={15} /></IconBtn>
@@ -265,7 +273,7 @@ export function TopBar() {
         onClick={() => apiToken ? void refreshAccountBalance(true) : S().set({ modal: "key" })}
         aria-label={`Cheap.dev balance ${balanceLabel}${accountBalance.loading ? ", refreshing" : ""}. ${apiToken ? "Click to refresh." : "Add an API token to check."}`}
         title={balanceTitle}
-        className="inline-flex h-7 min-w-0 items-center gap-1 rounded-lg border border-line bg-panel2 px-1.5 text-[11px] font-mono text-ink transition hover:border-accent sm:px-2"
+        className="inline-flex h-7 min-w-0 items-center gap-1 rounded-lg border border-line bg-panel2 px-1.5 text-[11px] font-mono tabular-nums text-ink transition hover:border-accent sm:px-2"
       >
         {accountBalance.loading ? <Loader2 size={12} className="animate-spin" /> : <Wallet size={12} className="hidden sm:block" />}
         <span>{balanceLabel}</span>

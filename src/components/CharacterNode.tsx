@@ -18,6 +18,7 @@ export const CharacterNode = memo(function CharacterNode({ id, selected }: NodeP
   const file = useRef<HTMLInputElement>(null);
   const title = String(data.title ?? "");
   const description = String(data.description ?? "");
+  const collapsed = !!data.collapsed;
   const submitUrl = () => {
     if (addUrls(id, url)) setUrl("");
   };
@@ -31,6 +32,8 @@ export const CharacterNode = memo(function CharacterNode({ id, selected }: NodeP
       title={title}
       placeholderTitle="Character profile"
       sub={`${items.filter((item) => item.url).length} reference image${items.filter((item) => item.url).length === 1 ? "" : "s"} · reusable in this workflow`}
+      collapsed={collapsed}
+      bottomRounded={collapsed}
       out="image"
       resize="both"
       fillBody
@@ -38,6 +41,7 @@ export const CharacterNode = memo(function CharacterNode({ id, selected }: NodeP
       minH={260}
       maxW={700}
     >
+      {!collapsed && (
       <div className="flex h-full min-h-full flex-col gap-3 rounded-b-2xl p-3">
         <label className="block shrink-0 text-[10px] font-medium uppercase tracking-wide text-mute" htmlFor={`${id}-description`}>
           Identity description
@@ -105,6 +109,7 @@ export const CharacterNode = memo(function CharacterNode({ id, selected }: NodeP
           To keep the description and scene prompt together, connect this profile to a Prompt node, type the scene there, then connect that Prompt node to the model. Also connect this profile to a compatible image/reference input. This forwards text and images; it is not a native trained Soul ID. Real runs are billed by Cheap.dev.
         </p>
       </div>
+      )}
     </NodeShell>
   );
 });

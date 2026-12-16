@@ -13,7 +13,7 @@ import { ParserNode } from "./ParserNode";
 import { ModelNode } from "./ModelNode";
 import { CharacterNode } from "./CharacterNode";
 import { FlowEdge } from "./FlowEdge";
-import { hasRun, liveEdges, nodeInRun, say } from "../lib/flowTrace";
+import { hasRun, liveEdges, nodeFaded } from "../lib/flowTrace";
 import { edgeGroupColor, membership } from "../lib/edgeGroups";
 import { IconBtn, Kbd, Swatches, cx } from "./ui";
 import { heldAtPress, withLock } from "../lib/dragLock";
@@ -179,17 +179,41 @@ export function Canvas() {
   const held = press?.held ?? null;
 
   const displayNodes = useMemo(() => {
-    if (!tracing || !live) return withLock(nodes, held);
     const touched = new Set<string>();
-    for (const e of edges) if (live.has(e.id)) { touched.add(e.source); touched.add(e.target); }
-    const faded = nodes.map((n) => {
-      if (n.type !== "model") return n;
-      const r = runtime[n.id];
-      const outside = say(r) || (!nodeInRun(r) && !touched.has(n.id));
-      return outside ? { ...n, style: { ...(n.style ?? {}), opacity: 0.45 } } : n;
+    if (tracing && live) {
+      for (const e of edges) if (live.has(e.id)) { touched.add(e.source); touched.add(e.target); }
+    }
+    const prepared = nodes.map((n) => {
+      let next = n;
+      // Suspend any user-resized height while collapsed so the card shrinks cleanly to its
+      // compact header/ports/cost strip; expanding restores `n.height` from the store untouched.
+      if (n.data?.collapsed && n.height != null && n.type !== "frame" && n.type !== "note" && n.type !== "prompt") {
+        const { height: _h, ...rest } = next;
+        next = rest as FlowNode;
+      }
+      if (tracing && live && n.type === "model") {
+        const r = runtime[n.id];
+        if (nodeFaded(r, touched.has(n.id))) next = { ...next, style: { ...(next.style ?? {}), opacity: 0.45 } };
+      }
+      return next;
     });
-    return withLock(faded, held);
+    return withLock(prepared, held);
   }, [tracing, live, nodes, edges, runtime, held]);
+
+  const collapsible = nodes.filter((n) => n.type !== "frame" && n.type !== "note" && n.type !== "prompt");
+  const allCollapsed = collapsible.length > 0 && collapsible.every((n) => !!n.data?.collapsed);
+  const toggleAllCollapsed = () => {
+    if (!collapsible.length) return;
+    S().snapshot("collapse-all");
+    const nextCollapsed = !allCollapsed;
+    useStore.setState((s) => ({
+      nodes: s.nodes.map((n) =>
+        n.type === "frame" || n.type === "note" || n.type === "prompt"
+          ? n
+          : { ...n, data: { ...n.data, collapsed: nextCollapsed } },
+      ),
+    }));
+  };
 
   const displayEdges = useMemo<Edge[]>(() => {
     const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -371,6 +395,7 @@ export function Canvas() {
             <div className="mx-1 h-5 w-px bg-line" />
             <IconBtn onClick={() => rf.fitView({ padding: 0.2, duration: 400 })} title="Fit view (F)"><Maximize size={15} /></IconBtn>
             <IconBtn onClick={() => S().autoLayout()} title="Auto-layout left → right"><LayoutGrid size={15} /></IconBtn>
+            <IconBtn active={allCollapsed} disabled={!collapsible.length} onClick={toggleAllCollapsed} title={allCollapsed ? "Expand all nodes" : "Collapse all nodes (keeps costs visible)"} aria-label={allCollapsed ? "Expand all nodes" : "Collapse all nodes"}><ChevronsUpDown size={15} /></IconBtn>
             <IconBtn active={settings.snap} onClick={() => S().setSettings({ snap: !settings.snap })} title="Snap to grid"><Magnet size={15} /></IconBtn>
             <IconBtn active={settings.minimap} onClick={() => S().setSettings({ minimap: !settings.minimap })} title="Minimap"><MapIcon size={15} /></IconBtn>
           </div>

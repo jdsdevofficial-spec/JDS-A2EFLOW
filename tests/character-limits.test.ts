@@ -75,7 +75,7 @@ describe("which limits are declared", () => {
     // Walked rather than listed, so a Seedance model added later cannot arrive without the limit and
     // quietly send 9,000 characters into a refusal.
     const seedance = MODELS.filter((m) => m.group === "Seedance");
-    expect(seedance.length).toBeGreaterThanOrEqual(4);
+    expect(seedance.length).toBeGreaterThanOrEqual(3);
     for (const m of seedance) {
       expect(textLimits(m, {}), m.id).toEqual([{ key: "prompt", max: 5000, source: "Seedance" }]);
     }

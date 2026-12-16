@@ -133,8 +133,7 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>): string | 
     return null;
   }
   if (endpoint === "/v1/seedance2Video/start") {
-    // Seedance 2.x's base output rates already price generated audio; the separate 2× audio
-    // multiplier belongs to the older /seedanceVideo route, not this 2.x endpoint. Reference audio
+    // Seedance 2.x's base output rates already price generated audio. Reference audio
     // and reference video still need separate/composite billing, so leave those unquoted.
     if (body.audio_urls?.length) return null;
     if (body.video_urls?.length) return null; // input-video duration is required for the combined billing unit
@@ -143,7 +142,6 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>): string | 
     const prefix = v === "2.5" ? "seedance25_video" : v === "2.5-flash" ? "seedance25_flash_video" : `seedance2_video_${tier}`;
     return `${prefix}_${res}_per_sec`;
   }
-  if (endpoint === "/v1/seedanceVideo/start") return body.generate_audio ? null : `seedance_video_${res}_per_sec`;
   if (endpoint === "/v1/klingVideo/start") {
     const v = String(body.version ?? "");
     if (v === "4.0" || v === "4.0-flash") return `kling40_${v === "4.0-flash" ? "flash_" : ""}video_${res}${withInput ? "_with_input" : ""}_per_second`;

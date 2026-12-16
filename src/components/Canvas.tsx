@@ -14,6 +14,7 @@ import { ModelNode } from "./ModelNode";
 import { CharacterNode } from "./CharacterNode";
 import { FlowEdge } from "./FlowEdge";
 import { hasRun, liveEdges, nodeFaded } from "../lib/flowTrace";
+import { HOVER_HIGHLIGHT_DELAY_MS, connectedStream } from "../lib/hoverTrace";
 import { edgeGroupColor, membership } from "../lib/edgeGroups";
 import { IconBtn, Kbd, Swatches, cx } from "./ui";
 import { heldAtPress, withLock } from "../lib/dragLock";
@@ -62,8 +63,28 @@ export function Canvas() {
   const tool = useStore((s) => s.tool);
   const runtime = useStore((s) => s.runtime);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const drag = useRef<{ id: string; last: { x: number; y: number }; inside: string[] } | null>(null);
   const fitRef = useRef(false);
+
+  const clearHover = useCallback(() => {
+    if (hoverTimer.current) { clearTimeout(hoverTimer.current); hoverTimer.current = null; }
+    setHoveredId((prev) => (prev === null ? prev : null));
+  }, []);
+
+  const scheduleHover = useCallback((node: FlowNode) => {
+    if (node.type === "frame" || node.type === "note" || drag.current || pressRef.current) return;
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => {
+      hoverTimer.current = null;
+      if (!drag.current && !pressRef.current) setHoveredId(node.id);
+    }, HOVER_HIGHLIGHT_DELAY_MS);
+  }, []);
+
+  useEffect(() => () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+  }, []);
   /**
    * What the current mouse press is about, and the objects it holds still.
    *
@@ -178,6 +199,11 @@ export function Canvas() {
    */
   const held = press?.held ?? null;
 
+  const hoverTrace = useMemo(
+    () => (hoveredId && nodes.some((n) => n.id === hoveredId) ? connectedStream(hoveredId, edges) : null),
+    [hoveredId, nodes, edges],
+  );
+
   const displayNodes = useMemo(() => {
     const touched = new Set<string>();
     if (tracing && live) {
@@ -191,14 +217,26 @@ export function Canvas() {
         const { height: _h, ...rest } = next;
         next = rest as FlowNode;
       }
-      if (tracing && live && n.type === "model") {
+      if (hoverTrace) {
+        if (n.type === "frame") {
+          next = { ...next, style: { ...(next.style ?? {}), opacity: 0.45, transition: "opacity 180ms ease" } };
+        } else if (hoverTrace.nodeIds.has(n.id)) {
+          next = {
+            ...next,
+            className: cx(next.className, "a2e-stream-hi", n.id === hoveredId && "a2e-stream-origin"),
+            style: { ...(next.style ?? {}), opacity: 1, transition: "opacity 180ms ease" },
+          };
+        } else {
+          next = { ...next, style: { ...(next.style ?? {}), opacity: 0.22, transition: "opacity 180ms ease" } };
+        }
+      } else if (tracing && live && n.type === "model") {
         const r = runtime[n.id];
         if (nodeFaded(r, touched.has(n.id))) next = { ...next, style: { ...(next.style ?? {}), opacity: 0.45 } };
       }
       return next;
     });
     return withLock(prepared, held);
-  }, [tracing, live, nodes, edges, runtime, held]);
+  }, [tracing, live, hoverTrace, hoveredId, nodes, edges, runtime, held]);
 
   const collapsible = nodes.filter((n) => n.type !== "frame" && n.type !== "note" && n.type !== "prompt");
   const allCollapsed = collapsible.length > 0 && collapsible.every((n) => !!n.data?.collapsed);
@@ -232,17 +270,18 @@ export function Canvas() {
       // Group colour wins where a node is in a group; everything else keeps the existing rule.
       const groupColor = member ? edgeGroupColor(e, member) : undefined;
       const stroke = groupColor ?? (settings.edgeColorByType ? MEDIA_COLORS[t] : "#64748b");
-      const receded = !!live && !live.has(e.id);
+      const highlighted = !!hoverTrace && hoverTrace.edgeIds.has(e.id);
+      const receded = hoverTrace ? !highlighted : !!live && !live.has(e.id);
       return {
         ...e,
         type: "flow",
         // A receded wire must not animate: motion is what draws the eye, and the point is the opposite.
-        animated: !receded && (settings.edgeAnimated || running),
-        data: { ...(e.data ?? {}), receded },
-        style: { stroke, strokeWidth: settings.edgeWidth },
+        animated: !receded && (highlighted || settings.edgeAnimated || running),
+        data: { ...(e.data ?? {}), receded, highlighted },
+        style: { stroke, strokeWidth: highlighted ? Number(settings.edgeWidth) + 1 : settings.edgeWidth },
       };
     });
-  }, [edges, nodes, runtime, settings.edgeAnimated, settings.edgeColorByType, settings.edgeColorByGroup, settings.edgeWidth, live]);
+  }, [edges, nodes, runtime, settings.edgeAnimated, settings.edgeColorByType, settings.edgeColorByGroup, settings.edgeWidth, live, hoverTrace]);
 
   /* keyboard */
   useEffect(() => {
@@ -270,7 +309,7 @@ export function Canvas() {
       else if (!mod && k === "v") S().set({ tool: "select" });
       else if (!mod && k === "h") S().set({ tool: "hand" });
       else if (!mod && k === "f") rf.fitView({ padding: 0.2, duration: 400 });
-      else if (e.key === "Escape") setMenu(null);
+      else if (e.key === "Escape") { setMenu(null); clearHover(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -363,27 +402,29 @@ export function Canvas() {
         fitView
         fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
         onInit={() => { setTimeout(() => rf.fitView({ padding: 0.2, maxZoom: 1, duration: 300 }), 250); }}
-        onNodeDragStart={onNodeDragStart}
+        onNodeDragStart={(e, node, ns) => { clearHover(); onNodeDragStart(e, node, ns); }}
         onNodeDrag={onNodeDrag}
         onNodeDragStop={() => { drag.current = null; setP(null); }}
+        onNodeMouseEnter={(_, n) => scheduleHover(n as FlowNode)}
+        onNodeMouseLeave={() => clearHover()}
         onPaneContextMenu={(e) => openMenu(e as any, "pane")}
         onNodeContextMenu={(e, n) => {
           if (!n.selected) useStore.setState((s) => ({ nodes: s.nodes.map((x) => ({ ...x, selected: x.id === n.id })) }));
           openMenu(e as any, "node", n.id);
         }}
         onEdgeContextMenu={(e, edge) => openMenu(e as any, "edge", edge.id)}
-        onPaneClick={() => setMenu(null)}
-        onMoveStart={() => setMenu(null)}
+        onPaneClick={() => { setMenu(null); clearHover(); }}
+        onMoveStart={() => { setMenu(null); clearHover(); }}
         elevateNodesOnSelect
       >
         {settings.background !== "none" && (
-          <Background variant={settings.background === "dots" ? BackgroundVariant.Dots : settings.background === "lines" ? BackgroundVariant.Lines : BackgroundVariant.Cross} gap={settings.gridSize} size={settings.background === "dots" ? 1.6 : 1} color={settings.theme === "dark" ? "#252a37" : "#cfd4e0"} />
+          <Background variant={settings.background === "dots" ? BackgroundVariant.Dots : settings.background === "lines" ? BackgroundVariant.Lines : BackgroundVariant.Cross} gap={settings.gridSize} size={settings.background === "dots" ? 1.6 : 1} color={settings.theme === "dark" ? "#2e3445" : "#c5c9d4"} />
         )}
         {settings.controls && <Controls position="bottom-left" showInteractive={false} />}
         {settings.minimap && (
           <MiniMap
             pannable zoomable position="bottom-right"
-            maskColor={settings.theme === "dark" ? "rgba(9,11,16,0.7)" : "rgba(236,238,244,0.7)"}
+            maskColor={settings.theme === "dark" ? "rgba(23,26,34,0.68)" : "rgba(226,228,234,0.70)"}
             nodeColor={(n) => (n.data as any)?.color || (n.type === "model" ? KIND_COLORS[getDef((n.data as any)?.modelId)?.kind ?? "video"] : n.type === "media" ? MEDIA_COLORS[(n.data as any).media as "image"] : n.type === "character" ? "#f472b6" : n.type === "frame" ? "#64748b55" : KIND_COLORS.input)}
             nodeStrokeWidth={0}
           />

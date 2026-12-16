@@ -101,11 +101,11 @@ describe("USD catalog estimates", () => {
     }
   });
 
-  it("explains unmapped A2E Image v2 and custom A2E Image v1 resolution instead of a generic error", async () => {
+  it("explains custom resolution on A2E Image v1 and v2 instead of a generic error", async () => {
     const v2 = withPrompt(model("a2e-image", { model_type: "a2e-v2", resolution: "" }));
     await quoteNode(v2.id, { silent: true });
     expect(q(v2.id)).toBeNull();
-    expect(useStore.getState().runtime[v2.id]?.quoteError).toMatch(/A2E Image v2/);
+    expect(useStore.getState().runtime[v2.id]?.quoteError).toMatch(/Resolution preset/);
 
     const v1 = withPrompt(model("a2e-image", { model_type: "a2e", resolution: "" }));
     await quoteNode(v1.id, { silent: true });

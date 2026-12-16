@@ -308,4 +308,44 @@ describe("HandleConnectMenu", () => {
     expect(view.text()).toContain("Add node…");
     await view.unmount();
   });
+
+  it("reports the hovered/focused target and clears on leave, filter, and unmount", async () => {
+    useStore.setState({
+      nodes: [
+        { id: "p1", type: "prompt", position: { x: 0, y: 0 }, data: { title: "Prompt A", text: "a" } },
+        { id: "m1", type: "model", position: { x: 300, y: 0 }, data: { modelId: "wan-2.6", params: {}, manual: {} } },
+      ] as any,
+      edges: [],
+      runtime: {},
+    } as any);
+
+    const events: any[] = [];
+    const view = await mount(
+      createElement(HandleConnectMenu, {
+        menu: { x: 180, y: 120, nodeId: "p1", handleId: "out", kind: "source" },
+        onClose: () => {},
+        onHoverTarget: (t) => events.push(t),
+      }),
+    );
+
+    const btn = Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent?.includes("Wan 2.6") && b.textContent?.includes("Prompt"))!;
+    await act(async () => {
+      btn.dispatchEvent(new dom.window.MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(events.at(-1)).toEqual({ nodeId: "m1", targetHandle: "prompt" });
+
+    const list = view.container.querySelector(".max-h-64")!;
+    await act(async () => {
+      list.dispatchEvent(new dom.window.MouseEvent("mouseout", { bubbles: true, relatedTarget: view.container }));
+    });
+    expect(events.at(-1)).toBeNull();
+
+    await act(async () => {
+      btn.focus();
+    });
+    expect(events.at(-1)).toEqual({ nodeId: "m1", targetHandle: "prompt" });
+
+    await view.unmount();
+    expect(events.at(-1)).toBeNull();
+  });
 });

@@ -258,9 +258,9 @@ function numericBody(value: any, key?: string, keepDurationString = false): any 
     for (const k of Object.keys(value)) out[k] = numericBody(value[k], k, keepDurationString);
     return out;
   }
-  // Grok's published schema makes duration a string enum ("6" | "10" | "15"), unlike most
-  // video routes that declare a numeric duration. Do not turn this value into 6: the API rejects
-  // the request as "Validation Failed" even though the selected duration is valid.
+  // Grok Imagine Video and Wan 2.6 Reference declare duration as a string enum in the API schema
+  // ("6" | "10" | "15" and "2".."10" respectively), unlike most video routes that declare a numeric
+  // duration. Do not coerce these values to numbers: the API rejects them as "Validation Failed".
   if (key === "duration" && keepDurationString) return value;
   if (typeof value === "string" && key && NUMERIC_KEYS.has(key)) {
     const trimmed = value.trim();
@@ -344,7 +344,7 @@ export async function buildRequest(id: string, preview: boolean): Promise<{ def:
   const body = stripBlockedBody(numericBody(
     clean({ ...(def.named === false ? {} : { name: title }), ...built, ...extra.value }),
     undefined,
-    def.id === "grok-video",
+    def.id === "grok-video" || def.id === "wan-2.6-r2v",
   ), def.group);
   // Character limits, measured on the body that is about to be sent.
   //

@@ -335,20 +335,35 @@ const wan27: ModelDef = {
   },
 };
 
-function wanI2V(cfg: { id: string; name: string; desc: string; models: [string, string][]; def: string; durations?: [string, string][] }): ModelDef {
+function wanI2V(cfg: {
+  id: string;
+  name: string;
+  desc: string;
+  models: [string, string][];
+  def: string;
+  durations?: [string, string][];
+  resolutions?: string[];
+}): ModelDef {
+  const resolutions = cfg.resolutions ?? ["480p", "720p", "1080p"];
+  const defRes = resolutions.includes("720p") ? "720p" : resolutions[0];
   return {
     id: cfg.id, name: cfg.name, group: "Wan", kind: "video", out: ["video"], desc: cfg.desc,
     endpoint: "/v1/userWan25/start", detail: (id) => `/v1/userWan25/${id}`,
     textLimits: WAN_LIMITS,
     fields: [
       sel("model", "Model", o(...cfg.models), cfg.def, { show: () => cfg.models.length > 1, full: true }),
-      sel("resolution", "Resolution", o("480p", "720p", "1080p"), "720p"),
+      sel("resolution", "Resolution", o(...resolutions), defRes),
       cfg.durations ? sel("duration", "Duration", o(...cfg.durations), "5") : dur(cfg.id, 15, 5),
       tog("audio", "Generate audio", true),
       tog("enable_prompt_expansion", "Prompt expansion", false, { adv: true }),
       tog("multi_shots", "Multi-shot", false, { adv: true, show: (p) => p.enable_prompt_expansion }),
     ],
     ports: [pPrompt(), pImg("image", "Image", 1, { min: 1 }), pAud("audioIn", "Driving audio", 1, { hint: "WAV/MP3, 3–30s" })],
+    validate: (p) => {
+      if (!resolutions.includes(String(p.resolution))) {
+        return `${cfg.name} supports ${resolutions.join(" or ")} (${p.resolution} is not supported).`;
+      }
+    },
     build: (p, i, c) => ({
       model: p.model || cfg.def, prompt: c.prompt, image_url: first(i.image), audio_url: first(i.audioIn), duration: String(p.duration), resolution: p.resolution,
       audio: !!p.audio, enable_prompt_expansion: !!p.enable_prompt_expansion, multi_shots: !!(p.enable_prompt_expansion && p.multi_shots),
@@ -367,13 +382,18 @@ const wan26R2V: ModelDef = {
     sel("resolution", "Resolution", o("720p", "1080p"), "720p"),
     sel("aspect_ratio", "Aspect ratio", o("16:9", "9:16", "1:1", "4:3", "3:4"), "16:9"),
     sel("shot_type", "Shots", o(["single", "Single"], ["multi", "Multi"]), "single"),
-    tog("audio", "Generate audio", true),
+    tog("audio", "Generate audio", true, { show: (p) => p.model !== "wan2.6-r2v" }),
   ],
   ports: [pPrompt({ min: 1, hint: "Refer to inputs as character1, character2…" }), { id: "refs", type: ["image", "video"], label: "Reference image / video", max: 5, min: 1 }],
   build: async (p, i, c) => {
+    const cap = i.refs.length ? Math.floor((5 / i.refs.length) * 100) / 100 : 0;
     const durs: number[] = [];
-    for (const url of i.refs) durs.push(c.typeOf(url) === "video" ? Math.min(5, Math.max(1, Math.round(await c.duration(url)) || 5)) : 0);
-    return { model: p.model, reference_urls: i.refs, reference_durations: durs, prompt: c.prompt, duration: String(p.duration), resolution: p.resolution, aspect_ratio: p.aspect_ratio, shot_type: p.shot_type, audio: !!p.audio };
+    for (const url of i.refs) durs.push(c.typeOf(url) === "video" ? Math.min(cap, Math.max(1, Math.round(await c.duration(url)) || 5)) : 0);
+    return {
+      model: p.model, reference_urls: i.refs, reference_durations: durs, prompt: c.prompt, duration: String(p.duration),
+      resolution: p.resolution, aspect_ratio: p.aspect_ratio, shot_type: p.shot_type,
+      audio: p.model === "wan2.6-r2v" ? true : !!p.audio,
+    };
   },
 };
 
@@ -702,7 +722,14 @@ export const VIDEO_MODELS: ModelDef[] = [
   seedance2({ id: "seedance-2.0", name: "Seedance 2.0", versions: [["standard", "Standard"], ["fast", "Fast"], ["mini", "Mini"]], def: "standard", badge: "9 img · 3 vid · 3 aud", desc: "Seedance 2.0 standard / fast / mini, up to 15s, 9 image + 3 video + 3 audio references." }),
   kling4, klingLegacy("3.0"), klingLegacy("2.6"), klingOmni,
   wan30, wan27,
-  wanI2V({ id: "wan-2.6", name: "Wan 2.6", desc: "Image-to-video, 2–15s, native audio. Flash variant included.", models: [["wan2.6-i2v", "Wan 2.6"], ["wan2.6-i2v-flash", "Wan 2.6 Flash"]], def: "wan2.6-i2v" }),
+  wanI2V({
+    id: "wan-2.6",
+    name: "Wan 2.6",
+    desc: "Image-to-video, 5/10/15s at 720p/1080p, native audio. Flash variant included.",
+    models: [["wan2.6-i2v", "Wan 2.6"], ["wan2.6-i2v-flash", "Wan 2.6 Flash"]],
+    def: "wan2.6-i2v",
+    resolutions: ["720p", "1080p"],
+  }),
   wan26R2V,
   wanI2V({ id: "wan-2.5", name: "Wan 2.5", desc: "Wan 2.5 preview image-to-video, 5 or 10s.", models: [["wan2.5-i2v-preview", "Wan 2.5"]], def: "wan2.5-i2v-preview", durations: [["5", "5s"], ["10", "10s"]] }),
   wanSpicy,

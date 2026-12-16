@@ -212,6 +212,52 @@ describe("Grok Imagine Video sends its string-enum duration", () => {
   });
 });
 
+describe("Wan 2.6 Reference wire payload", () => {
+  it("keeps duration as the API's string enum, zeroes image reference durations, and forces audio for Standard", async () => {
+    const flash = withPrompt(model("wan-2.6-r2v", {
+      model: "wan2.6-r2v-flash",
+      duration: "5",
+      resolution: "720p",
+      aspect_ratio: "16:9",
+      shot_type: "multi",
+      audio: true,
+    }));
+    const rFlash = await buildRequest(flash.id, true);
+    expect(rFlash.error).toBeUndefined();
+    expect(rFlash.body).toMatchObject({
+      model: "wan2.6-r2v-flash",
+      duration: "5",
+      resolution: "720p",
+      aspect_ratio: "16:9",
+      shot_type: "multi",
+      audio: true,
+      reference_durations: [0],
+    });
+    expect(typeof rFlash.body.duration).toBe("string");
+
+    const std = withPrompt(model("wan-2.6-r2v", {
+      model: "wan2.6-r2v",
+      duration: "10",
+      audio: false,
+    }));
+    const rStd = await buildRequest(std.id, true);
+    expect(rStd.error).toBeUndefined();
+    expect(rStd.body.duration).toBe("10");
+    expect(typeof rStd.body.duration).toBe("string");
+    expect(rStd.body.audio).toBe(true);
+  });
+
+  it("caps video reference_durations at 5 / reference count", async () => {
+    const def = getDef("wan-2.6-r2v")!;
+    const body = await def.build(
+      { model: "wan2.6-r2v-flash", duration: "5", resolution: "720p", aspect_ratio: "16:9", shot_type: "single", audio: true },
+      { refs: ["https://example.test/a.mp4", "https://example.test/b.mp4"] },
+      { prompt: "character1 meets character2", title: "R2V", preview: true, typeOf: () => "video", duration: async () => 12, imageSize: async () => ({ w: 0, h: 0 }) },
+    );
+    expect(body.reference_durations).toEqual([2.5, 2.5]);
+  });
+});
+
 /**
  * A2E declares duration/number fields as integers. Controls store text, so every model used
  * to send "5" — which the API rejects with a bare "Validation Failed". This is the whole-set
@@ -221,7 +267,7 @@ describe("numeric fields are sent as numbers", () => {
   const NUMERIC =
     /^(duration|duration_s|duration_sel|video_time|video_time_sel|video_time_ext|number_of_images|max_images|n|num_images|num_outputs|count|width|height|seed|fps|frame_rate|num_frames)$/;
 
-  it("no model sends a numeric field as a string, except Grok's schema-declared duration enum", async () => {
+  it("no model sends a numeric field as a string, except schema-declared duration string enums", async () => {
     const offenders: string[] = [];
     for (const def of MODELS.filter((m) => m.kind === "video" || m.kind === "image")) {
       const n = withPrompt(model(def.id));
@@ -230,8 +276,8 @@ describe("numeric fields are sent as numbers", () => {
       const walk = (o: any, path: string) => {
         if (!o || typeof o !== "object") return;
         for (const [k, v] of Object.entries(o)) {
-          const grokDurationEnum = def.id === "grok-video" && k === "duration";
-          if (NUMERIC.test(k) && typeof v === "string" && !grokDurationEnum) offenders.push(`${def.id}.${path}${k} = ${JSON.stringify(v)}`);
+          const stringDurationEnum = (def.id === "grok-video" || def.id === "wan-2.6-r2v") && k === "duration";
+          if (NUMERIC.test(k) && typeof v === "string" && !stringDurationEnum) offenders.push(`${def.id}.${path}${k} = ${JSON.stringify(v)}`);
           if (typeof v === "object") walk(v, `${path}${k}.`);
         }
       };

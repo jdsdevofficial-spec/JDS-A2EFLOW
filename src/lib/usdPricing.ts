@@ -171,13 +171,22 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>): string | 
   if (endpoint === "/v1/userWan25/start") {
     if (model === "wan2.5-i2v-preview" && withInput) return `wan25_image2video_${res}_per_sec`;
     if (model === "wan2.6-i2v" && withInput) return `wan26_image2video_${res}_per_sec`;
-    if (model === "wan2.6-i2v-flash" && withInput && !body.audio) return `wan26_flash_image2video_${res}_per_sec`;
+    if (model === "wan2.6-i2v-flash" && withInput) return `wan26_flash_image2video_${res}_per_sec`;
     // Wan 2.7 shares this endpoint with text, reference, edit and extend modes, but the export
     // only has the image-to-video price family. Keep estimates to first-frame image requests.
     if (model === "wan2.7-i2v" && ["first_frame", "first_last_frame"].includes(body.task_type) && withInput) return `wan27_image2video_${res}_per_sec`;
     return null;
   }
-  if (endpoint === "/v1/userWan26R2V/start") return null; // combined input/output duration needs the source-video duration
+  if (endpoint === "/v1/userWan26R2V/start") {
+    // Reference videos add input-video duration that preview builds cannot probe (stand-in 5s).
+    // Image-only references carry reference_durations of all 0s, so only output duration is billed.
+    const refDurs = Array.isArray(body.reference_durations) ? body.reference_durations : null;
+    if (!refDurs || !refDurs.length || !refDurs.every((d: any) => d === 0)) return null;
+    if (res !== "720p" && res !== "1080p") return null;
+    if (model === "wan2.6-r2v") return `wan26_r2v_std_${res}_per_sec`;
+    if (model === "wan2.6-r2v-flash") return `wan26_r2v_flash_${res}_${body.audio ? "audio" : "no_audio"}_per_sec`;
+    return null;
+  }
   if (endpoint === "/v1/userWanSpicy/start") {
     const family = model === "wan2.7-i2v-spicy" ? "wan_spicy_27" : model === "wan2.2-i2v-spicy" ? "wan_spicy_22" : "";
     return family ? `${family}_${res}_per_sec` : null;
@@ -240,12 +249,19 @@ export function estimateFromUsdCatalog(
   units: Record<string, string>,
   model: { id: string; name?: string; endpoint: string },
   body: Record<string, any>,
+  multipliers?: Record<string, number>,
 ): UsdCatalogEstimate | null {
   const key = exactCatalogKey(model.endpoint, body);
   if (!key) return null;
-  const price = n(usdPrices[key]);
+  const basePrice = n(usdPrices[key]);
   const unit = unitOf(units[key]);
-  if (price === undefined || !unit) return null;
+  if (basePrice === undefined || !unit) return null;
+  let price = basePrice;
+  if (model.endpoint === "/v1/userWan25/start" && String(body.model ?? "") === "wan2.6-i2v-flash" && body.audio) {
+    const mult = n(multipliers?.wan26_flash_audio_multiplier);
+    if (mult === undefined || mult <= 0) return null;
+    price = basePrice * mult;
+  }
   const duration = durationOf(body);
 
   const count = countOf(body);

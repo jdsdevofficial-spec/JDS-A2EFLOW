@@ -43,10 +43,10 @@ const RATIO = /\b(\d{1,2}:\d{1,2})\b/g;
  */
 const RESOLUTION = /(?<![\w.])(\d{3,4}\s*[pP]|\d\s*[kK])(?![\w-])/g;
 
-/** Spoken ratios: "vertical", "portrait", "landscape", "square". */
+/** Spoken ratios: "portrait", "landscape", "widescreen", "square". */
 const WORDED: [RegExp, string][] = [
-  [/\b(vertical|portrait)\b/i, "9:16"],
-  [/\b(landscape|widescreen|horizontal)\b/i, "16:9"],
+  [/\bportrait\b/i, "9:16"],
+  [/\b(landscape|widescreen)\b/i, "16:9"],
   [/\bsquare\b/i, "1:1"],
 ];
 
@@ -87,17 +87,6 @@ export function readDirectives(prompt: string): Directive[] {
     }
   }
 
-  for (const [re, ratio] of WORDED) {
-    const m = re.exec(text);
-    // A worded ratio only counts when no explicit ratio was written.
-    if (!m || RATIO.test(text)) continue;
-    RATIO.lastIndex = 0;
-    if (!seen.has(`aspect:${ratio}`)) {
-      seen.add(`aspect:${ratio}`);
-      found.push({ kind: "aspect", value: ratio, phrase: m[0].trim() });
-    }
-  }
-  RATIO.lastIndex = 0;
   for (const m of text.matchAll(RATIO)) {
     const ratio = m[1];
     const [a, b] = ratio.split(":").map(Number);

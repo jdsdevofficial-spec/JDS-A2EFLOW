@@ -334,7 +334,7 @@ describe("HandleConnectMenu", () => {
     });
     expect(events.at(-1)).toEqual({ nodeId: "m1", targetHandle: "prompt" });
 
-    const list = view.container.querySelector(".max-h-64")!;
+    const list = view.container.querySelector(".max-h-48")!;
     await act(async () => {
       list.dispatchEvent(new dom.window.MouseEvent("mouseout", { bubbles: true, relatedTarget: view.container }));
     });

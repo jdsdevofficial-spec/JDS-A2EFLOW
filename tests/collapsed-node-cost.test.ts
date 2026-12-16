@@ -71,7 +71,7 @@ describe("collapsed nodes", () => {
       { id: "m2", type: "model", position: { x: 0, y: 0 }, data: { modelId: "grok-image", params: {}, manual: {}, collapsed: true } },
       { m2: { status: "idle", quote: null, quoteError: "No USD catalog price" } },
     );
-    expect(m.text).toContain("Price unavailable · retry");
+    expect(m.text).toContain("No price · retry");
     await m.unmount();
   });
 

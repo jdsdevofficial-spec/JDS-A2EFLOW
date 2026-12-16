@@ -622,8 +622,8 @@ const seedance15: ModelDef = {
 };
 
 const a2eVideo: ModelDef = {
-  id: "a2e-video", name: "A2E Video", group: "A2E", kind: "video", out: ["video"], badge: "v2 · Flash",
-  desc: "A2E video v2 / v2 Flash — prompt-only text→video works, as does image→video, reference and extend. Up to 8 outputs.",
+  id: "a2e-video", name: "A2E Video", group: "A2E", kind: "video", out: ["video"], badge: "v1 · v2 · Flash",
+  desc: "A2E video v1 / v2 / v2 Flash — prompt-only text→video (v2 / Flash), image→video, reference and extend. Up to 8 outputs.",
   endpoint: "/v1/userImage2Video/start", detail: (id) => `/v1/userImage2Video/${id}`,
   // Published on A2E's own image-to-video screen as `Prompt 0/2000` and `Negative Prompt 0/200`, and
   // stated in the API reference for text and reference modes. Over the limit A2E truncates — it does
@@ -646,7 +646,9 @@ const a2eVideo: ModelDef = {
     sel("aspect_ratio", "Aspect ratio", o("1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"), "16:9", { show: (p) => p.gmode === "text-to-video" || p.gmode === "reference-to-video" }),
     sld("number_of_images", "Outputs", 1, 8, 1),
     tog("auto_add_audio", "Add audio", true, {
-      hint: "native audio on v2 / Flash",
+      disabled: (p) => p.model_version === "a2e",
+      disabledValue: false,
+      hint: "v2 / Flash only — off on v1",
     }),
     tog("extend_prompt", "Extend prompt", true),
     tog("skip_face_enhance", "Skip face enhance", false, { adv: true }),
@@ -693,7 +695,9 @@ const a2eVideo: ModelDef = {
     const g = p.gmode as string;
     const b: Record<string, any> = {
       model_version: p.model_version, prompt: c.prompt, extend_prompt: !!p.extend_prompt,
-      number_of_images: p.number_of_images, auto_add_audio: !!p.auto_add_audio, force_generate: !!p.force_generate,
+      // A2E v1 rejects automatic audio on the API (AUTO_AUDIO_WEB_ONLY); force it off so v1 runs
+      // cleanly and matches the base image-to-video USD rate.
+      number_of_images: p.number_of_images, auto_add_audio: p.model_version === "a2e" ? false : !!p.auto_add_audio, force_generate: !!p.force_generate,
       generation_mode: g === "text-to-video" ? "text-to-video" : g === "reference-to-video" ? "reference-to-video" : "image-to-video",
     };
     if (g === "first-last-frame") b.model_type = "FLF2V";

@@ -36,6 +36,8 @@ export interface Field {
   show?: (p: Params) => boolean;
   /** Greys the control out. Pair with `hint` to say why. */
   disabled?: (p: Params) => boolean;
+  /** Visual value to display while `disabled` is true (e.g. force a locked toggle off). */
+  disabledValue?: any;
 }
 
 /** A2E-side validation message returned with the task, e.g. `... (code AUTO_AUDIO_WEB_ONLY)`. */

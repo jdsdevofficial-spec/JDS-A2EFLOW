@@ -162,6 +162,21 @@ describe("Grok Imagine Video sends its string-enum duration", () => {
     const { error } = await buildRequest(n.id, true);
     expect(error).toMatch(/A2E v1 does not support Text → Video/);
   });
+
+  it("forces auto_add_audio off on a2e-video v1 while preserving it on v2", async () => {
+    const { useStore } = await import("../src/lib/store");
+    const v1 = model("a2e-video", { model_version: "a2e", gmode: "image-to-video", video_time: 5, auto_add_audio: true });
+    useStore.getState().updateData(v1.id, { manual: { image: "https://example.test/start.png" } });
+    const builtV1 = await buildRequest(v1.id, true);
+    expect(builtV1.error).toBeUndefined();
+    expect(builtV1.body.auto_add_audio).toBe(false);
+
+    const v2 = model("a2e-video", { model_version: "a2e-v2", gmode: "image-to-video", video_time: 5, auto_add_audio: true });
+    useStore.getState().updateData(v2.id, { manual: { image: "https://example.test/start.png" } });
+    const builtV2 = await buildRequest(v2.id, true);
+    expect(builtV2.error).toBeUndefined();
+    expect(builtV2.body.auto_add_audio).toBe(true);
+  });
 });
 
 /**

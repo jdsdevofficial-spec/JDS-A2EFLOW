@@ -366,6 +366,35 @@ describe("live USD catalog estimates", () => {
     expect(result).toBeNull();
   });
 
+  it("prices Wan 3.0 and Wan 3.0 Prime across 480P/720P/1080P and skips intelligent duration or reference videos", () => {
+    const prices = {
+      wan30_video_480p_per_sec: 0.04,
+      wan30_video_720p_per_sec: 0.07,
+      wan30_video_1080p_per_sec: 0.13,
+      wan30_video_prime_480p_per_sec: 0.06,
+      wan30_video_prime_720p_per_sec: 0.11,
+      wan30_video_prime_1080p_per_sec: 0.21,
+    };
+    const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_second"]));
+    const m = { id: "wan-3.0", name: "Wan 3.0", endpoint: "/v1/userWan30/start" };
+
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video", mode: "text-to-video", parameters: { resolution: "480P", duration: 5 } }))
+      .toMatchObject({ key: "wan30_video_480p_per_sec", unitCount: 5, totalUsd: 0.2 });
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video", mode: "first-frame", parameters: { resolution: "720P", duration: 5 } })?.totalUsd)
+      .toBeCloseTo(0.35);
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video", mode: "reference", input: { media: [{ type: "reference_image", url: "https://example.test/i.png" }, { type: "reference_audio", url: "https://example.test/a.mp3" }] }, parameters: { resolution: "1080P", duration: 5 } }))
+      .toMatchObject({ key: "wan30_video_1080p_per_sec", unitCount: 5, totalUsd: 0.65 });
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video-prime", mode: "text-to-video", parameters: { resolution: "480P", duration: 5 } })?.totalUsd)
+      .toBeCloseTo(0.3);
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video-prime", mode: "first-last-frames", parameters: { resolution: "720P", duration: 5 } })?.totalUsd)
+      .toBeCloseTo(0.55);
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video-prime", mode: "reference", input: { media: [{ type: "reference_image", url: "https://example.test/i.png" }] }, parameters: { resolution: "1080P", duration: 5 } })?.totalUsd)
+      .toBeCloseTo(1.05);
+
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video", mode: "text-to-video", parameters: { resolution: "1080P", duration: -1 } })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video-prime", mode: "reference", input: { media: [{ type: "reference_video", url: "https://example.test/v.mp4", duration: 5 }] }, parameters: { resolution: "1080P", duration: 5 } })).toBeNull();
+  });
+
   it("formats currency without rounding away small USD prices", () => {
     expect(formatUsd(0.0045)).toBe("$0.0045");
     expect(formatUsd(1.2)).toBe("$1.20");

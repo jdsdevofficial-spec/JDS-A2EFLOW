@@ -119,7 +119,7 @@ export function setAuth(apiKey: string, baseUrl: string) {
  * Theme/visual settings stay: they are device preferences, not user data.
  */
 export function wipeLocalWorkspace() {
-  for (const k of ["a2e-flow:key", "a2e-flow:base", LS_TRUSTED_API_ORIGIN, "a2e-flow:prices", "a2e-flow:rates", "a2e-flow:preferCard", LS_ACCOUNT_BALANCE, "a2e-flow:workflow", "a2e-flow:library"]) {
+  for (const k of ["a2e-flow:key", "a2e-flow:base", LS_TRUSTED_API_ORIGIN, "a2e-flow:prices", "a2e-flow:rates", "a2e-flow:preferCard", LS_ACCOUNT_BALANCE, "a2e-flow:workflow", "a2e-flow:workflow-at", "a2e-flow:library"]) {
     localStorage.removeItem(k);
   }
   auth.apiKey = "";
@@ -348,6 +348,8 @@ export interface PriceTable {
   usdPrices?: Record<string, number>;
   /** Billing units in the public catalog, e.g. per_use or per_second. */
   units?: Record<string, string>;
+  /** Multiplier entries from the catalog, e.g. `wan26_flash_audio_multiplier: 2`. */
+  multipliers?: Record<string, number>;
   packages?: any;
   version?: string;
   fetchedAt: number;
@@ -370,7 +372,7 @@ const PRICE_TTL_FALLBACK_MS = 5 * 60 * 1000; // use a short cache when the origi
  * Bumped whenever the shape we store or how we read it changes. Old credit-only caches
  * must not satisfy the USD catalog reader.
  */
-const PRICE_CACHE_VERSION = 6;
+const PRICE_CACHE_VERSION = 7;
 
 function readCachedPrices(): PriceTable | null {
   try {
@@ -406,19 +408,26 @@ export function featurePricing(force = false): Promise<PriceTable> {
       const catalog = d.prices ?? {};
       const usdPrices: Record<string, number> = {};
       const units: Record<string, string> = {};
+      const multipliers: Record<string, number> = {};
       for (const [feature, value] of Object.entries(catalog)) {
         const rawUsd = (value as any)?.usd ?? (value as any)?.usd_price ?? (value as any)?.usdPrice ?? (value as any)?.price_usd;
         const amount = typeof rawUsd === "string" && rawUsd.trim() ? Number(rawUsd) : rawUsd;
         const unit = typeof (value as any)?.unit === "string" ? (value as any).unit : undefined;
         if (unit) units[feature] = unit;
-        if (rawUsd !== null && rawUsd !== undefined && typeof amount === "number" && Number.isFinite(amount) && unit?.toLowerCase() !== "multiplier") usdPrices[feature] = amount;
+        if (unit?.toLowerCase() === "multiplier") {
+          const rawMult = (value as any)?.multiplier ?? (value as any)?.credits;
+          const mult = typeof rawMult === "string" && rawMult.trim() ? Number(rawMult) : rawMult;
+          if (typeof mult === "number" && Number.isFinite(mult) && mult > 0) multipliers[feature] = mult;
+        } else if (rawUsd !== null && rawUsd !== undefined && typeof amount === "number" && Number.isFinite(amount)) {
+          usdPrices[feature] = amount;
+        }
       }
       if (!Object.keys(usdPrices).length) {
         throw new Error(`Cheap.dev pricing catalog did not include numeric USD prices (got ${describe(env.ok ? d : raw)}).`);
       }
-      const table = { usdPrices, units, version: d.version, fetchedAt: Date.now(), expiresAt, raw };
+      const table = { usdPrices, units, multipliers, version: d.version, fetchedAt: Date.now(), expiresAt, raw };
       // Persist only the live USD amount and its denomination; never cache a credits table as estimate data.
-      try { localStorage.setItem(LS_PRICES, JSON.stringify({ v: PRICE_CACHE_VERSION, usdPrices, units, version: table.version, fetchedAt: table.fetchedAt, expiresAt })); } catch { /* quota */ }
+      try { localStorage.setItem(LS_PRICES, JSON.stringify({ v: PRICE_CACHE_VERSION, usdPrices, units, multipliers, version: table.version, fetchedAt: table.fetchedAt, expiresAt })); } catch { /* quota */ }
       return table;
     })().catch((e) => {
       priceCache = null;

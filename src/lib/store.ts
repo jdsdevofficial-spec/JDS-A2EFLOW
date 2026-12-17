@@ -6,7 +6,7 @@ import { exactModelName } from "./modelName";
 import { parsePrompts } from "./prompts";
 import { auth, setAuth } from "./api";
 import { clearHistoryCache } from "./historyCache";
-import { pushWorkflow as syncPush, CURRENT_KEY, lastCloudError, pullLibrary, deleteWorkflow, pullWorkflow } from "./sync";
+import { pushWorkflow as syncPush, pushSettings as syncPushSettings, syncClientGeneration, CURRENT_KEY, lastCloudError, pullLibrary, deleteWorkflow } from "./sync";
 import { isDemoRoute, isLockedNode } from "./demoMode";
 import { expandModelForParser as expandParserFanout } from "./batch";
 
@@ -18,6 +18,7 @@ export const uid = () =>
     : Math.random().toString(36).slice(2, 10);
 
 const LS_WF = "a2e-flow:workflow";
+const LS_WF_AT = "a2e-flow:workflow-at";
 const LS_SET = "a2e-flow:settings";
 const LS_LIB = "a2e-flow:library";
 const LS_SUBFLOWS = "a2e-flow:subworkflows";
@@ -1068,6 +1069,7 @@ export const useStore = create<State>((set, get) => ({
     // A completed load answers its own unsaved-work question.
     if (get().modal === "unsaved") set({ modal: null, pendingLoad: null });
     safeSnap = wfSnap(get());
+    lastPersistedSnap = persistedSnap(get().exportWf());
   },
   exportWf: () => {
     const s = get();
@@ -1149,6 +1151,84 @@ export const library = {
 
 export const loadSaved = () => readJSON<Workflow>(LS_WF);
 
+/** Timestamp (ms) of the last local content save, or 0 if none / pre-timestamp legacy copy. */
+export function localSavedAt(): number {
+  try {
+    if (typeof localStorage === "undefined") return 0;
+    const raw = Number(localStorage.getItem(LS_WF_AT) ?? 0);
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setLocalSavedAt(ts: number) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (Number.isFinite(ts) && ts > 0) localStorage.setItem(LS_WF_AT, String(Math.floor(ts)));
+    else localStorage.removeItem(LS_WF_AT);
+  } catch {
+    /* quota or blocked storage */
+  }
+}
+
+/** Snapshot of everything `exportWf()` actually persists (ignores selection/layout measurements/quoting ticks). */
+function persistedSnap(w: Workflow): string {
+  return JSON.stringify({
+    name: w.name,
+    nodes: w.nodes,
+    edges: w.edges,
+    results: w.results ?? {},
+    runs: w.runs ?? {},
+    runSnapshots: w.runSnapshots ?? [],
+  });
+}
+
+let lastPersistedSnap: string | null = null;
+let cloudBooting = false;
+let suppressSettingsPush = false;
+let settingsTimer: any;
+let activeCurrentClientGen = -1;
+let currentPushInFlight = false;
+let currentPushSeq = 0;
+let queuedCurrentWf: Workflow | null = null;
+
+/** Hold cloud writes while bootstrap resolves whether cloud or local is newer. */
+export function setCloudBooting(booting: boolean) {
+  cloudBooting = booting;
+}
+
+/** Apply settings fetched from Supabase without echoing an immediate write back. */
+export function applyCloudSettings(settings: Settings) {
+  suppressSettingsPush = true;
+  try {
+    useStore.getState().set({ settings });
+  } finally {
+    suppressSettingsPush = false;
+  }
+}
+
+/** Surface a bootstrap/auth failure in the save indicator instead of failing silently. */
+export function reportCloudIssue(reason: "offline" | "unconfigured" | "server", detail?: string) {
+  const suffix = detail ? ` (${detail})` : "";
+  setStatus({
+    ...status,
+    cloud: "failed",
+    cloudSyncing: false,
+    cloudMessage:
+      reason === "unconfigured"
+        ? `Cloud saves are not set up for this project yet — run supabase/schema.sql in Supabase (see docs/SUBSCRIPTION-SETUP.md).${suffix} Your local canvas is still saved in this browser.`
+        : `Cloud save failed${suffix} — your canvas is safe in this browser.`,
+  });
+}
+
+/** Re-attempt pushing the current canvas and settings (e.g. after reconnect or token refresh). */
+export function retryCloudSync() {
+  if (cloudBooting) return;
+  persistNow({ forceCloud: true });
+  void syncPushSettings?.(useStore.getState().settings as unknown as Record<string, unknown>);
+}
+
 /**
  * Content snapshot that answers "is my work safe?" — name + structure only (via the
  * export normalization), so selecting a node or a render landing never marks a
@@ -1192,6 +1272,7 @@ export interface SaveStatus {
    */
   cloud?: "saved" | "failed" | "off";
   cloudMessage?: string;
+  cloudSyncing?: boolean;
 }
 let status: SaveStatus = { ok: true, at: 0 };
 const statusListeners = new Set<() => void>();
@@ -1203,7 +1284,7 @@ export const subscribeSaveStatus = (fn: () => void): (() => void) => {
   };
 };
 function setStatus(next: SaveStatus) {
-  if (status.ok === next.ok && status.message === next.message && status.cloud === next.cloud && status.cloudMessage === next.cloudMessage) return;
+  if (status.ok === next.ok && status.message === next.message && status.cloud === next.cloud && status.cloudMessage === next.cloudMessage && status.cloudSyncing === next.cloudSyncing) return;
   status = next;
   statusListeners.forEach((fn) => fn());
 }
@@ -1217,11 +1298,11 @@ function setStatus(next: SaveStatus) {
  */
 function reportCloud(outcome: import("./sync").PushOutcome) {
   if (outcome.ok) {
-    setStatus({ ...status, cloud: "saved", cloudMessage: undefined });
+    setStatus({ ...status, cloud: "saved", cloudMessage: undefined, cloudSyncing: false });
     return;
   }
   if (outcome.reason === "signed-out") {
-    setStatus({ ...status, cloud: "off", cloudMessage: undefined });
+    setStatus({ ...status, cloud: "off", cloudMessage: undefined, cloudSyncing: false });
     return;
   }
   const detail = lastCloudError();
@@ -1229,6 +1310,7 @@ function reportCloud(outcome: import("./sync").PushOutcome) {
   setStatus({
     ...status,
     cloud: "failed",
+    cloudSyncing: false,
     cloudMessage:
       outcome.reason === "unconfigured"
         ? `Cloud saves are not set up for this project yet — run supabase/schema.sql in Supabase (see docs/SUBSCRIPTION-SETUP.md).${suffix} Your local canvas is still saved in this browser.`
@@ -1236,23 +1318,66 @@ function reportCloud(outcome: import("./sync").PushOutcome) {
   });
 }
 
-export function persistWorkflow() {
-  persistNow();
+function enqueueCurrentCloudPush(wf: Workflow) {
+  const gen = typeof syncClientGeneration === "function" ? syncClientGeneration() : 0;
+  if (gen !== activeCurrentClientGen) {
+    activeCurrentClientGen = gen;
+    currentPushInFlight = false;
+    queuedCurrentWf = null;
+  }
+  if (currentPushInFlight) {
+    // Coalesce overlapping edits into one trailing upsert so Postgres always receives last-write-wins order.
+    queuedCurrentWf = wf;
+    return;
+  }
+  currentPushInFlight = true;
+  const seq = ++currentPushSeq;
+  setStatus({ ...status, cloudSyncing: true });
+  void syncPush(CURRENT_KEY, wf)
+    .then((outcome) => {
+      if (gen === activeCurrentClientGen && seq === currentPushSeq) reportCloud(outcome);
+    })
+    .finally(() => {
+      if (gen !== activeCurrentClientGen) return;
+      currentPushInFlight = false;
+      if (queuedCurrentWf) {
+        const next = queuedCurrentWf;
+        queuedCurrentWf = null;
+        enqueueCurrentCloudPush(next);
+      } else if (status.cloudSyncing) {
+        setStatus({ ...status, cloudSyncing: false });
+      }
+    });
 }
 
-function persistNow() {
+export function persistWorkflow() {
+  persistNow({ forceCloud: true });
+}
+
+function persistNow(opts?: { fromDebounce?: boolean; forceCloud?: boolean }) {
+  if (timer) {
+    clearTimeout(timer);
+    timer = undefined;
+  }
   // No storage at all (SSR, tests) is not a save failure — only a browser that has
   // storage and refuses the write is.
   if (typeof localStorage === "undefined") return;
   const wf = useStore.getState().exportWf();
+  const snap = persistedSnap(wf);
+  // Skip ReactFlow layout measurements, selection changes, and transient quoting ticks
+  // so mounting/clicking never writes a starter template over saved local or cloud work.
+  if (opts?.fromDebounce && !opts?.forceCloud && snap === lastPersistedSnap) return;
+  const now = Date.now();
   try {
     localStorage.setItem(LS_WF, JSON.stringify(wf));
-    setStatus({ ...status, ok: true, at: Date.now() });
+    if (!opts?.forceCloud || snap !== lastPersistedSnap) localStorage.setItem(LS_WF_AT, String(now));
+    lastPersistedSnap = snap;
+    setStatus({ ...status, ok: true, at: now });
   } catch (e: any) {
     setStatus({
       ...status,
       ok: false,
-      at: Date.now(),
+      at: now,
       message:
         e?.name === "QuotaExceededError"
           ? "Not saved — browser storage is full. Delete old items in History or Library, or export the workflow to a file."
@@ -1260,30 +1385,46 @@ function persistNow() {
     });
   }
   // Mirror to the cloud when signed in — even if localStorage is full/blocked.
-  // Fire-and-forget: the local write above is what the UI reports on, so a
-  // network failure never reads as "not saved" — but the outcome is folded into
-  // the status so a failing account sync is visible instead of silent.
-  void syncPush(CURRENT_KEY, wf).then(reportCloud);
+  // Hold cloud pushes during bootstrap so initial mount cannot clobber a newer cloud copy.
+  if (cloudBooting) return;
+  enqueueCurrentCloudPush(wf);
 }
 
 let timer: any;
 useStore.subscribe((s, prev) => {
-  if (s.settings !== prev.settings) localStorage.setItem(LS_SET, JSON.stringify(s.settings));
+  if (s.settings !== prev.settings) {
+    try {
+      localStorage.setItem(LS_SET, JSON.stringify(s.settings));
+    } catch {
+      /* storage full or blocked — do not abort workflow autosave scheduling */
+    }
+    if (!suppressSettingsPush && !cloudBooting) {
+      clearTimeout(settingsTimer);
+      settingsTimer = setTimeout(() => {
+        void syncPushSettings?.(useStore.getState().settings as unknown as Record<string, unknown>);
+      }, 800);
+    }
+  }
   if (s.nodes === prev.nodes && s.edges === prev.edges && s.name === prev.name && s.runtime === prev.runtime && s.runSnapshots === prev.runSnapshots) return;
   clearTimeout(timer);
-  timer = setTimeout(persistNow, 600);
+  timer = setTimeout(() => persistNow({ fromDebounce: true }), 600);
 });
 
+/** Flush any debounced edit immediately on tab hide/close without firing redundant idle writes. */
+function flushPendingWorkflow() {
+  if (!timer) return;
+  persistNow({ fromDebounce: true });
+}
+
 /*
- * A closed tab never fires the debounce. These two events are the last chance to write, and
- * they cover the two commonest ways "my work was there a second ago" happens: closing the
- * tab after typing, and the OS suspending a backgrounded mobile tab and discarding it.
+ * A closed tab never fires the debounce. These events are the last chance to write pending edits
+ * before the browser closes or suspends the tab, without overwriting cloud state when nothing changed.
  */
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", persistNow);
-  window.addEventListener("beforeunload", persistNow);
+  window.addEventListener("pagehide", flushPendingWorkflow);
+  window.addEventListener("beforeunload", flushPendingWorkflow);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") persistNow();
+    if (document.visibilityState === "hidden") flushPendingWorkflow();
   });
 }
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background, BackgroundVariant, Controls, MiniMap, Panel, ReactFlow, SelectionMode, useReactFlow, useStoreApi, type Connection, type Edge, type OnNodeDrag,
 } from "@xyflow/react";
-import { DollarSign, Copy, ClipboardPaste, Frame, Hand, LayoutGrid, Magnet, Map as MapIcon, Maximize, MousePointer2, Play, Plus, StickyNote, Trash2, ChevronsUpDown, CopyPlus, Square, Scissors } from "lucide-react";
+import { DollarSign, Copy, ClipboardPaste, Frame, Grid3x3, Group, Hand, LayoutGrid, Magnet, Map as MapIcon, Maximize, Maximize2, MousePointer2, Play, Plus, StickyNote, Trash2, ChevronsUpDown, CopyPlus, Square, Scissors, Workflow } from "lucide-react";
 import type { FlowNode } from "../lib/types";
 import { MEDIA_COLORS, KIND_COLORS, canConnect, makeNode, outTypes, useStore } from "../lib/store";
 import { getDef } from "../lib/registry";
@@ -503,7 +503,8 @@ export function Canvas() {
             <IconBtn active={tool === "select"} onClick={() => S().set({ tool: "select" })} title="Select tool — drag to box-select (V)"><MousePointer2 size={15} /></IconBtn>
             <div className="mx-1 h-5 w-px bg-line" />
             <IconBtn onClick={() => rf.fitView({ padding: 0.2, duration: 400 })} title="Fit view (F)"><Maximize size={15} /></IconBtn>
-            <IconBtn onClick={() => S().autoLayout()} title="Auto-layout left → right"><LayoutGrid size={15} /></IconBtn>
+            <IconBtn onClick={() => S().autoLayout({ direction: "lr", scope: "all" })} title="Auto-layout left → right (wraps wide fan-out layers)"><Workflow size={15} /></IconBtn>
+            <IconBtn onClick={() => S().arrangeGrid()} title="Tidy grid (selection if 2+, otherwise all nodes)"><Grid3x3 size={15} /></IconBtn>
             <IconBtn active={allCollapsed} disabled={!collapsible.length} onClick={toggleAllCollapsed} title={allCollapsed ? "Expand all nodes" : "Collapse all nodes (keeps costs visible)"} aria-label={allCollapsed ? "Expand all nodes" : "Collapse all nodes"}><ChevronsUpDown size={15} /></IconBtn>
             <IconBtn active={settings.snap} onClick={() => S().setSettings({ snap: !settings.snap })} title="Snap to grid"><Magnet size={15} /></IconBtn>
             <IconBtn active={settings.minimap} onClick={() => S().setSettings({ minimap: !settings.minimap })} title="Minimap"><MapIcon size={15} /></IconBtn>
@@ -585,7 +586,9 @@ function ContextMenu({ menu, onClose }: { menu: Menu; onClose: () => void }) {
             <div className="my-1 h-px bg-line" />
             <MenuItem icon={<ClipboardPaste size={14} />} label="Paste" hint="Ctrl V" onClick={go(() => S().paste())} />
             <MenuItem icon={<MousePointer2 size={14} />} label="Select all" hint="Ctrl A" onClick={go(() => S().selectAll())} />
-            <MenuItem icon={<LayoutGrid size={14} />} label="Auto-layout" onClick={go(() => S().autoLayout())} />
+            <MenuItem icon={<Workflow size={14} />} label="Auto-layout left → right" onClick={go(() => S().autoLayout({ direction: "lr" }))} />
+            <MenuItem icon={<LayoutGrid size={14} />} label="Auto-layout top → bottom" onClick={go(() => S().autoLayout({ direction: "tb" }))} />
+            <MenuItem icon={<Grid3x3 size={14} />} label="Tidy grid" onClick={go(() => S().arrangeGrid())} />
             <MenuItem icon={<Maximize size={14} />} label="Fit view" hint="F" onClick={go(() => rf.fitView({ padding: 0.2, duration: 400 }))} />
           </>
         )}
@@ -596,6 +599,20 @@ function ContextMenu({ menu, onClose }: { menu: Menu; onClose: () => void }) {
               <>
                 {running ? <MenuItem icon={<Square size={14} />} label="Stop" onClick={go(() => stopNode(node.id))} /> : <MenuItem icon={<Play size={14} />} label="Run node" hint="Ctrl ↵" onClick={go(() => void runNode(node.id))} />}
                 {node.type === "model" && <MenuItem icon={<DollarSign size={14} />} label="Estimate in USD" onClick={go(() => void quoteNode(node.id))} />}
+                <div className="my-1 h-px bg-line" />
+              </>
+            )}
+            {node.type === "frame" && (
+              <>
+                <MenuItem icon={<Maximize2 size={14} />} label="Fit frame to contents" onClick={go(() => S().fitFrame(node.id))} />
+                <MenuItem icon={<Grid3x3 size={14} />} label="Tidy contents in grid" onClick={go(() => S().tidyFrame(node.id))} />
+                <div className="my-1 h-px bg-line" />
+              </>
+            )}
+            {node.type !== "frame" && S().nodes.filter((n) => n.selected && n.type !== "frame").length > 1 && (
+              <>
+                <MenuItem icon={<Grid3x3 size={14} />} label="Tidy selection in grid" onClick={go(() => S().arrangeGrid({ scope: "selection" }))} />
+                <MenuItem icon={<Group size={14} />} label="Group selection in frame" onClick={go(() => S().groupInFrame())} />
                 <div className="my-1 h-px bg-line" />
               </>
             )}

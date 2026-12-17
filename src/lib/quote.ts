@@ -119,7 +119,6 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
     } else if (
       def.endpoint === "/v1/klingVideo/start"
       && quoteBody.mode === "motion-control"
-      && !quoteBody.sound
       && typeof quoteBody.video_url === "string"
     ) {
       const probed = await cachedProbeDuration(quoteBody.video_url);
@@ -229,8 +228,6 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
           ? "Seedance 2.5 Edit uses automatic duration (-1), so output length is unknown before running; only the completed task's reported charge can be shown."
         : def.endpoint === "/v1/seedance2Video/start" && Array.isArray(body?.video_urls) && body.video_urls.length > 0
           ? "Seedance 2.x with reference videos bills input + output seconds; could not read every reference video's metadata in this browser, so only the completed task's reported charge can be shown."
-        : def.endpoint === "/v1/klingVideo/start" && body?.mode === "motion-control" && body?.sound
-          ? "Cheap.dev publishes no USD catalog rate for Kling motion-control with sound enabled; only the completed task's reported charge can be shown."
         : def.endpoint === "/v1/klingVideo/start" && body?.mode === "motion-control"
           ? "Kling motion-control bills the measured input video length (rounded up with a 0.3s tolerance); could not read the source video metadata in this browser, so only the completed task's reported charge can be shown."
         : def.endpoint === "/v1/userWan30/start" && body?.parameters?.duration === -1

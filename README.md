@@ -44,7 +44,7 @@ A2E Flow reads Cheap.dev’s live USD pricing catalog to estimate supported requ
 
 ```bash
 git clone https://github.com/jdsdevofficial-spec/JDS-A2EFLOW.git
-cd A2E-FLOW
+cd JDS-A2EFLOW
 npm install
 npm run dev
 ```

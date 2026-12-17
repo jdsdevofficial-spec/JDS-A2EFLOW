@@ -28,7 +28,7 @@ const note = (x: number, y: number, text: string, w = 280, h = 170): FlowNode =>
 const link = (s: FlowNode, t: FlowNode, handle: string): Edge => ({ id: `e-${uid()}`, source: s.id, sourceHandle: "out", target: t.id, targetHandle: handle });
 const preview = (x: number, y: number) => makeNode("preview", { x, y });
 
-export interface Template { id: string; name: string; desc: string; tags: string[]; build: () => Workflow }
+export interface Template { id: string; name: string; desc: string; tags: string[]; category?: string; build: () => Workflow }
 
 /**
  * The canvas a first-time visitor lands on.
@@ -160,5 +160,115 @@ export const TEMPLATES: Template[] = [
       };
     },
   },
-  { id: "blank", name: "Blank canvas", tags: [], desc: "Start from scratch.", build: () => ({ name: "Untitled workflow", nodes: [], edges: [] }) },
+  {
+    id: "vertical-short-drama",
+    name: "9:16 Short drama · cast lock → 3 shots",
+    category: "Short drama",
+    tags: ["9:16", "Entity lock", "Seedance", "Storyboard"],
+    desc: "Lock a character profile once, render a 9:16 hero keyframe, fan out into three sequential dramatic shots wrapped inside an Episode frame ready for Storyboard & SRT export.",
+    build: () => {
+      const cast = makeNode("character", { x: 0, y: 0 });
+      cast.data.title = "Lead · Kenji";
+      cast.data.entityRole = "character";
+      cast.data.locked = true;
+      cast.data.description = "Late-20s detective in a soaked charcoal trench coat, sharp jawline, calm tired eyes, warm streetlight rim lighting. Keep face and wardrobe consistent.";
+      const s1 = prompt(0, 380, "Shot 1 (hook, 0-5s): Close-up under heavy rain, neon sign reflecting in his eyes as he glances down at a cracked phone screen.", "Shot 1 prompt");
+      const s2 = prompt(0, 560, "Shot 2 (reveal, 5-10s): Medium shot turning sharply down the narrow Tokyo alley, steam rising from vents.", "Shot 2 prompt");
+      const s3 = prompt(0, 740, "Shot 3 (cliffhanger, 10-15s): Extreme close-up stepping into shadow as headlights flare behind him.", "Shot 3 prompt");
+      const kf = model("nano-banana", 440, 20, { model: "nano-banana-pro", aspect_ratio: "9:16" });
+      const v1 = model("seedance-2.5", 880, 0, { mode: "image-to-video", duration: 5, aspect_ratio: "9:16", resolution: "720p" });
+      const v2 = model("wan-2.6", 880, 320, { duration: 5, resolution: "720p" });
+      const v3 = model("a2e-video", 880, 640, { model_version: "a2e-v2-flash", gmode: "image-to-video", video_time: 5 });
+      const frame = makeNode("frame", { x: 840, y: -56 });
+      frame.width = 430;
+      frame.height = 1020;
+      frame.data = { title: "Episode 1 · 3-Shot Cut", color: "#8b5cf6" };
+      return {
+        name: "9:16 Short drama",
+        nodes: [frame, cast, s1, s2, s3, kf, v1, v2, v3],
+        edges: [
+          link(cast, s1, "in"), link(cast, kf, "images"), link(s1, kf, "prompt"),
+          link(kf, v1, "image"), link(s1, v1, "prompt"),
+          link(kf, v2, "image"), link(s2, v2, "prompt"),
+          link(kf, v3, "image"), link(s3, v3, "prompt"),
+        ],
+      };
+    },
+  },
+  {
+    id: "ugc-product-ad",
+    name: "UGC product ad · 3-hook A/B test",
+    category: "UGC ad",
+    tags: ["9:16", "A/B hooks", "Talking Photo", "TTS"],
+    desc: "Generate three scroll-stopping hook variations from one product portrait + script into A2E Video and Talking Photo so you can compare cost and performance side by side.",
+    build: () => {
+      const product = media(0, 0, "image", "Product / creator photo");
+      const h1 = prompt(0, 300, "Stop scrolling — this 10-second morning ritual saved my entire week.", "Hook A · Urgency");
+      const h2 = prompt(0, 480, "POV: you finally stopped buying the overpriced version.", "Hook B · POV");
+      const h3 = prompt(0, 660, "I tested all three viral dupes so you don't have to.", "Hook C · Proof");
+      const tts = model("tts", 420, 260, { country: "en", region: "US" });
+      const tp = model("talking-photo", 840, 120, { product_version: "v1" });
+      const vA = model("a2e-video", 840, 420, { model_version: "a2e-v2-flash", gmode: "image-to-video", video_time: 5 });
+      const vB = model("a2e-video", 840, 720, { model_version: "a2e-v2", gmode: "image-to-video", video_time: 5 });
+      const frame = makeNode("frame", { x: 800, y: 60 });
+      frame.width = 430;
+      frame.height = 980;
+      frame.data = { title: "Hook Variants (A/B)", color: "#10b981" };
+      return {
+        name: "UGC product ad · A/B hooks",
+        nodes: [frame, product, h1, h2, h3, tts, tp, vA, vB],
+        edges: [
+          link(h1, tts, "prompt"), link(tts, tp, "audio"), link(product, tp, "image"),
+          link(product, vA, "image"), link(h2, vA, "prompt"),
+          link(product, vB, "image"), link(h3, vB, "prompt"),
+        ],
+      };
+    },
+  },
+  {
+    id: "motion-comic-panels",
+    name: "Motion comic · panel sheet → animated cuts",
+    category: "Motion comic",
+    tags: ["Anime", "GPT Image", "Wan 2.6", "Kling 3.0"],
+    desc: "Draft crisp stylized comic panels cheaply with GPT Image, then animate hero vs filler panels using different cost tiers.",
+    build: () => {
+      const style = prompt(0, 0, "Dynamic ink-lined shonen manga panel, dramatic halftone shadows, crisp cyan rim lighting, clean composition.", "Style & Panel 1");
+      const action = prompt(0, 260, "Fast camera whip-pan as sparks burst across the panel, hair and coat whipping dynamically.", "Hero motion");
+      const p1 = model("gpt-image", 420, -20, { model: "gpt-image-2.6-flare", aspect_ratio: "9:16" });
+      const draft = model("a2e-video", 860, -20, { model_version: "a2e-v2-flash", gmode: "image-to-video", video_time: 5 });
+      const hero = model("kling-3.0", 860, 320, { mode: "image-to-video", duration: 5 });
+      const pv1 = preview(1300, -20);
+      const pv2 = preview(1300, 320);
+      return {
+        name: "Motion comic · hybrid tiers",
+        nodes: [style, action, p1, draft, hero, pv1, pv2],
+        edges: [link(style, p1, "prompt"), link(p1, draft, "image"), link(action, draft, "prompt"), link(p1, hero, "image"), link(action, hero, "prompt"), link(draft, pv1, "in"), link(hero, pv2, "in")],
+      };
+    },
+  },
+  {
+    id: "multilang-dub-fanout",
+    name: "Global dub fan-out · EN / JA / ES",
+    category: "Localization",
+    tags: ["TTS", "EN", "JA", "ES"],
+    desc: "Take one hero script and synthesize localized voice tracks for English, Japanese, and Spanish simultaneously inside one group frame.",
+    build: () => {
+      const en = prompt(0, 0, "Welcome back! Everything changes in episode two.", "EN script");
+      const ja = prompt(0, 240, "おかえりなさい！第2話ですべてが変わります。", "JA script");
+      const es = prompt(0, 480, "¡Bienvenido de nuevo! Todo cambia en el episodio dos.", "ES script");
+      const ttsEn = model("tts", 420, 0, { country: "en", region: "US" });
+      const ttsJa = model("tts", 420, 240, { country: "ja", region: "JP" });
+      const ttsEs = model("tts", 420, 480, { country: "es", region: "MX" });
+      const frame = makeNode("frame", { x: 380, y: -56 });
+      frame.width = 430;
+      frame.height = 820;
+      frame.data = { title: "Localized Voices (EN / JA / ES)", color: "#38bdf8" };
+      return {
+        name: "Global dub fan-out",
+        nodes: [frame, en, ja, es, ttsEn, ttsJa, ttsEs],
+        edges: [link(en, ttsEn, "prompt"), link(ja, ttsJa, "prompt"), link(es, ttsEs, "prompt")],
+      };
+    },
+  },
+  { id: "blank", name: "Blank canvas", category: "Starter", tags: [], desc: "Start from scratch.", build: () => ({ name: "Untitled workflow", nodes: [], edges: [] }) },
 ];

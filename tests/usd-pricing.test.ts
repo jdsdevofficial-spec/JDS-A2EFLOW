@@ -81,7 +81,7 @@ describe("live USD catalog estimates", () => {
     expect(result?.totalUsd).toBeCloseTo(0.7);
     expect(estimateFromUsdCatalog(prices, units, { id: "kling-3.0", endpoint: "/v1/klingVideo/start" }, {
       version: "3.0", mode: "motion-control", quality_mode: "pro", duration: 5, sound: true,
-    })).toBeNull();
+    })?.totalUsd).toBeCloseTo(0.7);
   });
 
   it("restricts Wan 2.6 to 720p/1080p and prices Wan 2.6 Flash with the audio multiplier", async () => {
@@ -410,6 +410,7 @@ describe("live USD catalog estimates", () => {
       kling30_motion_control_std_per_second: 0.11,
       kling30_motion_control_pro_per_second: 0.14,
       kling26_motion_control_std_per_second: 0.1,
+      kling26_motion_control_pro_per_second: 0.14,
     };
     const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_second"]));
     const m3 = { id: "kling-3.0", endpoint: "/v1/klingVideo/start" };
@@ -432,9 +433,17 @@ describe("live USD catalog estimates", () => {
     expect(estimateFromUsdCatalog(prices, units, m3, {
       version: "3.0", mode: "motion-control", quality_mode: "4k", video_url: "https://example.test/m.mp4",
     }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 5 })).toBeNull();
+    // Live runs confirm sound: true bills the same motion-control rate (no surcharge):
+    // Kling 2.6 Pro sound ON (5s) = $0.70, Kling 3.0 Standard sound ON (5s) = $0.55.
+    expect(estimateFromUsdCatalog(prices, units, m26, {
+      version: "2.6", mode: "motion-control", quality_mode: "pro", sound: true, video_url: "https://example.test/m.mp4",
+    }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 5 })?.totalUsd).toBeCloseTo(0.7);
+    expect(estimateFromUsdCatalog(prices, units, m3, {
+      version: "3.0", mode: "motion-control", quality_mode: "std", sound: true, video_url: "https://example.test/m.mp4",
+    }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 5 })?.totalUsd).toBeCloseTo(0.55);
     expect(estimateFromUsdCatalog(prices, units, m3, {
       version: "3.0", mode: "motion-control", quality_mode: "pro", sound: true, video_url: "https://example.test/m.mp4",
-    }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 5 })).toBeNull();
+    }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 5 })?.totalUsd).toBeCloseTo(0.7);
   });
 
   it("prices Wan 2.6 Reference and Wan 2.7 Reference video inputs when metadata is measured with 5s input cap", () => {

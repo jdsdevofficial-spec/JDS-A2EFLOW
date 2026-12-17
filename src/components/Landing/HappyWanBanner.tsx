@@ -10,6 +10,9 @@ import { useEffect, useState, type ComponentType } from "react";
 import { Sparkles } from "lucide-react";
 import { useStore } from "../../lib/store";
 
+/** Session-scoped flag so the landing modal opens once per tab/session. */
+export const HAPPYWAN_LANDING_SESSION_KEY = "a2e-flow:landing-happywan-seen";
+
 const MARQUEE = [
   "HappyWan just dropped — watch the 15-second 1080P actual HappyWan model output",
   "Five modes · 2–45 seconds · native audio",
@@ -19,6 +22,19 @@ const MARQUEE = [
 export function HappyWanBanner() {
   const modal = useStore((s) => s.modal);
   const [Showcase, setShowcase] = useState<ComponentType | null>(null);
+
+  // Auto-open once per browser tab/session when `/` loads (separate from the
+  // editor's localStorage flag so landing and canvas behave independently).
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem(HAPPYWAN_LANDING_SESSION_KEY)) return;
+      if (useStore.getState().modal) return;
+      window.sessionStorage.setItem(HAPPYWAN_LANDING_SESSION_KEY, "1");
+    } catch {
+      return;
+    }
+    useStore.getState().set({ modal: "happywan" });
+  }, []);
 
   useEffect(() => {
     if (modal !== "happywan") return;

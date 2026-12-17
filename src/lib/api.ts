@@ -374,7 +374,7 @@ const PRICE_TTL_FALLBACK_MS = 5 * 60 * 1000; // use a short cache when the origi
  */
 const PRICE_CACHE_VERSION = 7;
 
-function readCachedPrices(): PriceTable | null {
+export function readCachedPrices(): PriceTable | null {
   try {
     const raw = JSON.parse(localStorage.getItem(LS_PRICES) || "null");
     if (!raw?.usdPrices || !raw?.units || !raw?.fetchedAt) return null;

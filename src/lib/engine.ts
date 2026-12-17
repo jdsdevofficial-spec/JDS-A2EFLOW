@@ -8,12 +8,37 @@ import { buildRequest, outputsOf } from "./build";
 import { viability } from "./dormant";
 import { persistWorkflow } from "./store";
 import { pool, RUN_SLOTS } from "./quote";
-import type { Media, ModelDef, Result, WorkflowRunSnapshot } from "./types";
+import type { Media, ModelDef, NodeTake, Params, Result, WorkflowRunSnapshot } from "./types";
 import { rv } from "./registry/helpers";
 import { playSound } from "./sound";
 import { submitHappyWan } from "./happyWanStart";
 import { formatUsd, gatewayCoinsToUsd } from "./usdPricing";
 import { exactModelName } from "./modelName";
+
+const MAX_TAKES_PER_NODE = 20;
+
+function recordTake(id: string, def: ModelDef, params: Params, results: Result[], coins?: number, startedAt?: number, finishedAt = Date.now()) {
+  const prev = st().runtime[id];
+  const take: NodeTake = {
+    id: uid(),
+    createdAt: finishedAt,
+    modelId: def.id,
+    modelName: def.name,
+    params: structuredClone(params),
+    results,
+    quoteUsd: prev?.quote ?? undefined,
+    coins,
+    durationMs: startedAt ? Math.max(0, finishedAt - startedAt) : undefined,
+  };
+  const existing = prev?.takes ?? [];
+  const next = [...existing, take];
+  while (next.length > MAX_TAKES_PER_NODE) {
+    const dropIdx = next.findIndex((t) => !t.starred && t.id !== take.id);
+    if (dropIdx === -1) next.shift();
+    else next.splice(dropIdx, 1);
+  }
+  return { takes: next, activeTakeId: take.id };
+}
 
 /**
  * Execution only: submit, poll, extract results, join, stop. Request building lives in
@@ -378,7 +403,10 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
         assetId: result.assetId ?? uid(),
         lineage: { runId: ctx.runId, nodeId: id, parentAssetIds },
       }));
-      st().setRuntime(id, { status: "done", results, coins, finishedAt: Date.now(), message: undefined, error: undefined });
+      const finishedAt = Date.now();
+      const takeParams = normalizeParams(def, st().nodes.find((n) => n.id === id)?.data.params);
+      const takePatch = recordTake(id, def, takeParams, results, coins, st().runtime[id]?.startedAt, finishedAt);
+      st().setRuntime(id, { status: "done", results, coins, finishedAt, message: undefined, error: undefined, ...takePatch });
       notify("done");
       st().addLog(title, "ok", `Done · ${results.length} output${results.length > 1 ? "s" : ""}${coins != null ? ` · charged ${formatUsd(gatewayCoinsToUsd(coins))}` : ""}`);
       return true;
@@ -474,7 +502,10 @@ export async function resumeRun(id: string) {
     if (failures.length) S.addLog(title, "err", `${failures.length} of ${rt.taskIds.length} outputs failed: ${failures.join("; ")}`);
     if (!results.length) throw new Error(failures.length ? `All ${rt.taskIds.length} tasks failed — ${failures[0]}` : "Task finished but no output URL was found in the response.");
     const coins = datas.reduce((a, d) => a + (typeof d?.coins === "number" ? d.coins : 0), 0) || undefined;
-    S.setRuntime(id, { status: "done", results, coins, finishedAt: Date.now(), message: undefined, error: undefined });
+    const finishedAt = Date.now();
+    const nodeParams = normalizeParams(def, S.nodes.find((n) => n.id === id)?.data.params);
+    const takePatch = recordTake(id, def, nodeParams, results, coins, S.runtime[id]?.startedAt, finishedAt);
+    S.setRuntime(id, { status: "done", results, coins, finishedAt, message: undefined, error: undefined, ...takePatch });
     S.addLog(title, "ok", `Recovered · ${results.length} output${results.length > 1 ? "s" : ""}${coins != null ? ` · charged ${formatUsd(gatewayCoinsToUsd(coins))}` : ""}`);
     return true;
   } catch (e: any) {

@@ -97,6 +97,86 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
         quoteBody = { ...quoteBody, input_video_seconds: round2(probed) };
         estimateOpts = { inputVideoSecondsMeasured: true };
       }
+    } else if (
+      def.endpoint === "/v1/seedance2Video/start"
+      && !quoteBody.audio_urls?.length
+      && Array.isArray(quoteBody.video_urls)
+      && quoteBody.video_urls.length > 0
+      && Number(quoteBody.duration) > 0
+    ) {
+      const videoUrls: string[] = quoteBody.video_urls.filter((u: any): u is string => typeof u === "string");
+      if (videoUrls.length === quoteBody.video_urls.length) {
+        const uniqueUrls = [...new Set(videoUrls)];
+        const measuredEntries = await Promise.all(uniqueUrls.map(async (url) => [url, await cachedProbeDuration(url)] as const));
+        if (isStale()) return;
+        const measured = new Map<string, number>(measuredEntries);
+        if (videoUrls.every((url) => (measured.get(url) ?? 0) > 0)) {
+          const totalInput = videoUrls.reduce((sum, url) => sum + measured.get(url)!, 0);
+          quoteBody = { ...quoteBody, input_video_duration: round2(totalInput) };
+          estimateOpts = { inputVideoSecondsMeasured: true };
+        }
+      }
+    } else if (
+      def.endpoint === "/v1/klingVideo/start"
+      && quoteBody.mode === "motion-control"
+      && !quoteBody.sound
+      && typeof quoteBody.video_url === "string"
+    ) {
+      const probed = await cachedProbeDuration(quoteBody.video_url);
+      if (isStale()) return;
+      if (probed > 0) {
+        estimateOpts = { inputVideoSecondsMeasured: true, inputVideoSeconds: round2(probed) };
+      }
+    } else if (
+      def.endpoint === "/v1/userWan26R2V/start"
+      && Array.isArray(quoteBody.reference_urls)
+      && Array.isArray(quoteBody.reference_durations)
+      && quoteBody.reference_urls.length === quoteBody.reference_durations.length
+    ) {
+      const refUrls: string[] = quoteBody.reference_urls;
+      const refDurs: any[] = quoteBody.reference_durations;
+      const videoUrls = refUrls.filter((u, idx) => typeof u === "string" && Number(refDurs[idx]) !== 0);
+      if (videoUrls.length > 0) {
+        const uniqueUrls = [...new Set(videoUrls)];
+        const measuredEntries = await Promise.all(uniqueUrls.map(async (url) => [url, await cachedProbeDuration(url)] as const));
+        if (isStale()) return;
+        const measured = new Map<string, number>(measuredEntries);
+        if (videoUrls.every((url) => (measured.get(url) ?? 0) > 0)) {
+          const cap = Math.floor((5 / refUrls.length) * 100) / 100;
+          const probedDurs = refDurs.map((d, idx) => (
+            Number(d) === 0 ? 0 : Math.min(cap, Math.max(1, Math.round(measured.get(refUrls[idx])!)))
+          ));
+          quoteBody = { ...quoteBody, reference_durations: probedDurs };
+          estimateOpts = { inputVideoSecondsMeasured: true };
+        }
+      }
+    } else if (
+      def.endpoint === "/v1/userWan25/start"
+      && quoteBody.model === "wan2.7-i2v"
+      && quoteBody.task_type === "reference_image"
+      && Array.isArray(quoteBody.reference_media)
+    ) {
+      const refMedia: any[] = quoteBody.reference_media;
+      const refVideoUrls: string[] = refMedia
+        .filter((item: any) => item?.type === "reference_video" && typeof item.url === "string")
+        .map((item: any) => item.url as string);
+      if (refVideoUrls.length > 0 && refMedia.every((item: any) => item?.type === "reference_image" || item?.type === "reference_video")) {
+        const uniqueUrls = [...new Set(refVideoUrls)];
+        const measuredEntries = await Promise.all(uniqueUrls.map(async (url) => [url, await cachedProbeDuration(url)] as const));
+        if (isStale()) return;
+        const measured = new Map<string, number>(measuredEntries);
+        if (refVideoUrls.every((url) => (measured.get(url) ?? 0) > 0)) {
+          quoteBody = {
+            ...quoteBody,
+            reference_media: refMedia.map((item: any) => (
+              item?.type === "reference_video" && typeof item.url === "string"
+                ? { ...item, duration: round2(measured.get(item.url)!) }
+                : item
+            )),
+          };
+          estimateOpts = { inputVideoSecondsMeasured: true };
+        }
+      }
     }
 
     const table = await featurePricing();
@@ -114,16 +194,26 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
     if (!estimate) {
       const reason = def.endpoint === "/v1/userGrokImage/start"
         ? "No USD catalog price or billing unit is published for Grok Imagine Image; only the completed task's reported charge can be shown."
+        : def.endpoint === "/v1/seedance2Video/start" && body?.audio_urls?.length
+          ? "Seedance 2.x with reference audio has no separate USD catalog rate; remove reference audio for live estimates, or check the completed task's reported charge."
+        : def.endpoint === "/v1/seedance2Video/start" && body?.omni_reference_task_type === "edit"
+          ? "Seedance 2.5 Edit uses automatic duration (-1), so output length is unknown before running; only the completed task's reported charge can be shown."
+        : def.endpoint === "/v1/seedance2Video/start" && Array.isArray(body?.video_urls) && body.video_urls.length > 0
+          ? "Seedance 2.x with reference videos bills input + output seconds; could not read every reference video's metadata in this browser, so only the completed task's reported charge can be shown."
+        : def.endpoint === "/v1/klingVideo/start" && body?.mode === "motion-control" && body?.sound
+          ? "Cheap.dev publishes no USD catalog rate for Kling motion-control with sound enabled; only the completed task's reported charge can be shown."
+        : def.endpoint === "/v1/klingVideo/start" && body?.mode === "motion-control"
+          ? "Kling motion-control bills the measured input video length (rounded up with a 0.3s tolerance); could not read the source video metadata in this browser, so only the completed task's reported charge can be shown."
         : def.endpoint === "/v1/userWan30/start" && body?.parameters?.duration === -1
           ? "Wan 3.0 Intelligent duration (-1) chooses the output length during generation, so cost cannot be estimated before running; only the completed task's reported charge can be shown."
         : def.endpoint === "/v1/userWan30/start" && Array.isArray(body?.input?.media) && body.input.media.some((item: any) => item?.type === "reference_video")
-          ? "Wan 3.0 with reference videos bills input-video duration plus output duration; only the completed task's reported charge can be shown."
+          ? "Wan 3.0 with reference videos accounts for billable input-video time (up to 15s total, 30s input+output), but Cheap.dev does not publish the exact input-second cap/formula for Wan 3.0; image/audio-only references show live estimates."
         : def.endpoint === "/v1/userWan25/start" && body?.model === "wan2.7-i2v" && body?.task_type === "reference_image" && Array.isArray(body?.reference_media) && body.reference_media.some((item: any) => item?.type === "reference_video")
-          ? "Wan 2.7 Reference with video inputs bills input-video duration plus output duration; image-only references show live estimates."
+          ? "Wan 2.7 Reference with video inputs bills input-video duration (5s cap) plus output duration; could not read every reference video's metadata in this browser."
         : def.endpoint === "/v1/userWan25/start" && body?.model === "wan2.7-i2v" && !["text_to_video", "first_frame", "first_last_frame", "video_extend"].includes(body?.task_type)
           ? `Cheap.dev publishes no separate USD catalog rate for Wan 2.7 ${String(body?.task_type ?? "this").replace(/_/g, " ")} mode (only text to video, first frame, first + last frame, image-only reference, and extend video at 720p/1080p are priced live); only the completed task's reported charge can be shown.`
         : def.endpoint === "/v1/userWan26R2V/start" && Array.isArray(body?.reference_durations) && body.reference_durations.some((d: any) => Number(d) !== 0)
-          ? "Wan 2.6 Reference with video inputs bills input-video duration plus output duration; image-only references show live estimates."
+          ? "Wan 2.6 Reference with video inputs bills capped input-video duration (5s cap) plus output duration; could not read every reference video's metadata in this browser."
         : def.endpoint === "/v1/happyWanVideo/start" && body?.parameters?.reference_task_type === "edit"
           ? "HappyWan Video edit bills 2× the server-measured input video duration (input + output at the resolution rate); could not read the source video metadata in this browser, so only the completed task's reported charge can be shown."
         : def.endpoint === "/v1/happyWanVideo/start" && body?.parameters?.reference_task_type === "extend"

@@ -287,7 +287,7 @@ describe("live USD catalog estimates", () => {
     expect(result).toMatchObject({ key: "image2video_base", unitCount: 5, totalUsd: 0.1 });
   });
 
-  it("prices A2E v2 text-to-video and Flash from their documented per-second rows", () => {
+  it("prices A2E v2 and Flash text-to-video and reference-to-video from their documented per-second rows", () => {
     const prices = { image2video_base: 0.02, image2video_v2_base: 0.03 };
     const units = { image2video_base: "per_second", image2video_v2_base: "per_second" };
     const model = { id: "a2e-video", endpoint: "/v1/userImage2Video/start" };
@@ -297,6 +297,22 @@ describe("live USD catalog estimates", () => {
     expect(estimateFromUsdCatalog(prices, units, model, {
       model_version: "a2e-v2-flash", generation_mode: "text-to-video", video_time: 5,
     })).toMatchObject({ key: "image2video_base", unitCount: 5, totalUsd: 0.1 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_version: "a2e-v2", generation_mode: "reference-to-video", video_time: 5, number_of_images: 1,
+      generation_params: { aspect_ratio: "16:9", reference_assets: [{ asset_id: "video_1", type: "video", url: "https://example.test/ref.mp4" }] },
+    })).toMatchObject({ key: "image2video_v2_base", unitCount: 5, totalUsd: 0.15 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_version: "a2e-v2-flash", generation_mode: "reference-to-video", video_time: 5, number_of_images: 1,
+      generation_params: { aspect_ratio: "16:9", reference_assets: [{ asset_id: "image_1", type: "image", url: "https://example.test/ref.png" }] },
+    })).toMatchObject({ key: "image2video_base", unitCount: 5, totalUsd: 0.1 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_version: "a2e", generation_mode: "reference-to-video", video_time: 5,
+      generation_params: { aspect_ratio: "16:9", reference_assets: [{ asset_id: "video_1", type: "video", url: "https://example.test/ref.mp4" }] },
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model_version: "a2e-v2", generation_mode: "reference-to-video", video_time: 5,
+      generation_params: { aspect_ratio: "16:9", reference_assets: [] },
+    })).toBeNull();
   });
 
   it("does not estimate A2E operations whose composite charges are absent from the USD rows", () => {
@@ -330,6 +346,127 @@ describe("live USD catalog estimates", () => {
     expect(estimateFromUsdCatalog(prices, units, model, {
       model_version: "standard", resolution: "480p", duration: 5, generate_audio: false,
     })?.totalUsd).toBeCloseTo(0.45);
+  });
+
+  it("prices Seedance 2.0, 2.5, and 2.5 Flash with probed video refs and keeps audio refs/edit unpriced", () => {
+    const prices = {
+      seedance2_video_mini_480p_per_sec_video: 0.04,
+      seedance2_video_std_720p_per_sec_video: 0.18,
+      seedance2_video_fast_720p_per_sec_video: 0.13,
+      seedance25_video_720p_per_sec_video: 0.2,
+      seedance25_flash_video_720p_per_sec_video: 0.13,
+    };
+    const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_second"]));
+    const m = { id: "seedance-2.5", endpoint: "/v1/seedance2Video/start" };
+
+    // Unmeasured video_urls stays fail-closed.
+    expect(estimateFromUsdCatalog(prices, units, m, {
+      model_version: "standard", resolution: "720p", duration: 5, video_urls: ["https://example.test/v.mp4"],
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, m, {
+      model_version: "standard", resolution: "720p", duration: 5, video_urls: ["https://example.test/v.mp4"], input_video_duration: 5,
+    })).toBeNull();
+
+    // Seedance 2.0: input + output directly (no 2/3 floor documented for 2.0).
+    const s20 = estimateFromUsdCatalog(prices, units, m, {
+      model_version: "standard", resolution: "720p", duration: 5, video_urls: ["https://example.test/v.mp4"], input_video_duration: 5,
+    }, undefined, { inputVideoSecondsMeasured: true });
+    expect(s20).toMatchObject({
+      key: "seedance2_video_std_720p_per_sec_video", unitCount: 10, basisNote: "5s in + 5s out, est. metadata",
+    });
+    expect(s20?.totalUsd).toBeCloseTo(1.8);
+    expect(estimateFromUsdCatalog(prices, units, m, {
+      model_version: "standard", resolution: "720p", duration: 5, video_urls: ["https://example.test/v.mp4"], input_video_duration: 2,
+    }, undefined, { inputVideoSecondsMeasured: true })?.totalUsd).toBeCloseTo(1.26);
+
+    // Seedance 2.5 & 2.5 Flash: input billed as max(input, ceil(2/3 * output)) + output.
+    const s25Short = estimateFromUsdCatalog(prices, units, m, {
+      model_version: "2.5", resolution: "720p", duration: 5, video_urls: ["https://example.test/v.mp4"], input_video_duration: 2,
+    }, undefined, { inputVideoSecondsMeasured: true });
+    expect(s25Short).toMatchObject({
+      key: "seedance25_video_720p_per_sec_video", unitCount: 9, basisNote: "2s in → 4s min + 5s out, est. metadata",
+    });
+    expect(s25Short?.totalUsd).toBeCloseTo(1.8);
+    expect(estimateFromUsdCatalog(prices, units, m, {
+      model_version: "2.5", resolution: "720p", duration: 6, video_urls: ["https://example.test/v.mp4"], input_video_duration: 4,
+    }, undefined, { inputVideoSecondsMeasured: true })).toMatchObject({
+      key: "seedance25_video_720p_per_sec_video", unitCount: 10, totalUsd: 2,
+    });
+    expect(estimateFromUsdCatalog(prices, units, m, {
+      model_version: "2.5-flash", resolution: "720p", duration: 5, video_urls: ["https://example.test/v.mp4"], input_video_duration: 5,
+    }, undefined, { inputVideoSecondsMeasured: true })?.totalUsd).toBeCloseTo(1.3);
+
+    // Audio references and Seedance 2.5 edit (duration: -1) stay fail-closed.
+    expect(estimateFromUsdCatalog(prices, units, m, {
+      model_version: "2.5", resolution: "720p", duration: 5, video_urls: ["https://example.test/v.mp4"], audio_urls: ["https://example.test/a.mp3"], input_video_duration: 5,
+    }, undefined, { inputVideoSecondsMeasured: true })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, m, {
+      model_version: "2.5", omni_reference_task_type: "edit", resolution: "720p", duration: -1, video_urls: ["https://example.test/v.mp4"], input_video_duration: 5,
+    }, undefined, { inputVideoSecondsMeasured: true })).toBeNull();
+  });
+
+  it("prices Kling 2.6 and 3.0 motion-control from probed input duration with 0.3s tolerance", () => {
+    const prices = {
+      kling30_motion_control_std_per_second: 0.11,
+      kling30_motion_control_pro_per_second: 0.14,
+      kling26_motion_control_std_per_second: 0.1,
+    };
+    const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_second"]));
+    const m3 = { id: "kling-3.0", endpoint: "/v1/klingVideo/start" };
+    const m26 = { id: "kling-2.6", endpoint: "/v1/klingVideo/start" };
+
+    expect(estimateFromUsdCatalog(prices, units, m3, {
+      version: "3.0", mode: "motion-control", quality_mode: "std", video_url: "https://example.test/m.mp4",
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, m3, {
+      version: "3.0", mode: "motion-control", quality_mode: "std", video_url: "https://example.test/m.mp4",
+    }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 5.3 })).toMatchObject({
+      key: "kling30_motion_control_std_per_second", unitCount: 5, basisNote: "input 5.3s → 5s billed, est. metadata",
+    });
+    expect(estimateFromUsdCatalog(prices, units, m3, {
+      version: "3.0", mode: "motion-control", quality_mode: "pro", video_url: "https://example.test/m.mp4",
+    }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 5.31 })?.totalUsd).toBeCloseTo(0.84);
+    expect(estimateFromUsdCatalog(prices, units, m26, {
+      version: "2.6", mode: "motion-control", quality_mode: "std", video_url: "https://example.test/m.mp4",
+    }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 8 })?.totalUsd).toBeCloseTo(0.8);
+    expect(estimateFromUsdCatalog(prices, units, m3, {
+      version: "3.0", mode: "motion-control", quality_mode: "pro", sound: true, video_url: "https://example.test/m.mp4",
+    }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 5 })).toBeNull();
+  });
+
+  it("prices Wan 2.6 Reference and Wan 2.7 Reference video inputs when metadata is measured with 5s input cap", () => {
+    const prices = {
+      wan26_r2v_flash_720p_audio_per_sec: 0.04,
+      wan27_image2video_720p_per_sec: 0.08,
+    };
+    const units = {
+      wan26_r2v_flash_720p_audio_per_sec: "per_second",
+      wan27_image2video_720p_per_sec: "per_second",
+    };
+    const w26 = { id: "wan-2.6-r2v", endpoint: "/v1/userWan26R2V/start" };
+    const w27 = { id: "wan-2.7", endpoint: "/v1/userWan25/start" };
+
+    expect(estimateFromUsdCatalog(prices, units, w26, {
+      model: "wan2.6-r2v-flash", reference_durations: [0, 2.5], duration: "5", resolution: "720p", audio: true,
+    }, undefined, { inputVideoSecondsMeasured: true })).toMatchObject({
+      key: "wan26_r2v_flash_720p_audio_per_sec", unitCount: 7.5, basisNote: "2.5s in + 5s out, est. metadata",
+    });
+    expect(estimateFromUsdCatalog(prices, units, w26, {
+      model: "wan2.6-r2v-flash", reference_durations: [3, 3], duration: "5", resolution: "720p", audio: true,
+    }, undefined, { inputVideoSecondsMeasured: true })).toMatchObject({
+      key: "wan26_r2v_flash_720p_audio_per_sec", unitCount: 10, basisNote: "5s in (5s cap) + 5s out, est. metadata",
+    });
+
+    expect(estimateFromUsdCatalog(prices, units, w27, {
+      model: "wan2.7-i2v", task_type: "reference_image", resolution: "720p", duration: "5",
+      reference_media: [{ type: "reference_video", url: "https://example.test/v.mp4", duration: 4 }],
+    }, undefined, { inputVideoSecondsMeasured: true })?.totalUsd).toBeCloseTo(0.72);
+    expect(estimateFromUsdCatalog(prices, units, w27, {
+      model: "wan2.7-i2v", task_type: "reference_image", resolution: "720p", duration: "5",
+      reference_media: [{ type: "reference_video", url: "https://example.test/v.mp4", duration: 12 }],
+    }, undefined, { inputVideoSecondsMeasured: true })).toMatchObject({
+      key: "wan27_image2video_720p_per_sec", unitCount: 10, basisNote: "5s in (5s cap) + 5s out, est. metadata",
+    });
   });
 
   it("does not match a Nano Banana base rate when Google Search adds a separate feature", () => {

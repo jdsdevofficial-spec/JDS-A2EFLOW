@@ -18,8 +18,10 @@ export interface UsdCatalogEstimate {
 }
 
 export interface UsdEstimateOptions {
-  /** True only when `input_video_seconds` came from real media metadata (never preview's 5s stand-in). */
+  /** True only when input video duration(s) came from real media metadata (never preview's 5s stand-in). */
   inputVideoSecondsMeasured?: boolean;
+  /** Probed input video duration in seconds for routes whose request body omits duration (e.g. Kling motion-control). */
+  inputVideoSeconds?: number;
 }
 
 /**
@@ -145,13 +147,19 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
     return null;
   }
   if (endpoint === "/v1/seedance2Video/start") {
-    // Seedance 2.x's base output rates already price generated audio. Reference audio
-    // and reference video still need separate/composite billing, so leave those unquoted.
+    // Seedance 2.x base output rates already price generated audio. Reference audio still has no
+    // separate/composite billing row, so keep audio_urls unquoted. Video refs use *_per_sec_video
+    // rows only when real media metadata was probed (and duration > 0, excluding 2.5 edit = -1).
     if (body.audio_urls?.length) return null;
-    if (body.video_urls?.length) return null; // input-video duration is required for the combined billing unit
     const v = String(body.model_version ?? "standard");
     const tier = v === "standard" ? "std" : v;
     const prefix = v === "2.5" ? "seedance25_video" : v === "2.5-flash" ? "seedance25_flash_video" : `seedance2_video_${tier}`;
+    if (Array.isArray(body.video_urls) && body.video_urls.length > 0) {
+      if (!opts?.inputVideoSecondsMeasured || measuredSeconds(body.input_video_duration) === null) return null;
+      const outSec = n(body.duration);
+      if (outSec == null || outSec <= 0) return null;
+      return `${prefix}_${res}_per_sec_video`;
+    }
     return `${prefix}_${res}_per_sec`;
   }
   if (endpoint === "/v1/klingVideo/start") {
@@ -198,15 +206,28 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
         const imageOnlyMedia = Boolean(refMedia && refMedia.length > 0 && refMedia.every((item: any) => item?.type === "reference_image"));
         const legacyImages = !refMedia && Array.isArray(body.reference_image_urls) && body.reference_image_urls.length > 0;
         if (imageOnlyMedia || legacyImages) return `wan27_image2video_${res}_per_sec`;
+        const measuredVideoMedia = Boolean(
+          opts?.inputVideoSecondsMeasured
+          && refMedia
+          && refMedia.length > 0
+          && refMedia.some((item: any) => item?.type === "reference_video")
+          && refMedia.every((item: any) => item?.type === "reference_image" || (item?.type === "reference_video" && measuredSeconds(item?.duration) !== null)),
+        );
+        if (measuredVideoMedia) return `wan27_image2video_${res}_per_sec`;
       }
     }
     return null;
   }
   if (endpoint === "/v1/userWan26R2V/start") {
     // Reference videos add input-video duration that preview builds cannot probe (stand-in 5s).
-    // Image-only references carry reference_durations of all 0s, so only output duration is billed.
+    // Image-only references carry reference_durations of all 0s; video refs require real metadata.
     const refDurs = Array.isArray(body.reference_durations) ? body.reference_durations : null;
-    if (!refDurs || !refDurs.length || !refDurs.every((d: any) => d === 0)) return null;
+    if (!refDurs || !refDurs.length) return null;
+    const allZero = refDurs.every((d: any) => d === 0);
+    if (!allZero) {
+      if (!opts?.inputVideoSecondsMeasured) return null;
+      if (!refDurs.every((d: any) => typeof d === "number" && Number.isFinite(d) && d >= 0)) return null;
+    }
     if (res !== "720p" && res !== "1080p") return null;
     if (model === "wan2.6-r2v") return `wan26_r2v_std_${res}_per_sec`;
     if (model === "wan2.6-r2v-flash") return `wan26_r2v_flash_${res}_${body.audio ? "audio" : "no_audio"}_per_sec`;
@@ -265,15 +286,25 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
   if (endpoint === "/v1/minimaxH3Video/start") return res === "2k" ? "minimax_h3_2k_per_sec" : res === "768p" ? "minimax_h3_768p_per_sec" : null;
   if (endpoint === "/v1/userImage2Video/start") {
     // The live catalog has image-to-video base rates, not distinct text/reference/extend rows.
-    // V1 auto-audio is separately charged through ThinkSound; extensions and reference inputs have
-    // additional/combined billing that this USD table cannot safely reconstruct.
-    if (body.starting_video_url || body.generation_mode === "reference-to-video") return null;
+    // V1 auto-audio is separately charged through ThinkSound; extensions and FLF2V still stay
+    // unquoted until verified.
+    if (body.starting_video_url || body.model_type === "FLF2V") return null;
     const generationMode = String(body.generation_mode ?? "image-to-video");
-    if (!["image-to-video", "text-to-video"].includes(generationMode)) return null;
+    if (!["image-to-video", "text-to-video", "reference-to-video"].includes(generationMode)) return null;
     if (generationMode === "text-to-video") {
       // The gateway bills A2E v2 text generations from the same per-second model-version rows:
       // the live run's 5s/$0.15 charge confirms image2video_v2_base ($0.03/s), while v2 Flash
       // uses the documented A2E base rate. V1 does not support text-to-video.
+      if (model === "a2e-v2") return "image2video_v2_base";
+      if (model === "a2e-v2-flash") return "image2video_base";
+      return null;
+    }
+    if (generationMode === "reference-to-video") {
+      // Live run (A2E v2, 5s output + 5.17s reference video, 1 output) charged $0.15, confirming
+      // reference-to-video bills output duration at image2video_v2_base ($0.03/s) with no
+      // reference-video duration surcharge. v2 Flash follows the documented A2E base rate.
+      const hasRefAssets = Array.isArray(body.generation_params?.reference_assets) && body.generation_params.reference_assets.length > 0;
+      if (!hasRefAssets) return null;
       if (model === "a2e-v2") return "image2video_v2_base";
       if (model === "a2e-v2-flash") return "image2video_base";
       return null;
@@ -325,6 +356,89 @@ export function estimateFromUsdCatalog(
     price = basePrice * mult;
   }
   const duration = durationOf(body);
+
+  // Seedance 2.x with reference videos bills (billableInput + output) × *_per_sec_video rate.
+  // Seedance 2.5 and 2.5 Flash enforce a minimum billed input of ceil(2/3 × output).
+  if (model.endpoint === "/v1/seedance2Video/start" && Array.isArray(body.video_urls) && body.video_urls.length > 0 && unit === "per_second") {
+    const inputSec = measuredSeconds(body.input_video_duration);
+    const outputSec = n(body.duration) ?? 0;
+    if (!opts?.inputVideoSecondsMeasured || inputSec === null || outputSec <= 0) return null;
+    const v = String(body.model_version ?? "standard");
+    const minInput = v === "2.5" || v === "2.5-flash" ? Math.ceil((2 * outputSec) / 3 - 1e-9) : 0;
+    const billedInput = Math.max(inputSec, minInput);
+    const totalSec = billedInput + outputSec;
+    // Live run (Seedance 2.0 Mini 480p, 5.17s ref + 5s out @ $0.04/s = $0.4068) charged $0.41 (41 coins).
+    const totalUsd = Math.ceil(price * totalSec * GATEWAY_COINS_PER_USD - 1e-9) / GATEWAY_COINS_PER_USD;
+    const basisNote = billedInput > inputSec
+      ? `${round2(inputSec)}s in → ${round2(billedInput)}s min + ${round2(outputSec)}s out, est. metadata`
+      : `${round2(inputSec)}s in + ${round2(outputSec)}s out, est. metadata`;
+    return {
+      totalUsd,
+      unitUsd: price,
+      unit,
+      unitCount: round2(totalSec),
+      key,
+      basisNote,
+    };
+  }
+
+  // Kling 2.6 / 3.0 motion-control omits `duration` and bills measured input video length
+  // rounded up with a 0.3s tolerance.
+  if (model.endpoint === "/v1/klingVideo/start" && body.mode === "motion-control" && !body.sound && unit === "per_second") {
+    const rawInputSec = opts?.inputVideoSecondsMeasured ? measuredSeconds(opts.inputVideoSeconds) : null;
+    if (rawInputSec !== null) {
+      const billedSec = Math.max(1, Math.ceil(rawInputSec - 0.3 - 1e-9));
+      return {
+        totalUsd: price * billedSec,
+        unitUsd: price,
+        unit,
+        unitCount: billedSec,
+        key,
+        basisNote: `input ${round2(rawInputSec)}s → ${billedSec}s billed, est. metadata`,
+      };
+    }
+  }
+
+  // Wan 2.6 R2V with reference videos bills (capped input + output) with a 5s total input cap.
+  if (model.endpoint === "/v1/userWan26R2V/start" && unit === "per_second") {
+    const refDurs = Array.isArray(body.reference_durations) ? body.reference_durations : [];
+    const hasVideoRef = refDurs.some((d: any) => Number(d) > 0);
+    if (hasVideoRef) {
+      if (!opts?.inputVideoSecondsMeasured || duration == null || duration <= 0) return null;
+      const rawInput = refDurs.reduce((sum: number, d: any) => sum + (Number(d) > 0 ? Number(d) : 0), 0);
+      const inputSec = Math.min(5, rawInput);
+      const totalSec = inputSec + duration;
+      return {
+        totalUsd: price * totalSec,
+        unitUsd: price,
+        unit,
+        unitCount: round2(totalSec),
+        key,
+        basisNote: `${round2(inputSec)}s in${rawInput > 5 ? " (5s cap)" : ""} + ${round2(duration)}s out, est. metadata`,
+      };
+    }
+  }
+
+  // Wan 2.7 reference mode with video inputs bills (input capped at 5s + output).
+  if (model.endpoint === "/v1/userWan25/start" && body.model === "wan2.7-i2v" && body.task_type === "reference_image" && unit === "per_second") {
+    const refMedia = Array.isArray(body.reference_media) ? body.reference_media : [];
+    const refVideos = refMedia.filter((item: any) => item?.type === "reference_video");
+    if (refVideos.length > 0) {
+      if (!opts?.inputVideoSecondsMeasured || duration == null || duration <= 0) return null;
+      const rawInputSec = refVideos.reduce((sum: number, item: any) => sum + (measuredSeconds(item?.duration) ?? 0), 0);
+      if (rawInputSec <= 0) return null;
+      const inputSec = Math.min(5, rawInputSec);
+      const totalSec = inputSec + duration;
+      return {
+        totalUsd: price * totalSec,
+        unitUsd: price,
+        unit,
+        unitCount: round2(totalSec),
+        key,
+        basisNote: `${round2(inputSec)}s in${rawInputSec > 5 ? " (5s cap)" : ""} + ${round2(duration)}s out, est. metadata`,
+      };
+    }
+  }
 
   // HappyWan with reference videos (including edit & extend) bills ceil(rate × (input + output));
   // edits use the measured input video duration for both input and output.

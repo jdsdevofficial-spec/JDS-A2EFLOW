@@ -181,7 +181,10 @@ function klingLegacy(version: "2.6" | "3.0"): ModelDef {
       durField,
       sel("aspect_ratio", "Aspect ratio", o("16:9", "9:16", "1:1"), "16:9", { show: (p) => p.mode === "text-to-video" }),
       sel("character_orientation", "Orientation from", o(["video", "Video (3–30s)"], ["image", "Image (3–10s)"]), "video", { show: (p) => p.mode === "motion-control" }),
-      tog("sound", "Generate sound", false, { hint: v3 ? undefined : "PRO quality only" }),
+      tog("sound", "Generate sound", false, {
+        show: v3 ? undefined : (p) => p.quality_mode === "pro",
+        hint: v3 ? undefined : "PRO quality only",
+      }),
       txt("element_ids", "Element IDs", { adv: true, full: true, hint: "Kling Element asset_id values, comma separated" }),
     ],
     ports: [

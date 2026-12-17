@@ -14,6 +14,12 @@ export interface UsdCatalogEstimate {
   unit: UsdBillingUnit;
   unitCount: number;
   key: string;
+  basisNote?: string;
+}
+
+export interface UsdEstimateOptions {
+  /** True only when `input_video_seconds` came from real media metadata (never preview's 5s stand-in). */
+  inputVideoSecondsMeasured?: boolean;
 }
 
 /**
@@ -52,6 +58,12 @@ function unitOf(raw: unknown): UsdBillingUnit | null {
   return UNIT_ALIASES[normalized] ?? null;
 }
 
+const round2 = (v: number) => Math.round(v * 100) / 100;
+const measuredSeconds = (value: unknown): number | null => {
+  const num = typeof value === "number" ? value : NaN;
+  return Number.isFinite(num) && num > 0 ? num : null;
+};
+
 const token = (value: unknown) => String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
 const resolutionOf = (body: Record<string, any>) => token(body.image_size ?? body.resolution ?? body.parameters?.resolution ?? body.quality_mode ?? body.mediakit_resolution);
 
@@ -60,7 +72,7 @@ const resolutionOf = (body: Record<string, any>) => token(body.image_size ?? bod
  * conditions are reconciled against the supplied OpenAPI and pricing export. Unknown or composite
  * cases return null instead of falling back to a fuzzy family-name match.
  */
-function exactCatalogKey(endpoint: string, body: Record<string, any>): string | null {
+function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: UsdEstimateOptions): string | null {
   const res = resolutionOf(body);
   const duration = String(body.duration ?? body.video_time ?? body.video_time_ext ?? "");
   const model = String(body.model ?? body.model_version ?? body.model_type ?? "");
@@ -207,10 +219,37 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>): string | 
   if (endpoint === "/v1/happyWanVideo/start") {
     const media = Array.isArray(body.input?.media) ? body.input.media : [];
     const taskType = body.parameters?.reference_task_type;
-    if (model !== "happy-wan" || taskType === "edit" || taskType === "extend" || media.some((item: any) => item?.type === "reference_video")) return null;
+    if (model !== "happy-wan") return null;
+    if (res !== "480p" && res !== "720p" && res !== "1080p") return null;
+    const refVideos = media.filter((item: any) => item?.type === "reference_video");
+    if (taskType === "edit" || taskType === "extend") {
+      if (!refVideos.length) return null;
+      if (!refVideos.every((item: any) => measuredSeconds(item?.duration) !== null)) return null;
+      if (taskType === "extend") {
+        const outSec = n(body.parameters?.duration);
+        if (outSec == null || outSec <= 0) return null;
+      }
+      return `happywan_video_${res}_per_sec`;
+    }
+    if (refVideos.length && !refVideos.every((item: any) => measuredSeconds(item?.duration) !== null)) return null;
     return `happywan_video_${res}_per_sec`;
   }
-  if (endpoint === "/v1/userHappyhorseVideo/start") return body.model_version === "1.0" && body.mode === "i2v" ? `happyhorse_video_${res}_per_sec` : null;
+  if (endpoint === "/v1/userHappyhorseVideo/start") {
+    // Cheap.dev publishes one per-second HappyHorse USD rate family across 480P/720P/1080P
+    // (with no separate version/mode rows). 480P is 1.1-only; video-edit bills the input video
+    // duration (`input_video_seconds`), only quoted when probed from real video metadata.
+    const mode = String(body.mode ?? "");
+    const version = String(body.model_version ?? "1.0");
+    if (mode === "video-edit") {
+      if (version !== "1.0" || !opts?.inputVideoSecondsMeasured || measuredSeconds(body.input_video_seconds) === null) return null;
+      return res === "720p" || res === "1080p" ? `happyhorse_video_${res}_per_sec` : null;
+    }
+    if (!["t2v", "i2v", "r2v"].includes(mode)) return null;
+    if (version !== "1.0" && version !== "1.1") return null;
+    if (res === "480p") return version === "1.1" ? "happyhorse_video_480p_per_sec" : null;
+    if (res === "720p" || res === "1080p") return `happyhorse_video_${res}_per_sec`;
+    return null;
+  }
   if (endpoint === "/v1/veoVideo/start") return body.model === "veo3_fast" ? "veo_video_fast" : body.model === "veo3" ? "veo_video_quality" : null;
   if (endpoint === "/v1/grokVideo/start") return body.model_version === "1.5" ? "grok_video_kie_v15_per_sec" : body.model_version === "legacy" ? "grok_video_kie_per_sec" : null;
   if (endpoint === "/v1/hailuoVideo/start") {
@@ -272,8 +311,9 @@ export function estimateFromUsdCatalog(
   model: { id: string; name?: string; endpoint: string },
   body: Record<string, any>,
   multipliers?: Record<string, number>,
+  opts?: UsdEstimateOptions,
 ): UsdCatalogEstimate | null {
-  const key = exactCatalogKey(model.endpoint, body);
+  const key = exactCatalogKey(model.endpoint, body, opts);
   if (!key) return null;
   const basePrice = n(usdPrices[key]);
   const unit = unitOf(units[key]);
@@ -285,6 +325,43 @@ export function estimateFromUsdCatalog(
     price = basePrice * mult;
   }
   const duration = durationOf(body);
+
+  // HappyWan with reference videos (including edit & extend) bills ceil(rate × (input + output));
+  // edits use the measured input video duration for both input and output.
+  if (model.endpoint === "/v1/happyWanVideo/start") {
+    const media = Array.isArray(body.input?.media) ? body.input.media : [];
+    const refVideos = media.filter((item: any) => item?.type === "reference_video");
+    const taskType = body.parameters?.reference_task_type;
+    if (refVideos.length > 0 && unit === "per_second") {
+      const inputSec = refVideos.reduce((sum: number, item: any) => sum + (measuredSeconds(item?.duration) ?? 0), 0);
+      const outputSec = taskType === "edit" ? inputSec : n(body.parameters?.duration) ?? 0;
+      if (inputSec <= 0 || outputSec <= 0) return null;
+      const totalSecRaw = inputSec + outputSec;
+      const totalUsd = Math.ceil(price * totalSecRaw * GATEWAY_COINS_PER_USD - 1e-9) / GATEWAY_COINS_PER_USD;
+      return {
+        totalUsd,
+        unitUsd: price,
+        unit,
+        unitCount: round2(totalSecRaw),
+        key,
+        basisNote: `${round2(inputSec)}s in + ${round2(outputSec)}s out, est. metadata`,
+      };
+    }
+  }
+
+  // HappyHorse video-edit bills the input video duration (`input_video_seconds`).
+  if (model.endpoint === "/v1/userHappyhorseVideo/start" && body.mode === "video-edit" && unit === "per_second") {
+    const inputSec = measuredSeconds(body.input_video_seconds);
+    if (inputSec === null) return null;
+    return {
+      totalUsd: price * inputSec,
+      unitUsd: price,
+      unit,
+      unitCount: round2(inputSec),
+      key,
+      basisNote: "input video, est. metadata",
+    };
+  }
 
   const count = countOf(body);
   let unitCount: number;
@@ -332,5 +409,6 @@ export function usdEstimateBasis(estimate: UsdCatalogEstimate): string {
   const count = estimate.unit === "per_second" || estimate.unit === "per_minute"
     ? `${estimate.unitCount} ${unitLabel[estimate.unit]}${estimate.unitCount === 1 ? "" : "s"}`
     : `${estimate.unitCount} ${unitLabel[estimate.unit]}${estimate.unitCount === 1 ? "" : "s"}`;
-  return `${formatUsd(estimate.unitUsd)} / ${unitLabel[estimate.unit]} × ${count} · live catalog`;
+  const note = estimate.basisNote ? ` (${estimate.basisNote})` : "";
+  return `${formatUsd(estimate.unitUsd)} / ${unitLabel[estimate.unit]} × ${count}${note} · live catalog`;
 }

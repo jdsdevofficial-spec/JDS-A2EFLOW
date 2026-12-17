@@ -230,17 +230,41 @@ describe("live USD catalog estimates", () => {
   });
 
   it("does not estimate HappyWan from output seconds when the request also bills source-video seconds", () => {
-    const prices = { happywan_video_720p_per_sec: 0.5 };
-    const units = { happywan_video_720p_per_sec: "per_second" };
+    const prices = {
+      happywan_video_480p_per_sec: 0.25,
+      happywan_video_720p_per_sec: 0.5,
+      happywan_video_1080p_per_sec: 1,
+    };
+    const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_second"]));
     const model = { id: "happy-wan", endpoint: "/v1/happyWanVideo/start" };
     expect(estimateFromUsdCatalog(prices, units, model, {
       model: "happy-wan", input: { prompt: "A scene", media: [{ type: "reference_video", url: "https://example.test/ref.mp4" }] },
       parameters: { resolution: "720P", duration: 5, reference_task_type: "reference" },
     })).toBeNull();
     expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "happy-wan", input: { prompt: "A scene", media: [{ type: "reference_video", url: "https://example.test/ref.mp4", duration: 4 }, { type: "reference_video", url: "https://example.test/ref2.mp4" }] },
+      parameters: { resolution: "720P", duration: 5, reference_task_type: "reference" },
+    })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, model, {
       model: "happy-wan", input: { prompt: "A scene", media: [] },
       parameters: { resolution: "720P", duration: 5, reference_task_type: "auto" },
     })).toMatchObject({ key: "happywan_video_720p_per_sec", totalUsd: 2.5 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "happy-wan", input: { prompt: "Edit", media: [{ type: "reference_video", url: "https://example.test/src.mp4", duration: 10 }] },
+      parameters: { resolution: "1080P", reference_task_type: "edit" },
+    })).toMatchObject({ key: "happywan_video_1080p_per_sec", unitCount: 20, totalUsd: 20, basisNote: "10s in + 10s out, est. metadata" });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "happy-wan", input: { prompt: "Extend", media: [{ type: "reference_video", url: "https://example.test/src.mp4", duration: 10 }] },
+      parameters: { resolution: "1080P", duration: 5, reference_task_type: "extend" },
+    })).toMatchObject({ key: "happywan_video_1080p_per_sec", unitCount: 15, totalUsd: 15, basisNote: "10s in + 5s out, est. metadata" });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "happy-wan", input: { prompt: "Edit", media: [{ type: "reference_video", url: "https://example.test/src.mp4", duration: 10.21 }] },
+      parameters: { resolution: "480P", reference_task_type: "edit" },
+    })).toMatchObject({ key: "happywan_video_480p_per_sec", unitCount: 20.42, totalUsd: 5.11 });
+    expect(estimateFromUsdCatalog(prices, units, model, {
+      model: "happy-wan", input: { prompt: "Ref", media: [{ type: "reference_video", url: "https://example.test/ref.mp4", duration: 4 }] },
+      parameters: { resolution: "720P", duration: 5, reference_task_type: "reference" },
+    })).toMatchObject({ key: "happywan_video_720p_per_sec", unitCount: 9, totalUsd: 4.5 });
   });
 
   it("does not price Talking Video from the user-entered fallback instead of probed audio duration", () => {
@@ -420,6 +444,43 @@ describe("live USD catalog estimates", () => {
 
     expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video", mode: "text-to-video", parameters: { resolution: "1080P", duration: -1 } })).toBeNull();
     expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video-prime", mode: "reference", input: { media: [{ type: "reference_video", url: "https://example.test/v.mp4", duration: 5 }] }, parameters: { resolution: "1080P", duration: 5 } })).toBeNull();
+  });
+
+  it("prices HappyHorse 1.0 and 1.1 across t2v/i2v/r2v and fails closed on 1.0 480P and video-edit", () => {
+    const prices = {
+      happyhorse_video_480p_per_sec: 0.18,
+      happyhorse_video_720p_per_sec: 0.09,
+      happyhorse_video_1080p_per_sec: 0.24,
+    };
+    const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_second"]));
+    const m = { id: "happyhorse", name: "HappyHorse", endpoint: "/v1/userHappyhorseVideo/start" };
+
+    for (const mode of ["t2v", "i2v", "r2v"]) {
+      const r480 = estimateFromUsdCatalog(prices, units, m, { mode, model_version: "1.1", resolution: "480P", duration: 5 });
+      expect(r480).toMatchObject({ key: "happyhorse_video_480p_per_sec", unitUsd: 0.18, unitCount: 5 });
+      expect(r480?.totalUsd).toBeCloseTo(0.9);
+      const r720 = estimateFromUsdCatalog(prices, units, m, { mode, model_version: "1.1", resolution: "720P", duration: 5 });
+      expect(r720).toMatchObject({ key: "happyhorse_video_720p_per_sec", unitUsd: 0.09, unitCount: 5 });
+      expect(r720?.totalUsd).toBeCloseTo(0.45);
+      const r1080 = estimateFromUsdCatalog(prices, units, m, { mode, model_version: "1.1", resolution: "1080P", duration: 5 });
+      expect(r1080).toMatchObject({ key: "happyhorse_video_1080p_per_sec", unitUsd: 0.24, unitCount: 5 });
+      expect(r1080?.totalUsd).toBeCloseTo(1.2);
+      const r10_720 = estimateFromUsdCatalog(prices, units, m, { mode, model_version: "1.0", resolution: "720P", duration: 5 });
+      expect(r10_720).toMatchObject({ key: "happyhorse_video_720p_per_sec", unitUsd: 0.09, unitCount: 5 });
+      expect(r10_720?.totalUsd).toBeCloseTo(0.45);
+      const r10_1080 = estimateFromUsdCatalog(prices, units, m, { mode, model_version: "1.0", resolution: "1080P", duration: 5 });
+      expect(r10_1080).toMatchObject({ key: "happyhorse_video_1080p_per_sec", unitUsd: 0.24, unitCount: 5 });
+      expect(r10_1080?.totalUsd).toBeCloseTo(1.2);
+      expect(estimateFromUsdCatalog(prices, units, m, { mode, model_version: "1.0", resolution: "480P", duration: 5 })).toBeNull();
+    }
+
+    expect(estimateFromUsdCatalog(prices, units, m, { mode: "video-edit", model_version: "1.0", resolution: "720P", input_video_seconds: 5 })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, m, { mode: "video-edit", model_version: "1.0", resolution: "1080P", duration: 5 })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, m, { mode: "video-edit", model_version: "1.0", resolution: "480P", input_video_seconds: 5 }, undefined, { inputVideoSecondsMeasured: true })).toBeNull();
+    const edit720 = estimateFromUsdCatalog(prices, units, m, { mode: "video-edit", model_version: "1.0", resolution: "720P", input_video_seconds: 8.5 }, undefined, { inputVideoSecondsMeasured: true });
+    expect(edit720).toMatchObject({ key: "happyhorse_video_720p_per_sec", unitUsd: 0.09, unitCount: 8.5, basisNote: "input video, est. metadata" });
+    expect(edit720?.totalUsd).toBeCloseTo(0.765);
+    expect(estimateFromUsdCatalog(prices, units, m, { mode: "t2v", model_version: "2.0", resolution: "720P", duration: 5 })).toBeNull();
   });
 
   it("maps Hailuo 2.3 standard tier to Cheap.dev's std catalog keys and fails closed on invalid combos", () => {

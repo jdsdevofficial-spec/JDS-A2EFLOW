@@ -5,7 +5,8 @@ import { defaultParams, getDef, normalizeParams, portMax, visiblePorts } from ".
 import { exactModelName } from "./modelName";
 import { parsePrompts } from "./prompts";
 import { auth, setAuth } from "./api";
-import { pushWorkflow as syncPush, CURRENT_KEY, pullLibrary, deleteWorkflow, pullWorkflow } from "./sync";
+import { clearHistoryCache } from "./historyCache";
+import { pushWorkflow as syncPush, CURRENT_KEY, lastCloudError, pullLibrary, deleteWorkflow, pullWorkflow } from "./sync";
 import { isDemoRoute, isLockedNode } from "./demoMode";
 import { expandModelForParser as expandParserFanout } from "./batch";
 
@@ -1040,7 +1041,10 @@ export const useStore = create<State>((set, get) => ({
   },
   setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
   setApi: (key, base) => {
+    const prevKey = auth.apiKey;
+    const prevBase = auth.baseUrl;
     setAuth(key, base);
+    if (auth.apiKey !== prevKey || auth.baseUrl !== prevBase) clearHistoryCache();
     set({ apiKeySet: !!auth.apiKey, baseUrl: auth.baseUrl });
   },
   setPanel: (p) => set((s) => ({ panel: { ...s.panel, ...p } })),
@@ -1094,9 +1098,23 @@ export const useStore = create<State>((set, get) => ({
 export const library = {
   list: (): Record<string, Workflow> => readJSON<Record<string, Workflow>>(LS_LIB) ?? {},
   save: (wf: Workflow) => {
-    localStorage.setItem(LS_LIB, JSON.stringify({ ...library.list(), [wf.name]: wf }));
+    let localOk = true;
+    try {
+      localStorage.setItem(LS_LIB, JSON.stringify({ ...library.list(), [wf.name]: wf }));
+    } catch (e: any) {
+      localOk = false;
+      setStatus({
+        ...status,
+        ok: false,
+        at: Date.now(),
+        message:
+          e?.name === "QuotaExceededError"
+            ? "Not saved — browser storage is full. Delete old items in History or Library, or export the workflow to a file."
+            : "Not saved — this browser is blocking storage (private mode?). Export the workflow to keep it.",
+      });
+    }
     void syncPush(wf.name, wf).then(reportCloud);
-    markWorkflowSafe();
+    if (localOk) markWorkflowSafe();
   },
   remove: (name: string) => {
     const l = library.list();
@@ -1202,17 +1220,19 @@ function reportCloud(outcome: import("./sync").PushOutcome) {
     setStatus({ ...status, cloud: "saved", cloudMessage: undefined });
     return;
   }
-  if (outcome.reason === "signed-out" || outcome.reason === "offline") {
+  if (outcome.reason === "signed-out") {
     setStatus({ ...status, cloud: "off", cloudMessage: undefined });
     return;
   }
+  const detail = lastCloudError();
+  const suffix = detail ? ` (${detail})` : "";
   setStatus({
     ...status,
     cloud: "failed",
     cloudMessage:
       outcome.reason === "unconfigured"
-        ? "Cloud saves are not set up for this project yet — run supabase/schema.sql in Supabase (see docs/SUBSCRIPTION-SETUP.md). Your local canvas is still saved in this browser."
-        : "Cloud save failed — your canvas is safe in this browser.",
+        ? `Cloud saves are not set up for this project yet — run supabase/schema.sql in Supabase (see docs/SUBSCRIPTION-SETUP.md).${suffix} Your local canvas is still saved in this browser.`
+        : `Cloud save failed${suffix} — your canvas is safe in this browser.`,
   });
 }
 
@@ -1224,17 +1244,13 @@ function persistNow() {
   // No storage at all (SSR, tests) is not a save failure — only a browser that has
   // storage and refuses the write is.
   if (typeof localStorage === "undefined") return;
+  const wf = useStore.getState().exportWf();
   try {
-    const wf = useStore.getState().exportWf();
     localStorage.setItem(LS_WF, JSON.stringify(wf));
-    setStatus({ ok: true, at: Date.now() });
-    // Mirror to the cloud when signed in. Fire-and-forget: the local write above
-    // is what the UI reports on, so a network failure never reads as "not saved" —
-    // but the outcome is folded into the status so a failing account sync is
-    // visible instead of silent.
-    void syncPush(CURRENT_KEY, wf).then(reportCloud);
+    setStatus({ ...status, ok: true, at: Date.now() });
   } catch (e: any) {
     setStatus({
+      ...status,
       ok: false,
       at: Date.now(),
       message:
@@ -1243,6 +1259,11 @@ function persistNow() {
           : "Not saved — this browser is blocking storage (private mode?). Export the workflow to keep it.",
     });
   }
+  // Mirror to the cloud when signed in — even if localStorage is full/blocked.
+  // Fire-and-forget: the local write above is what the UI reports on, so a
+  // network failure never reads as "not saved" — but the outcome is folded into
+  // the status so a failing account sync is visible instead of silent.
+  void syncPush(CURRENT_KEY, wf).then(reportCloud);
 }
 
 let timer: any;

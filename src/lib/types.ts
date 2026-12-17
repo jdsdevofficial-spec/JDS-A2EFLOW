@@ -162,7 +162,7 @@ export interface RuntimeState {
 }
 
 export interface Settings {
-  theme: "dark" | "light";
+  theme: "dark" | "light" | "atelier";
   background: "dots" | "lines" | "cross" | "none";
   gridSize: number;
   snap: boolean;

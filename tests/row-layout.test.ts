@@ -46,13 +46,13 @@ describe("expiry sources", () => {
     // A2E often omits remainingDays while still sending expirationDate; the fallback is what makes
     // the countdown visible at all.
     const h = readFileSync(__dirname + "/../src/lib/history.ts", "utf8");
-    expect(h).toContain("(expires - Date.now()) / 86_400_000");
+    expect(h).toContain("(expires - now) / 86_400_000");
     expect(h).toContain("isExpired");
   });
 
   it("accepts several spellings of the expiry field", () => {
     const h = readFileSync(__dirname + "/../src/lib/history.ts", "utf8");
-    for (const k of ["expirationDate", "expiration_date", "expireAt", "expiresAt"]) {
+    for (const k of ["expirationDate", "expiration_date", "result_url_expires_at", "expiration_time", "expiration_days", "expirationDays", "expireAt", "expiresAt"]) {
       expect(h).toContain(k);
     }
   });

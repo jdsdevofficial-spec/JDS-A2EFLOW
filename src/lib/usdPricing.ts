@@ -169,6 +169,7 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
     const sound = Boolean(body.sound);
     if (body.mode === "motion-control") {
       if (sound) return null; // No motion-control sound variant is listed in the USD catalog.
+      if (quality !== "std" && quality !== "pro") return null; // Native 4K is text/image-only on Kling 3.0.
       if (v === "3.0" && body.model_version !== "fast") return `kling30_motion_control_${quality}_per_second`;
       if (v === "2.6") return `kling26_motion_control_${quality}_per_second`;
       return null;

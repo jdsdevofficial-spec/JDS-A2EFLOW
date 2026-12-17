@@ -18,6 +18,7 @@ beforeEach(async () => {
         text2image_a2e_v3_2k: { usd: 0.25, unit: "per_use" },
         kling40_flash_video_720p_per_second: { usd: 0.5, unit: "per_second" },
         image2video_base: { usd: 0.02, unit: "per_second" },
+        image2video_v2_base: { usd: 0.03, unit: "per_second" },
         wan27_image2video_720p_per_sec: { usd: 0.08, unit: "per_second" },
         happywan_video_480p_per_sec: { usd: 0.25, unit: "per_second" },
         happywan_video_720p_per_sec: { usd: 0.5, unit: "per_second" },
@@ -25,6 +26,12 @@ beforeEach(async () => {
         happyhorse_video_480p_per_sec: { usd: 0.18, unit: "per_second" },
         happyhorse_video_720p_per_sec: { usd: 0.09, unit: "per_second" },
         happyhorse_video_1080p_per_sec: { usd: 0.24, unit: "per_second" },
+        seedance2_video_std_720p_per_sec_video: { usd: 0.18, unit: "per_second" },
+        seedance25_video_720p_per_sec_video: { usd: 0.2, unit: "per_second" },
+        seedance25_flash_video_720p_per_sec_video: { usd: 0.13, unit: "per_second" },
+        kling30_motion_control_std_per_second: { usd: 0.11, unit: "per_second" },
+        kling26_motion_control_std_per_second: { usd: 0.1, unit: "per_second" },
+        wan26_r2v_flash_720p_audio_per_sec: { usd: 0.04, unit: "per_second" },
       },
     },
   };
@@ -137,8 +144,13 @@ describe("USD catalog estimates", () => {
 
     useStore.getState().updateData(refEmpty.id, { manual: { refImages: "https://example.test/r.png" } });
     await quoteNode(refEmpty.id, { silent: true });
-    expect(useStore.getState().runtime[refEmpty.id]?.quoteStatus).toBe("unpriced");
-    expect(useStore.getState().runtime[refEmpty.id]?.quoteError).toMatch(/Reference mode/);
+    expect(q(refEmpty.id)).toBeCloseTo(0.15);
+    expect(useStore.getState().runtime[refEmpty.id]?.quoteBasis).toContain("$0.03 / second × 5 seconds");
+
+    useStore.getState().updateData(refEmpty.id, { manual: { refVideos: "https://example.test/ref.mp4" } });
+    await quoteNode(refEmpty.id, { silent: true });
+    expect(q(refEmpty.id)).toBeCloseTo(0.15);
+    expect(useStore.getState().runtime[refEmpty.id]?.quoteBasis).toContain("$0.03 / second × 5 seconds");
 
     const ext = model("a2e-video", { model_version: "a2e-v2", gmode: "extend-video", video_time_ext: 5 });
     useStore.getState().updateData(ext.id, { manual: { startVideo: "https://example.test/v.mp4" } });
@@ -237,6 +249,79 @@ describe("USD catalog estimates", () => {
       await quoteNode(hhUnreadable.id, { silent: true });
       expect(useStore.getState().runtime[hhUnreadable.id]?.quoteStatus).toBe("unpriced");
       expect(useStore.getState().runtime[hhUnreadable.id]?.quoteError).toMatch(/could not read the source video metadata/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("probes video metadata for Seedance 2.x, Kling 2.6/3.0 motion-control, Wan 2.6 R2V, and Wan 2.7 Reference", async () => {
+    const spy = vi.spyOn(api, "probeDuration").mockImplementation(async (url: string) => {
+      if (url === "https://example.test/shared-2s.mp4") return 2;
+      if (url === "https://example.test/shared-53s.mp4") return 5.3;
+      if (url === "https://example.test/shared-12s.mp4") return 12;
+      return 0;
+    });
+
+    try {
+      const s20 = withPrompt(model("seedance-2.0", { mode: "reference", model_version: "standard", resolution: "720p", duration: 5 }));
+      useStore.getState().updateData(s20.id, { manual: { refVideos: "https://example.test/shared-2s.mp4" } });
+      await quoteNode(s20.id, { silent: true });
+      expect(q(s20.id)).toBeCloseTo(1.26);
+      expect(useStore.getState().runtime[s20.id]?.quoteBasis).toContain("2s in + 5s out, est. metadata");
+
+      const s25 = withPrompt(model("seedance-2.5", { mode: "reference", model_version: "2.5", resolution: "720p", duration: 5 }));
+      useStore.getState().updateData(s25.id, { manual: { refVideos: "https://example.test/shared-2s.mp4" } });
+      await quoteNode(s25.id, { silent: true });
+      expect(q(s25.id)).toBeCloseTo(1.8);
+      expect(useStore.getState().runtime[s25.id]?.quoteBasis).toContain("2s in → 4s min + 5s out, est. metadata");
+
+      const s25f = withPrompt(model("seedance-2.5-flash", { mode: "reference", model_version: "2.5-flash", resolution: "720p", duration: 5 }));
+      useStore.getState().updateData(s25f.id, { manual: { refVideos: "https://example.test/shared-2s.mp4" } });
+      await quoteNode(s25f.id, { silent: true });
+      expect(q(s25f.id)).toBeCloseTo(1.17);
+      // Shared URL is probed once across all three Seedance nodes.
+      expect(spy.mock.calls.filter(([u]) => u === "https://example.test/shared-2s.mp4")).toHaveLength(1);
+
+      const s25Edit = withPrompt(model("seedance-2.5", { mode: "reference", model_version: "2.5", omni_reference_task_type: "edit", resolution: "720p" }));
+      useStore.getState().updateData(s25Edit.id, { manual: { refVideos: "https://example.test/shared-2s.mp4" } });
+      await quoteNode(s25Edit.id, { silent: true });
+      expect(useStore.getState().runtime[s25Edit.id]?.quoteStatus).toBe("unpriced");
+      expect(useStore.getState().runtime[s25Edit.id]?.quoteError).toMatch(/automatic duration \(-1\)/);
+
+      const k30 = withPrompt(model("kling-3.0", { mode: "motion-control", model_version: "standard", quality_mode: "std", sound: false }));
+      useStore.getState().updateData(k30.id, { manual: { image: "https://example.test/char.png", video: "https://example.test/shared-53s.mp4" } });
+      await quoteNode(k30.id, { silent: true });
+      expect(q(k30.id)).toBeCloseTo(0.55);
+      expect(useStore.getState().runtime[k30.id]?.quoteBasis).toContain("input 5.3s → 5s billed, est. metadata");
+
+      const k26 = withPrompt(model("kling-2.6", { mode: "motion-control", quality_mode: "std", sound: false }));
+      useStore.getState().updateData(k26.id, { manual: { image: "https://example.test/char.png", video: "https://example.test/shared-53s.mp4" } });
+      await quoteNode(k26.id, { silent: true });
+      expect(q(k26.id)).toBeCloseTo(0.5);
+
+      const w26 = withPrompt(model("wan-2.6-r2v", { model: "wan2.6-r2v-flash", resolution: "720p", duration: "5", audio: true }));
+      useStore.getState().updateData(w26.id, { manual: { refs: "https://example.test/shared-12s.mp4" } });
+      await quoteNode(w26.id, { silent: true });
+      expect(q(w26.id)).toBeCloseTo(0.4);
+      expect(useStore.getState().runtime[w26.id]?.quoteBasis).toContain("5s in + 5s out, est. metadata");
+
+      const w27 = withPrompt(model("wan-2.7", { task_type: "reference_image", resolution: "720p", duration: "5" }));
+      useStore.getState().updateData(w27.id, { manual: { refVideos: "https://example.test/shared-12s.mp4" } });
+      await quoteNode(w27.id, { silent: true });
+      expect(q(w27.id)).toBeCloseTo(0.8);
+      expect(useStore.getState().runtime[w27.id]?.quoteBasis).toContain("5s in (5s cap) + 5s out, est. metadata");
+
+      const kFail = withPrompt(model("kling-3.0", { mode: "motion-control", model_version: "standard", quality_mode: "std", sound: false }));
+      useStore.getState().updateData(kFail.id, { manual: { image: "https://example.test/char.png", video: "https://example.test/fail.mp4" } });
+      await quoteNode(kFail.id, { silent: true });
+      expect(useStore.getState().runtime[kFail.id]?.quoteStatus).toBe("unpriced");
+      expect(useStore.getState().runtime[kFail.id]?.quoteError).toMatch(/could not read the source video metadata/);
+
+      const w30 = withPrompt(model("wan-3.0", { model: "wan3.0-video", mode: "reference", resolution: "1080P", duration: "5" }));
+      useStore.getState().updateData(w30.id, { manual: { refVideos: "https://example.test/shared-2s.mp4" } });
+      await quoteNode(w30.id, { silent: true });
+      expect(useStore.getState().runtime[w30.id]?.quoteStatus).toBe("unpriced");
+      expect(useStore.getState().runtime[w30.id]?.quoteError).toMatch(/exact input-second cap\/formula/);
     } finally {
       spy.mockRestore();
     }

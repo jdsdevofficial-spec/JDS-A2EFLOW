@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ExternalLink, History, Info, ListOrdered, Loader2, Save, Search, Trash2, X, XCircle } from "lucide-react";
-import { KIND_COLORS, library, saveStatus, subworkflowLibrary, subscribeSaveStatus, useStore } from "../lib/store";
+import { KIND_COLORS, library, retryCloudSync, saveStatus, subworkflowLibrary, subscribeSaveStatus, useStore } from "../lib/store";
 import { resetSize, resetWorkflow } from "../lib/reset";
 import { acknowledgeApiHost, DEFAULT_BASE, testKey, isTrustedHost, parseHost } from "../lib/api";
 import { TEMPLATES } from "../lib/templates";
@@ -195,9 +195,10 @@ export function LibraryModal() {
           </div>
         )}
         {st.cloud === "failed" && (
-          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+          <div className="flex items-start gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[11px] text-warn">
             <AlertTriangle size={13} className="mt-px shrink-0" />
-            <span>{st.cloudMessage}</span>
+            <span className="min-w-0 flex-1 break-words">{st.cloudMessage}</span>
+            <Btn variant="subtle" size="sm" onClick={() => retryCloudSync()}>Retry sync</Btn>
           </div>
         )}
         <Btn variant="primary" className="w-full" onClick={() => { library.save(S().exportWf()); setList(library.list()); S().toast(`Saved “${name}”`, "ok"); }}><Save size={13} /> Save current as “{name}”</Btn>

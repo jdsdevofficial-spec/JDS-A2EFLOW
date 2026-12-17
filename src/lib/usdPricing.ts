@@ -185,7 +185,14 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
   }
   if (endpoint === "/v1/userWan30/start") {
     const media = Array.isArray(body.input?.media) ? body.input.media : [];
-    if (media.some((item: any) => item?.type === "reference_video")) return null; // No distinct combined input/output USD feature is documented for this route.
+    const refVideos = media.filter((item: any) => item?.type === "reference_video");
+    if (refVideos.length > 0) {
+      // Live run (Wan 3.0 Standard 480P, 5s out + 5.17s ref video) charged $0.40 (10s × $0.04/s).
+      // Require probed video metadata and an explicit positive duration (excluding -1 auto).
+      if (!opts?.inputVideoSecondsMeasured || !refVideos.every((item: any) => measuredSeconds(item?.duration) !== null)) return null;
+      const outSec = n(body.parameters?.duration);
+      if (outSec == null || outSec <= 0) return null;
+    }
     const prime = String(body.model).endsWith("-prime") ? "_prime" : "";
     return `wan30_video${prime}_${res}_per_sec`;
   }
@@ -396,6 +403,29 @@ export function estimateFromUsdCatalog(
         unitCount: billedSec,
         key,
         basisNote: `input ${round2(rawInputSec)}s → ${billedSec}s billed, est. metadata`,
+      };
+    }
+  }
+
+  // Wan 3.0 reference mode with video inputs bills (input capped at 5s + output).
+  // Matches live run: Standard 480P, 5s out + 5.17s ref video = $0.40 (10s × $0.04/s).
+  // Matches Wan 2.6 R2V / Wan 2.7's 5s cap; a >6s ref video test will verify cap vs whole-second rounding.
+  if (model.endpoint === "/v1/userWan30/start" && unit === "per_second") {
+    const media = Array.isArray(body.input?.media) ? body.input.media : [];
+    const refVideos = media.filter((item: any) => item?.type === "reference_video");
+    if (refVideos.length > 0) {
+      if (!opts?.inputVideoSecondsMeasured || duration == null || duration <= 0) return null;
+      const rawInputSec = refVideos.reduce((sum: number, item: any) => sum + (measuredSeconds(item?.duration) ?? 0), 0);
+      if (rawInputSec <= 0) return null;
+      const inputSec = Math.min(5, rawInputSec);
+      const totalSec = inputSec + duration;
+      return {
+        totalUsd: price * totalSec,
+        unitUsd: price,
+        unit,
+        unitCount: round2(totalSec),
+        key,
+        basisNote: `${round2(inputSec)}s in${rawInputSec > 5 ? " (5s cap)" : ""} + ${round2(duration)}s out, est. metadata`,
       };
     }
   }

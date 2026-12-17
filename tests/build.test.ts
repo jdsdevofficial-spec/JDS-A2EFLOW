@@ -470,4 +470,17 @@ describe("numeric fields are sent as numbers", () => {
     const { body: t2vBody } = await buildRequest(t2v.id, true);
     expect(t2vBody.quality_mode).toBe("4k");
   });
+
+  it("hides Generate sound on Kling 2.6 Standard and sends sound: false", async () => {
+    const { visibleFields } = await import("../src/lib/registry");
+    const def = getDef("kling-2.6")!;
+    expect(visibleFields(def, { mode: "motion-control", quality_mode: "std" }).some((f) => f.key === "sound")).toBe(false);
+    expect(visibleFields(def, { mode: "motion-control", quality_mode: "pro" }).some((f) => f.key === "sound")).toBe(true);
+
+    const std = withPrompt(model("kling-2.6", { mode: "motion-control", quality_mode: "std", sound: true }));
+    expect((await buildRequest(std.id, true)).body.sound).toBe(false);
+
+    const pro = withPrompt(model("kling-2.6", { mode: "motion-control", quality_mode: "pro", sound: true }));
+    expect((await buildRequest(pro.id, true)).body.sound).toBe(true);
+  });
 });

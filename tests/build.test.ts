@@ -382,6 +382,47 @@ describe("Wan 3.0 & Wan 3.0 Prime (/v1/userWan30/start) wire payload", () => {
   });
 });
 
+describe("Hailuo 2.3 (/v1/hailuoVideo/start) wire payload", () => {
+  it("keeps duration as a string enum across standard and pro tiers and validates unsupported combos", async () => {
+    const img = makeNode("media", { x: -400, y: 200 }, { media: "image" });
+    img.data.items = [{ id: "i1", url: "https://example.test/frame.png", name: "frame.png", kind: "image" }];
+    useStore.getState().addNode(img);
+
+    for (const [tier, dur, res] of [
+      ["standard", "6", "768P"],
+      ["standard", "6", "1080P"],
+      ["standard", "10", "768P"],
+      ["pro", "6", "768P"],
+      ["pro", "6", "1080P"],
+      ["pro", "10", "768P"],
+    ] as [string, string, string][]) {
+      const n = withPrompt(model("hailuo-2.3", { model: tier, duration: dur, resolution: res }));
+      useStore.getState().connect({ source: img.id, target: n.id, targetHandle: "image", sourceHandle: null } as any);
+      const { body, error } = await buildRequest(n.id, true);
+      expect(error, `${tier} ${dur}s ${res}`).toBeUndefined();
+      expect(body).toMatchObject({
+        prompt: "a cinematic shot, 35mm",
+        image_url: "https://example.test/frame.png",
+        model: tier,
+        duration: dur,
+        resolution: res,
+      });
+      expect(typeof body.duration, `${tier} ${dur}s ${res}`).toBe("string");
+    }
+
+    const numericImported = withPrompt(model("hailuo-2.3", { model: "standard", duration: 6 as any, resolution: "768P" }));
+    useStore.getState().connect({ source: img.id, target: numericImported.id, targetHandle: "image", sourceHandle: null } as any);
+    const importedRes = await buildRequest(numericImported.id, true);
+    expect(importedRes.error).toBeUndefined();
+    expect(importedRes.body.duration).toBe("6");
+    expect(typeof importedRes.body.duration).toBe("string");
+
+    const def = getDef("hailuo-2.3")!;
+    expect(def.validate?.({ model: "standard", duration: "10", resolution: "1080P" }, { image: ["https://example.test/frame.png"] })).toContain("1080P");
+    expect(def.validate?.({ model: "pro", duration: "6", resolution: "768P" }, { image: ["   "] })).toContain("non-blank");
+  });
+});
+
 /**
  * A2E declares duration/number fields as integers. Controls store text, so every model used
  * to send "5" — which the API rejects with a bare "Validation Failed". This is the whole-set
@@ -390,7 +431,7 @@ describe("Wan 3.0 & Wan 3.0 Prime (/v1/userWan30/start) wire payload", () => {
 describe("numeric fields are sent as numbers", () => {
   const NUMERIC =
     /^(duration|duration_s|duration_sel|video_time|video_time_sel|video_time_ext|number_of_images|max_images|n|num_images|num_outputs|count|width|height|seed|fps|frame_rate|num_frames)$/;
-  const STRING_DURATION_MODELS = new Set(["grok-video", "wan-2.6-r2v", "wan-2.5", "wan-2.6", "wan-2.7"]);
+  const STRING_DURATION_MODELS = new Set(["grok-video", "hailuo-2.3", "wan-2.6-r2v", "wan-2.5", "wan-2.6", "wan-2.7"]);
 
   it("no model sends a numeric field as a string, except schema-declared duration string enums", async () => {
     const offenders: string[] = [];

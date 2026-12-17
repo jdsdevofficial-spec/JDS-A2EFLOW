@@ -1,5 +1,5 @@
-import { featurePricing } from "./api";
-import { estimateFromUsdCatalog, formatUsd, usdEstimateBasis } from "./usdPricing";
+import { featurePricing, probeDuration } from "./api";
+import { estimateFromUsdCatalog, formatUsd, usdEstimateBasis, type UsdEstimateOptions } from "./usdPricing";
 import { useStore } from "./store";
 import { buildRequest } from "./build";
 import { getDef, normalizeParams } from "./registry";
@@ -13,12 +13,45 @@ import { exactModelName } from "./modelName";
 
 const st = () => useStore.getState();
 
+const durationCache = new Map<string, number>();
+const durationInFlight = new Map<string, Promise<number>>();
+const quoteSeq = new Map<string, number>();
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+async function cachedProbeDuration(url: string): Promise<number> {
+  if (!/^(https?:|blob:)/i.test(url)) return 0;
+  const cached = durationCache.get(url);
+  if (cached && cached > 0) return cached;
+  let pending = durationInFlight.get(url);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const d = await probeDuration(url);
+        const valid = Number.isFinite(d) && d > 0 ? d : 0;
+        if (valid > 0) durationCache.set(url, valid);
+        return valid;
+      } catch {
+        return 0;
+      } finally {
+        durationInFlight.delete(url);
+      }
+    })();
+    durationInFlight.set(url, pending);
+  }
+  return pending;
+}
+
 export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
   const silent = !!opts.silent;
+  const seq = (quoteSeq.get(id) ?? 0) + 1;
+  quoteSeq.set(id, seq);
+  const isStale = () => quoteSeq.get(id) !== seq;
   st().setRuntime(id, { quoting: true, quoteError: undefined, quoteStatus: undefined });
 
   try {
     const { def, body, error } = await buildRequest(id, true);
+    if (isStale()) return;
     if (error || !def) {
       st().setRuntime(id, {
         quote: null,
@@ -30,13 +63,51 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
       return;
     }
 
+    let quoteBody: Record<string, any> = body ?? {};
+    let estimateOpts: UsdEstimateOptions | undefined;
+
+    if (def.endpoint === "/v1/happyWanVideo/start" && Array.isArray(quoteBody.input?.media)) {
+      const media: any[] = quoteBody.input.media;
+      const refVideoUrls: string[] = media
+        .filter((item: any) => item?.type === "reference_video" && typeof item.url === "string")
+        .map((item: any) => item.url as string);
+      if (refVideoUrls.length > 0) {
+        const uniqueUrls = [...new Set(refVideoUrls)];
+        const measuredEntries = await Promise.all(uniqueUrls.map(async (url) => [url, await cachedProbeDuration(url)] as const));
+        if (isStale()) return;
+        const measured = new Map<string, number>(measuredEntries);
+        if (refVideoUrls.every((url) => (measured.get(url) ?? 0) > 0)) {
+          quoteBody = {
+            ...quoteBody,
+            input: {
+              ...quoteBody.input,
+              media: media.map((item: any) => (
+                item?.type === "reference_video" && typeof item.url === "string"
+                  ? { ...item, duration: round2(measured.get(item.url)!) }
+                  : item
+              )),
+            },
+          };
+        }
+      }
+    } else if (def.endpoint === "/v1/userHappyhorseVideo/start" && quoteBody.mode === "video-edit" && typeof quoteBody.edit_video_url === "string") {
+      const probed = await cachedProbeDuration(quoteBody.edit_video_url);
+      if (isStale()) return;
+      if (probed > 0) {
+        quoteBody = { ...quoteBody, input_video_seconds: round2(probed) };
+        estimateOpts = { inputVideoSecondsMeasured: true };
+      }
+    }
+
     const table = await featurePricing();
+    if (isStale()) return;
     const estimate = estimateFromUsdCatalog(
       table.usdPrices ?? {},
       table.units ?? {},
       { id: def.id, name: def.name, endpoint: def.endpoint },
-      body ?? {},
+      quoteBody,
       table.multipliers,
+      estimateOpts,
     );
     const node = st().nodes.find((n) => n.id === id);
     const label = (node?.data.title as string) || exactModelName(def, normalizeParams(def, node?.data.params));
@@ -53,6 +124,14 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
           ? `Cheap.dev publishes no separate USD catalog rate for Wan 2.7 ${String(body?.task_type ?? "this").replace(/_/g, " ")} mode (only text to video, first frame, first + last frame, image-only reference, and extend video at 720p/1080p are priced live); only the completed task's reported charge can be shown.`
         : def.endpoint === "/v1/userWan26R2V/start" && Array.isArray(body?.reference_durations) && body.reference_durations.some((d: any) => Number(d) !== 0)
           ? "Wan 2.6 Reference with video inputs bills input-video duration plus output duration; image-only references show live estimates."
+        : def.endpoint === "/v1/happyWanVideo/start" && body?.parameters?.reference_task_type === "edit"
+          ? "HappyWan Video edit bills 2× the server-measured input video duration (input + output at the resolution rate); could not read the source video metadata in this browser, so only the completed task's reported charge can be shown."
+        : def.endpoint === "/v1/happyWanVideo/start" && body?.parameters?.reference_task_type === "extend"
+          ? "HappyWan Video extend bills the server-measured input video duration plus requested output duration; could not read the source video metadata in this browser, so only the completed task's reported charge can be shown."
+        : def.endpoint === "/v1/happyWanVideo/start" && Array.isArray(body?.input?.media) && body.input.media.some((item: any) => item?.type === "reference_video")
+          ? "HappyWan with reference videos bills input-video duration plus requested output duration; could not read every reference video's metadata in this browser."
+        : def.endpoint === "/v1/userHappyhorseVideo/start" && body?.mode === "video-edit"
+          ? "HappyHorse Video edit bills the input video duration; could not read the source video metadata in this browser, so only the completed task's reported charge can be shown."
         : def.endpoint === "/v1/userImage2Video/start" && body?.generation_mode === "reference-to-video"
           ? "Cheap.dev publishes no separate USD catalog rate for A2E Video Reference mode; only the completed task's reported charge can be shown."
           : def.endpoint === "/v1/userImage2Video/start" && body?.starting_video_url
@@ -69,6 +148,7 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
     st().setRuntime(id, { quote: estimate.totalUsd, quoting: false, quoteError: undefined, quoteStatus: undefined, quoteBasis: basis });
     if (!silent) st().addLog(label, "info", `USD estimate: ${formatUsd(estimate.totalUsd)} · ${basis}`);
   } catch (error: any) {
+    if (isStale()) return;
     const msg = error?.message ?? String(error);
     st().setRuntime(id, { quote: null, quoting: false, quoteError: `Live USD catalog unavailable: ${msg}`, quoteStatus: "error", quoteBasis: undefined });
     if (!silent) st().addLog("USD estimate", "err", `Could not load Cheap.dev's live USD catalog: ${msg}`);

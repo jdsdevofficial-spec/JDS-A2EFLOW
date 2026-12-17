@@ -458,4 +458,16 @@ describe("numeric fields are sent as numbers", () => {
     const json = JSON.stringify(body);
     expect(json).not.toContain("NaN");
   });
+
+  it("normalizes Kling 3.0 motion-control off unsupported 4K and fast tier", async () => {
+    const mc = withPrompt(model("kling-3.0", { mode: "motion-control", model_version: "fast", quality_mode: "4k" }));
+    const { body: mcBody } = await buildRequest(mc.id, true);
+    expect(mcBody.model_version).toBe("standard");
+    expect(mcBody.quality_mode).toBe("std");
+    expect(mcBody.duration).toBeUndefined();
+
+    const t2v = withPrompt(model("kling-3.0", { mode: "text-to-video", model_version: "standard", quality_mode: "4k" }));
+    const { body: t2vBody } = await buildRequest(t2v.id, true);
+    expect(t2vBody.quality_mode).toBe("4k");
+  });
 });

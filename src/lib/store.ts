@@ -23,6 +23,10 @@ import {
   type LayoutDirection,
   type LayoutOpts,
 } from "./layout";
+import { planEdgeRemap, transferParams } from "./modelSwitch";
+import { planLocalizationFanout } from "./localize";
+import type { RoutePlan } from "./routeOptimizer";
+import type { PrevizScene } from "./previz";
 
 export const MEDIA_COLORS: Record<Media, string> = { text: "#94a3b8", image: "#34d399", video: "#a78bfa", audio: "#f472b6" };
 export const KIND_COLORS: Record<string, string> = { video: "#8b5cf6", image: "#10b981", audio: "#ec4899", tool: "#f59e0b", input: "#38bdf8" };
@@ -69,6 +73,8 @@ export interface Workflow {
   /** Runs that were in flight when the page closed — resumed on the next load. */
   runs?: Record<string, { taskIds: string[]; modelId: string; startedAt?: number }>;
   runSnapshots?: WorkflowRunSnapshot[];
+  /** 3D Director Desk blocking scene (optional). */
+  previzScene?: PrevizScene;
 }
 interface Snap { nodes: FlowNode[]; edges: Edge[] }
 export interface Toast { id: string; msg: string; kind: "ok" | "err" | "info" }
@@ -517,7 +523,8 @@ interface State {
   panel: { open: boolean; tab: "inspect" | "canvas" | "downloads" | "log" };
   sidebar: boolean;
   tool: "hand" | "select";
-  modal: null | "key" | "templates" | "library" | "quick" | "prices" | "shortcuts" | "reset" | "unsaved" | "happywan" | "plan" | "runs" | "compare" | "save-subflow";
+  modal: null | "key" | "templates" | "library" | "quick" | "prices" | "shortcuts" | "reset" | "unsaved" | "happywan" | "plan" | "runs" | "compare" | "save-subflow" | "storyboard" | "audit" | "optimize" | "previz";
+  previzScene?: PrevizScene;
   /** Workflow waiting to be loaded once the unsaved-work question is answered. */
   pendingLoad: Workflow | null;
   quickPos: { x: number; y: number } | null;
@@ -559,6 +566,17 @@ interface State {
   fitFrame: (id?: string) => number;
   tidyFrame: (id: string, opts?: { cols?: number; gap?: number; direction?: LayoutDirection }) => void;
   autoLayout: (opts?: { direction?: LayoutDirection; scope?: "all" | "selection"; gap?: number }) => void;
+  switchNodeModel: (id: string, targetModelId: string) => boolean;
+  activateTake: (id: string, takeId: string) => void;
+  toggleStarTake: (id: string, takeId: string) => void;
+  deleteTake: (id: string, takeId: string) => void;
+  applyRoutePlan: (plan: RoutePlan) => number;
+  mountEntityToFrame: (entityId: string, frameId?: string) => number;
+  localizeNode: (sourceId: string, langCodes: string[]) => string | null;
+  setPrevizScene: (scene: PrevizScene) => void;
+  capturePrevizToCanvas: (dataUrl: string, label: string, prompt: string) => string;
+  syncPrevizCamsToCanvas: (shots: { label: string; dataUrl: string; prompt: string }[], title: string) => string;
+  createPrevizABWorkflow: (startUrl: string, endUrl: string, label: string, prompt: string) => string;
   setRuntime: (id: string, patch: Partial<RuntimeState>) => void;
   addLog: (node: string, level: LogEntry["level"], msg: string) => void;
   toast: (msg: string, kind?: Toast["kind"]) => void;
@@ -602,6 +620,39 @@ function requoteDownstream(nodes: FlowNode[], edges: Edge[], runtime: Record<str
     for (const e of edges) if (e.source === cur) stack.push(e.target);
   }
   for (const tid of targets) requoteSoon(tid);
+}
+
+/**
+ * Upgrade a local 3D previz JPEG data URL to a hosted Cheap.dev URL when an API key is active
+ * (outside `/demo`). Keeps the instant local `data:` URL on failure or when offline/signed out.
+ */
+function upgradePrevizDataUrl(nodeId: string, itemId: string, dataUrl: string, fileName: string) {
+  if (!auth.apiKey || isDemoRoute() || !dataUrl.startsWith("data:")) return;
+  void (async () => {
+    try {
+      const res = await fetch(dataUrl);
+      const blob = await res.blob();
+      const file = new File([blob], fileName, { type: blob.type || "image/jpeg" });
+      const { uploadFile } = await import("./api");
+      const url = await uploadFile(file);
+      if (!url) return;
+      useStore.setState((s) => ({
+        nodes: s.nodes.map((n) =>
+          n.id === nodeId
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  items: ((n.data.items as any[]) ?? []).map((it) => (it.id === itemId ? { ...it, url, status: undefined } : it)),
+                },
+              }
+            : n,
+        ),
+      }));
+    } catch {
+      /* keep local data URL preview offline or if upload fails */
+    }
+  })();
 }
 
 /**
@@ -1128,6 +1179,266 @@ export const useStore = create<State>((set, get) => ({
     set({ nodes: applyFrameFits(moved, frameMembers) });
   },
 
+  switchNodeModel: (id, targetModelId) => {
+    const s = get();
+    const node = s.nodes.find((n) => n.id === id && n.type === "model");
+    if (!node) return false;
+    const fromDef = getDef(node.data.modelId);
+    const toDef = getDef(targetModelId);
+    if (!fromDef || !toDef || fromDef.id === toDef.id) return false;
+    const nextParams = transferParams(fromDef, node.data.params ?? {}, toDef);
+    const plan = planEdgeRemap(s.edges, id, fromDef, node.data.params ?? {}, toDef, nextParams);
+    s.snapshot(`switch-model:${id}`);
+    const remapMap = new Map(plan.remap.map((r) => [r.edge.id, r.toHandle]));
+    const dropIds = new Set(plan.drop.map((d) => d.edge.id));
+    const nextEdges = s.edges
+      .filter((e) => !dropIds.has(e.id))
+      .map((e) => (remapMap.has(e.id) ? { ...e, targetHandle: remapMap.get(e.id)! } : e));
+    const nextNodes = s.nodes.map((n) =>
+      n.id === id
+        ? { ...n, data: { ...n.data, modelId: toDef.id, params: nextParams } }
+        : n,
+    );
+    const prevRt = s.runtime[id];
+    set({
+      nodes: nextNodes,
+      edges: nextEdges,
+      runtime: prevRt
+        ? { ...s.runtime, [id]: { ...prevRt, quote: null, quoteError: undefined, quoteStatus: undefined, quoteBasis: undefined } }
+        : s.runtime,
+    });
+    const detail = [
+      plan.remap.length ? `${plan.remap.length} wire${plan.remap.length > 1 ? "s" : ""} remapped` : "",
+      plan.drop.length ? `${plan.drop.length} dropped` : "",
+    ].filter(Boolean).join(", ");
+    s.toast(`Switched to ${toDef.name}${detail ? ` (${detail})` : ""}`, plan.drop.length ? "info" : "ok");
+    requoteDownstream(nextNodes, nextEdges, get().runtime, id, true);
+    return true;
+  },
+
+  activateTake: (id, takeId) => {
+    const s = get();
+    const rt = s.runtime[id];
+    const take = rt?.takes?.find((t) => t.id === takeId);
+    if (!take) return;
+    set({
+      runtime: {
+        ...s.runtime,
+        [id]: { ...rt, status: "done", results: take.results, activeTakeId: take.id, coins: take.coins, finishedAt: take.createdAt },
+      },
+    });
+    s.toast(`Activated take (${take.modelName})`, "info");
+  },
+
+  toggleStarTake: (id, takeId) => {
+    const s = get();
+    const rt = s.runtime[id];
+    if (!rt?.takes?.length) return;
+    set({
+      runtime: {
+        ...s.runtime,
+        [id]: {
+          ...rt,
+          takes: rt.takes.map((t) => (t.id === takeId ? { ...t, starred: !t.starred } : t)),
+        },
+      },
+    });
+  },
+
+  deleteTake: (id, takeId) => {
+    const s = get();
+    const rt = s.runtime[id];
+    if (!rt?.takes?.length) return;
+    const remaining = rt.takes.filter((t) => t.id !== takeId);
+    const active = rt.activeTakeId === takeId ? remaining[remaining.length - 1] : remaining.find((t) => t.id === rt.activeTakeId);
+    set({
+      runtime: {
+        ...s.runtime,
+        [id]: { ...rt, takes: remaining, activeTakeId: active?.id, results: active?.results ?? (remaining.length ? rt.results : undefined) },
+      },
+    });
+  },
+
+  applyRoutePlan: (plan) => {
+    const s = get();
+    if (!plan.changes.length) return 0;
+    s.snapshot(`optimize:${plan.profile}`);
+    let nextNodes = [...s.nodes];
+    let nextEdges = [...s.edges];
+    const nextRuntime = { ...s.runtime };
+    let applied = 0;
+    for (const ch of plan.changes) {
+      const node = nextNodes.find((n) => n.id === ch.nodeId && n.type === "model");
+      const fromDef = node ? getDef(node.data.modelId) : undefined;
+      const toDef = getDef(ch.toModelId);
+      if (!node || !fromDef || !toDef) continue;
+      const remapMap = new Map(ch.edgePlan.remap.map((r) => [r.edge.id, r.toHandle]));
+      const dropIds = new Set(ch.edgePlan.drop.map((d) => d.edge.id));
+      nextEdges = nextEdges
+        .filter((e) => !dropIds.has(e.id))
+        .map((e) => (remapMap.has(e.id) ? { ...e, targetHandle: remapMap.get(e.id)! } : e));
+      nextNodes = nextNodes.map((n) =>
+        n.id === ch.nodeId ? { ...n, data: { ...n.data, modelId: toDef.id, params: ch.nextParams } } : n,
+      );
+      if (nextRuntime[ch.nodeId]) {
+        nextRuntime[ch.nodeId] = { ...nextRuntime[ch.nodeId], quote: ch.afterUsd, quoteError: undefined, quoteStatus: undefined };
+      }
+      applied++;
+    }
+    set({ nodes: nextNodes, edges: nextEdges, runtime: nextRuntime });
+    s.toast(`Optimized ${applied} node${applied === 1 ? "" : "s"} (${plan.profile})`, "ok");
+    return applied;
+  },
+
+  mountEntityToFrame: (entityId, frameId) => {
+    const s = get();
+    const entity = s.nodes.find((n) => n.id === entityId && n.type === "character");
+    if (!entity) return 0;
+    let targets: FlowNode[] = [];
+    if (frameId) {
+      const f = s.nodes.find((n) => n.id === frameId && n.type === "frame");
+      targets = f ? membersOfFrame(s.nodes, f).filter((n) => n.type === "model") : [];
+    } else {
+      const wrapping = [...captureFrameMembers(s.nodes, new Set([entityId])).keys()][0];
+      if (wrapping) {
+        const f = s.nodes.find((n) => n.id === wrapping);
+        if (f) targets = membersOfFrame(s.nodes, f).filter((n) => n.type === "model");
+      }
+      if (!targets.length) targets = s.nodes.filter((n) => n.type === "model");
+    }
+    const newEdges: Edge[] = [];
+    for (const target of targets) {
+      const alreadyImg = s.edges.some((e) => e.source === entityId && e.target === target.id);
+      if (alreadyImg) continue;
+      const seat = imageSeat(target, [...s.edges, ...newEdges]);
+      if (!seat) continue;
+      const c = { source: entityId, sourceHandle: "out", target: target.id, targetHandle: seat.id };
+      if (canConnect(s.nodes, [...s.edges, ...newEdges], c)) {
+        newEdges.push({ id: `e-${uid()}`, ...c });
+      }
+    }
+    if (!newEdges.length) {
+      s.toast("No unlinked compatible nodes found", "info");
+      return 0;
+    }
+    s.snapshot("mount-entity");
+    set({ edges: [...s.edges, ...newEdges] });
+    s.toast(`Mounted entity to ${newEdges.length} node${newEdges.length === 1 ? "" : "s"}`, "ok");
+    return newEdges.length;
+  },
+
+  localizeNode: (sourceId, langCodes) => {
+    const s = get();
+    const src = s.nodes.find((n) => n.id === sourceId);
+    if (!src || !langCodes.length) return null;
+    const { nodes, edges, frame } = planLocalizationFanout(src, langCodes, uid);
+    s.snapshot("localize-fanout");
+    set({ nodes: [frame, ...s.nodes, ...nodes], edges: [...s.edges, ...edges] });
+    s.toast(`Created ${nodes.length} localized variant${nodes.length === 1 ? "" : "s"}`, "ok");
+    return frame.id;
+  },
+
+  setPrevizScene: (previzScene) => set({ previzScene }),
+
+  capturePrevizToCanvas: (dataUrl, label, prompt) => {
+    const s = get();
+    const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 420 : 80;
+    const baseY = 120;
+    const mediaNode = makeNode("media", { x: baseX, y: baseY }, { media: "image" });
+    const itemId = uid();
+    const fileName = `${label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "previz"}.jpg`;
+    mediaNode.data = { ...mediaNode.data, label: `Previz · ${label}`, items: [{ id: itemId, url: dataUrl, name: fileName, preview: dataUrl }] };
+    const promptNode = makeNode("prompt", { x: baseX, y: baseY + 330 });
+    promptNode.data = { ...promptNode.data, label: `Blocking · ${label}`, text: prompt };
+    s.snapshot("previz-capture");
+    set({ nodes: [...s.nodes, mediaNode, promptNode] });
+    upgradePrevizDataUrl(mediaNode.id, itemId, dataUrl, fileName);
+    s.toast(`Captured "${label}" → canvas`, "ok");
+    return mediaNode.id;
+  },
+
+  syncPrevizCamsToCanvas: (shots, title) => {
+    const s = get();
+    if (!shots.length) return "";
+    const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 440 : 80;
+    const baseY = 120;
+    const cols = Math.min(3, shots.length);
+    const cellW = 360;
+    const cellH = 340;
+    const rows = Math.ceil(shots.length / cols);
+    const frameNode: FlowNode = {
+      id: uid(),
+      type: "frame",
+      position: { x: baseX - 28, y: baseY - 52 },
+      style: { width: cols * cellW + 32, height: rows * cellH + 68 },
+      data: { label: title, color: "#38bdf8" },
+    };
+    const created: FlowNode[] = [];
+    const toUpload: [string, string, string, string][] = [];
+    shots.forEach((shot, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const n = makeNode("media", { x: baseX + col * cellW, y: baseY + row * cellH }, { media: "image" });
+      const itemId = uid();
+      const fileName = `${shot.label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || `cam-${i + 1}`}.jpg`;
+      n.data = { ...n.data, label: shot.label, items: [{ id: itemId, url: shot.dataUrl, name: fileName, preview: shot.dataUrl }], note: shot.prompt };
+      created.push(n);
+      toUpload.push([n.id, itemId, shot.dataUrl, fileName]);
+    });
+    s.snapshot("previz-sync-cams");
+    set({ nodes: [frameNode, ...s.nodes, ...created] });
+    for (const [nid, iid, url, name] of toUpload) upgradePrevizDataUrl(nid, iid, url, name);
+    s.toast(`Synced ${shots.length} camera frames to canvas`, "ok");
+    return frameNode.id;
+  },
+
+  createPrevizABWorkflow: (startUrl, endUrl, label, prompt) => {
+    const s = get();
+    const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 440 : 80;
+    const baseY = 120;
+    const frameA = makeNode("media", { x: baseX, y: baseY }, { media: "image" });
+    const aId = uid();
+    const aName = `${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-start-a.jpg`;
+    frameA.data = { ...frameA.data, label: `Frame A · ${label}`, items: [{ id: aId, url: startUrl, name: aName, preview: startUrl }] };
+
+    const frameB = makeNode("media", { x: baseX, y: baseY + 300 }, { media: "image" });
+    const bId = uid();
+    const bName = `${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-end-b.jpg`;
+    frameB.data = { ...frameB.data, label: `Frame B · ${label}`, items: [{ id: bId, url: endUrl, name: bName, preview: endUrl }] };
+
+    const promptNode = makeNode("prompt", { x: baseX, y: baseY + 600 });
+    promptNode.data = { ...promptNode.data, label: `Shot Prompt · ${label}`, text: prompt };
+
+    const videoNode = makeNode("model", { x: baseX + 440, y: baseY + 200 }, { modelId: "wan-3.0" });
+    videoNode.data = {
+      ...videoNode.data,
+      label: `Wan 3.0 A→B · ${label}`,
+      params: { ...(videoNode.data.params ?? {}), mode: "first-last-frames", resolution: "480P", duration: 5 },
+    };
+
+    const newEdges: Edge[] = [
+      { id: `e-${uid()}`, source: frameA.id, sourceHandle: "out", target: videoNode.id, targetHandle: "firstFrame" },
+      { id: `e-${uid()}`, source: frameB.id, sourceHandle: "out", target: videoNode.id, targetHandle: "lastFrame" },
+      { id: `e-${uid()}`, source: promptNode.id, sourceHandle: "out", target: videoNode.id, targetHandle: "prompt" },
+    ];
+    const frameNode: FlowNode = {
+      id: uid(),
+      type: "frame",
+      position: { x: baseX - 32, y: baseY - 56 },
+      style: { width: 880, height: 880 },
+      data: { label: `Previz A→B · ${label}`, color: "#f59e0b" },
+    };
+
+    s.snapshot("previz-ab-workflow");
+    const nextNodes = [frameNode, ...s.nodes, frameA, frameB, promptNode, videoNode];
+    const nextEdges = [...s.edges, ...newEdges];
+    set({ nodes: nextNodes, edges: nextEdges });
+    upgradePrevizDataUrl(frameA.id, aId, startUrl, aName);
+    upgradePrevizDataUrl(frameB.id, bId, endUrl, bName);
+    requoteSoon(videoNode.id);
+    return videoNode.id;
+  },
+
   setRuntime: (id, patch) => set((s) => ({ runtime: { ...s.runtime, [id]: { ...({ status: "idle" } as RuntimeState), ...s.runtime[id], ...patch } } })),
   addLog: (node, level, msg) => set((s) => ({ log: [...s.log.slice(-199), { t: Date.now(), node, level, msg }] })),
   toast: (msg, kind = "info") => {
@@ -1160,7 +1471,7 @@ export const useStore = create<State>((set, get) => ({
       if (!r?.taskIds?.length) continue;
       results[id] = { status: "resuming", taskIds: r.taskIds, startedAt: r.startedAt, message: "Reconnecting to the model provider…", interruptedAt: Date.now() };
     }
-    set({ name: wf.name, nodes: wf.nodes.map((n) => ({ ...n, selected: false })), edges: oneSourcePerPreview(wf.nodes, wf.edges), runtime: results, runSnapshots: (wf.runSnapshots ?? []).slice(-20).map((run) => run.status === "running" ? { ...run, status: "interrupted", finishedAt: Date.now() } : run), past: [], future: [], lastTag: "" });
+    set({ name: wf.name, nodes: wf.nodes.map((n) => ({ ...n, selected: false })), edges: oneSourcePerPreview(wf.nodes, wf.edges), runtime: results, runSnapshots: (wf.runSnapshots ?? []).slice(-20).map((run) => run.status === "running" ? { ...run, status: "interrupted", finishedAt: Date.now() } : run), previzScene: wf.previzScene, past: [], future: [], lastTag: "" });
     // A completed load answers its own unsaved-work question.
     if (get().modal === "unsaved") set({ modal: null, pendingLoad: null });
     safeSnap = wfSnap(get());
@@ -1182,7 +1493,7 @@ export const useStore = create<State>((set, get) => ({
       if (Array.isArray(data.items)) data.items = data.items.filter((i: any) => i.url).map(({ id, url, name }: any) => ({ id, url, name }));
       return { ...n, data, selected: false, measured: undefined } as FlowNode;
     });
-    return { schemaVersion: 1, name: s.name, nodes, edges: s.edges.map((e) => ({ ...e, selected: false })), results, runs, runSnapshots: s.runSnapshots.slice(-20) };
+    return { schemaVersion: 1, name: s.name, nodes, edges: s.edges.map((e) => ({ ...e, selected: false })), results, runs, runSnapshots: s.runSnapshots.slice(-20), ...(s.previzScene ? { previzScene: s.previzScene } : {}) };
   },
 }));
 
@@ -1276,6 +1587,7 @@ function persistedSnap(w: Workflow): string {
     results: w.results ?? {},
     runs: w.runs ?? {},
     runSnapshots: w.runSnapshots ?? [],
+    previzScene: w.previzScene ?? null,
   });
 }
 

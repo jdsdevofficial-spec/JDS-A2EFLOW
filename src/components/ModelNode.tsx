@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
-import { MinusCircle, AlertTriangle, AudioLines, ChevronDown, ChevronsRight, Film, Image as ImageIcon, Link2, Loader2, Play, RotateCcw, Square, Wrench, X } from "lucide-react";
+import { MinusCircle, AlertTriangle, AudioLines, ChevronDown, ChevronsRight, Film, Image as ImageIcon, Link2, Loader2, Play, RotateCcw, Square, Star, Wrench, X } from "lucide-react";
 import type { FlowNode, ModelDef, Params, Port } from "../lib/types";
 import { KIND_COLORS, MEDIA_COLORS, feedsPreview, useStore } from "../lib/store";
 import { getDef, normalizeParams, portMax, portMin, visibleFields, visiblePorts } from "../lib/registry";
@@ -426,10 +426,39 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
             <div className="rounded-lg border border-dashed border-line py-2 text-center text-[10px] text-mute">Output shown in the connected Preview</div>
           )}
           {done && !toPreview ? <ResultView results={rt!.results!} color={color} compact={collapsed} /> : null}
+          {!collapsed && (rt?.takes?.length ?? 0) > 1 && (
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line bg-field/70 px-1.5 py-1">
+              <span className="mr-0.5 text-[9px] font-semibold uppercase tracking-wide text-mute">Takes</span>
+              {rt!.takes!.map((take, idx) => {
+                const active = take.id === rt!.activeTakeId;
+                return (
+                  <div key={take.id} className={cx("flex items-center rounded border text-[9px] transition", active ? "border-accent bg-accent/15 text-ink" : "border-line bg-panel text-mute hover:text-ink")}>
+                    <button
+                      type="button"
+                      className="nodrag px-1.5 py-0.5 font-mono"
+                      onClick={() => useStore.getState().activateTake(id, take.id)}
+                      title={`${take.modelName}${take.quoteUsd != null ? ` · $${take.quoteUsd.toFixed(2)}` : ""} · ${new Date(take.createdAt).toLocaleTimeString()}`}
+                    >
+                      v{idx + 1}
+                    </button>
+                    <button
+                      type="button"
+                      className={cx("nodrag pr-1 transition", take.starred ? "text-amber-400" : "opacity-40 hover:opacity-100")}
+                      onClick={() => useStore.getState().toggleStarTake(id, take.id)}
+                      title={take.starred ? "Unstar take" : "Star take (protected from pruning)"}
+                      aria-label={take.starred ? `Unstar take ${idx + 1}` : `Star take ${idx + 1}`}
+                    >
+                      <Star size={8} fill={take.starred ? "currentColor" : "none"} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {done && (
             <div className="flex items-center justify-between text-[10px] text-mute">
               <span>{rt!.results!.length} output{rt!.results!.length > 1 ? "s" : ""}{rt!.finishedAt && rt!.startedAt ? ` · ${Math.round((rt!.finishedAt - rt!.startedAt) / 1000)}s` : ""}</span>
-
+              {(rt?.takes?.length ?? 0) > 1 && <span>{rt!.takes!.length} takes saved</span>}
             </div>
           )}
         </div>

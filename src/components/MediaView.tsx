@@ -28,7 +28,9 @@ export async function downloadUrl(url: string, type: Media, filename?: string) {
   }
 }
 
-export function ResultView({ results, color, compact, box }: { results: Result[]; color: string; compact?: boolean; box?: { w: number; h: number } }) {
+export function ResultView({ results, color, compact, box, deferVideo }: { results: Result[]; color: string; compact?: boolean; box?: { w: number; h: number }; deferVideo?: boolean }) {
+  const deferSetting = useStore((s) => s.settings.deferCanvasVideo ?? true);
+  const useDeferredVideo = deferVideo ?? deferSetting;
   const view = (url: string, type: Media) => useStore.getState().set({ viewer: { url, type } });
   const toast = useStore((s) => s.toast);
   const uploadLocal = async (r: Result) => {
@@ -85,6 +87,7 @@ export function ResultView({ results, color, compact, box }: { results: Result[]
           <MediaFrame
             src={r.url!}
             kind="video"
+            deferVideo={useDeferredVideo}
             {...(box ? { box } : { max: compact ? 150 : 320 })}
             className="rounded-none border-0 bg-black"
             /*

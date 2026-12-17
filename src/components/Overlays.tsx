@@ -120,29 +120,87 @@ export function ApiKeyModal() {
   );
 }
 
+import { estimateModelUsd } from "../lib/modelSwitch";
+
 /* ───────── Templates ───────── */
 export function TemplatesModal() {
   const S = useStore.getState;
   const rf = useReactFlow();
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("All");
+  const catalogEntries = useMemo(() => TEMPLATES.map((t) => {
+    const wf = t.build();
+    let estUsd = 0;
+    let pricedCount = 0;
+    let modelCount = 0;
+    for (const n of wf.nodes) {
+      if (n.type !== "model") continue;
+      modelCount++;
+      const def = getDef(n.data.modelId);
+      const est = def ? estimateModelUsd(def, n.data.params ?? {}) : null;
+      if (est) { estUsd += est.totalUsd; pricedCount++; }
+    }
+    return { t, category: t.category ?? "Multi-model", estUsd: pricedCount > 0 ? estUsd : null, complete: modelCount > 0 && pricedCount === modelCount, modelCount };
+  }), []);
+  const categories = useMemo(() => ["All", ...new Set(catalogEntries.map((e) => e.category))], [catalogEntries]);
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return catalogEntries.filter(({ t, category: cat }) => {
+      if (category !== "All" && cat !== category) return false;
+      if (!q) return true;
+      return [t.name, t.desc, cat, ...t.tags].some((s) => s.toLowerCase().includes(q));
+    });
+  }, [catalogEntries, category, query]);
+
   return (
-    <Modal title="Start from a template" onClose={() => S().set({ modal: null })} width={720}>
-      <div className="grid gap-3 p-5 sm:grid-cols-2">
-        {TEMPLATES.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => {
-              if (S().nodes.length && !confirm("Replace the current canvas with this template?")) return;
-              S().load(t.build());
-              S().set({ modal: null });
-              setTimeout(() => rf.fitView({ padding: 0.15, duration: 500 }), 80);
-            }}
-            className="group rounded-xl border border-line bg-panel2 p-4 text-left transition hover:border-accent"
-          >
-            <div className="text-sm font-semibold">{t.name}</div>
-            <p className="mt-1 text-xs text-mute">{t.desc}</p>
-            <div className="mt-3 flex flex-wrap gap-1">{t.tags.map((x) => <span key={x} className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent">{x}</span>)}</div>
-          </button>
-        ))}
+    <Modal title={`Start from a template (${TEMPLATES.length})`} onClose={() => S().set({ modal: null })} width={780}>
+      <div className="space-y-3 p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            className="a2e-field !h-8 min-w-[200px] flex-1 text-xs"
+            placeholder="Search short drama, UGC ad, motion comic, Wan, Seedance…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <div className="flex flex-wrap gap-1">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategory(cat)}
+                className={cx("rounded-full border px-2.5 py-1 text-[10px] font-medium transition", category === cat ? "border-accent bg-accent text-white" : "border-line bg-field text-mute hover:text-ink")}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid max-h-[60vh] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
+          {filtered.map(({ t, category: cat, estUsd, complete, modelCount }) => (
+            <button
+              key={t.id}
+              onClick={() => {
+                if (S().nodes.length && !confirm("Replace the current canvas with this template?")) return;
+                S().load(t.build());
+                S().set({ modal: null });
+                setTimeout(() => rf.fitView({ padding: 0.15, duration: 500 }), 80);
+              }}
+              className="group rounded-xl border border-line bg-panel2 p-4 text-left transition hover:border-accent"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="text-sm font-semibold">{t.name}</div>
+                {modelCount > 0 && estUsd != null && (
+                  <span className="shrink-0 rounded-full border border-ok/35 bg-ok-soft px-2 py-0.5 font-mono text-[9px] font-medium text-ok" title={complete ? "Live USD estimate from Cheap.dev catalog" : "Partial live estimate (some nodes require duration/input probing)"}>
+                    {complete ? `≈ ${formatUsd(estUsd)}` : `~${formatUsd(estUsd)}+`}
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 text-[10px] font-medium uppercase tracking-wide text-mute">{cat}</div>
+              <p className="mt-1 text-xs text-mute">{t.desc}</p>
+              <div className="mt-3 flex flex-wrap gap-1">{t.tags.map((x) => <span key={x} className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent">{x}</span>)}</div>
+            </button>
+          ))}
+        </div>
       </div>
     </Modal>
   );

@@ -22,6 +22,7 @@
     "react": "19.2.6",
     "react-dom": "19.2.6",
     "tailwind-merge": "3.4.0",
+    "three": "^0.187.0",
     "yaml": "^2.9.1",
     "zustand": "^5.1.0"
   },
@@ -32,6 +33,7 @@
     "@types/node": "22.19.17",
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "5.1.1",
     "eslint": "^9.39.5",
     "eslint-config-next": "^15.5.29",

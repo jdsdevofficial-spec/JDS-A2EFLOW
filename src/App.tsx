@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { loadSaved, useStore, workflowUnsaved } from "./lib/store";
 import { resumeInterrupted } from "./lib/engine";
@@ -14,6 +14,10 @@ import { ResetModal, ApiKeyModal, LibraryModal, Lightbox, QuickAdd, ShortcutsMod
 import { PriceModal } from "./components/PriceModal";
 import { UnsavedModal } from "./components/UnsavedModal";
 import { HappyWanShowcase } from "./components/HappyWanShowcase";
+import { StoryboardModal, AuditModal, RouteOptimizerModal } from "./components/StudioModals";
+
+// Lazy-load the Three.js 3D Director Desk so WebGL stays out of the initial canvas bundle.
+const PrevizModal = lazy(() => import("./components/PrevizModal").then((m) => ({ default: m.PrevizModal })));
 
 // Restore the last session (or open a starter template) before first paint.
 const saved = loadSaved();
@@ -155,6 +159,14 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
       {modal === "runs" && <WorkflowRunsModal />}
       {modal === "compare" && <CompareModelsModal />}
       {modal === "save-subflow" && <SaveSubworkflowModal />}
+      {modal === "storyboard" && <StoryboardModal />}
+      {modal === "audit" && <AuditModal />}
+      {modal === "optimize" && <RouteOptimizerModal />}
+      {modal === "previz" && (
+        <Suspense fallback={<div className="fixed inset-0 z-[90] grid place-items-center bg-[#0c0e16]/95 text-xs text-mute">Loading 3D Director Desk…</div>}>
+          <PrevizModal />
+        </Suspense>
+      )}
       <Lightbox />
       <Toasts />
     </ReactFlowProvider>

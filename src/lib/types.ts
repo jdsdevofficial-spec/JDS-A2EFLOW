@@ -134,6 +134,19 @@ export type FlowNode = Node<Record<string, any>>;
  */
 export type RunStatus = "idle" | "queued" | "awaitingApproval" | "uploading" | "submitting" | "processing" | "resuming" | "done" | "skipped" | "error";
 
+export interface NodeTake {
+  id: string;
+  createdAt: number;
+  modelId: string;
+  modelName: string;
+  params: Params;
+  results: Result[];
+  quoteUsd?: number;
+  coins?: number;
+  durationMs?: number;
+  starred?: boolean;
+}
+
 export interface RuntimeState {
   status: RunStatus;
   message?: string;
@@ -142,6 +155,10 @@ export interface RuntimeState {
   startedAt?: number;
   finishedAt?: number;
   results?: Result[];
+  /** Preserved take history so model/param re-runs never overwrite earlier outputs. */
+  takes?: NodeTake[];
+  /** Which entry in `takes` is currently active and exposed downstream. */
+  activeTakeId?: string;
   /** Raw legacy coin charge reported by the compatible API; never used as a price estimate. */
   coins?: number;
   error?: string;
@@ -188,6 +205,12 @@ export interface Settings {
   soundStyle?: "subtle" | "chime";
   /** Play on each node finishing, rather than only when a whole workflow finishes. */
   soundOnNode?: boolean;
+  /** Active BYOK provider preference; defaults to Cheap.dev. */
+  providerId?: "cheapdev" | "fal" | "wavespeed" | "openai-compatible";
+  /** Optional per-run budget guard in USD (0/undefined = disabled). */
+  maxRunBudgetUsd?: number;
+  /** Defer offscreen/unfocused canvas <video> elements to static posters for smoother pan/zoom. */
+  deferCanvasVideo?: boolean;
 }
 
 export interface LogEntry {

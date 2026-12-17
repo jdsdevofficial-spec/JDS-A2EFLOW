@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background, BackgroundVariant, Controls, MiniMap, Panel, ReactFlow, SelectionMode, useReactFlow, useStoreApi, type Connection, type Edge, type OnNodeDrag,
 } from "@xyflow/react";
-import { DollarSign, Copy, ClipboardPaste, Frame, Grid3x3, Group, Hand, LayoutGrid, Magnet, Map as MapIcon, Maximize, Maximize2, MousePointer2, Play, Plus, StickyNote, Trash2, ChevronsUpDown, CopyPlus, Square, Scissors, Workflow } from "lucide-react";
+import { Box, DollarSign, Copy, ClipboardPaste, Frame, Grid3x3, Group, Hand, LayoutGrid, Magnet, Map as MapIcon, Maximize, Maximize2, MousePointer2, Play, Plus, StickyNote, Trash2, ChevronsUpDown, CopyPlus, Square, Scissors, Workflow } from "lucide-react";
 import type { FlowNode } from "../lib/types";
 import { MEDIA_COLORS, KIND_COLORS, canConnect, makeNode, outTypes, useStore } from "../lib/store";
 import { getDef } from "../lib/registry";
@@ -583,6 +583,7 @@ function ContextMenu({ menu, onClose }: { menu: Menu; onClose: () => void }) {
             <MenuItem icon={<Plus size={14} />} label="Add node…" hint="Ctrl K" onClick={go(() => S().set({ modal: "quick", quickPos: menu.flow }))} />
             <MenuItem icon={<StickyNote size={14} />} label="Add note" onClick={go(() => addNode({ type: "note" }, menu.flow))} />
             <MenuItem icon={<Frame size={14} />} label="Add group frame" onClick={go(() => addNode({ type: "frame" }, menu.flow))} />
+            <MenuItem icon={<Box size={14} />} label="Open 3D Director Desk" onClick={go(() => S().set({ modal: "previz" }))} />
             <div className="my-1 h-px bg-line" />
             <MenuItem icon={<ClipboardPaste size={14} />} label="Paste" hint="Ctrl V" onClick={go(() => S().paste())} />
             <MenuItem icon={<MousePointer2 size={14} />} label="Select all" hint="Ctrl A" onClick={go(() => S().selectAll())} />

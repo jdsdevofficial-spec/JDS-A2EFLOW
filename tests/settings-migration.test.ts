@@ -31,6 +31,12 @@ describe("settings migration", () => {
     expect(out.nodeWidth).toBe(420);
   });
 
+  it("preserves the optional Atelier luxury theme choice", () => {
+    const saved = { ...defaultSettings, theme: "atelier", _rev: 2 } as any;
+    const out = migrateSettings(saved);
+    expect(out.theme).toBe("atelier");
+  });
+
   it("is a no-op for a settings object that predates revisions", () => {
     // No `_rev` at all is treated as revision 1 — the oldest shape.
     const out = migrateSettings({ ...defaultSettings, edgeColorByGroup: false } as any);

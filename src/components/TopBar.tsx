@@ -18,6 +18,7 @@ export function TopBar() {
   const setName = useStore((s) => s.setName);
   const sidebar = useStore((s) => s.sidebar);
   const panel = useStore((s) => s.panel);
+  const theme = useStore((s) => s.settings.theme);
   const keySet = useStore((s) => s.apiKeySet);
   const apiToken = useStore(() => auth.apiKey);
   const baseUrl = useStore((s) => s.baseUrl);
@@ -152,11 +153,11 @@ export function TopBar() {
       : accountBalance.error ?? "Click to refresh your Cheap.dev wallet balance.";
 
   return (
-    <header className="relative z-40 flex h-12 min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-panel px-2 sm:gap-2 sm:px-3">
+    <header className="a2e-topbar relative z-40 flex h-12 min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-panel px-2 sm:gap-2 sm:px-3">
       {!sidebar && <IconBtn onClick={() => S().set({ sidebar: true })} title="Show library"><PanelLeftOpen size={16} /></IconBtn>}
       <div className="flex items-center gap-2 pr-1">
-        <div className="grid h-7 w-7 place-items-center rounded-lg bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white shadow-[0_4px_16px_-4px_#a855f7]"><Sparkles size={15} /></div>
-        <div className="hidden text-[13px] font-bold tracking-tight sm:block">A2E Flow</div>
+        <div className="a2e-brand-mark grid h-7 w-7 place-items-center rounded-lg"><Sparkles size={15} /></div>
+        <div className="a2e-brand-title hidden text-[13px] sm:block">A2E Flow</div>
       </div>
       <div className="mx-1 h-5 w-px bg-line" />
       <CaretSafeInput className="hidden w-44 truncate rounded-md bg-transparent px-2 py-1 text-xs font-medium outline-none hover:bg-panel2 focus:bg-panel2 lg:block" value={name} onValue={setName} spellCheck={false} aria-label="Workflow name" />
@@ -169,14 +170,16 @@ export function TopBar() {
             (save.cloud === "saved" ? " · synced to your account" : "")
           }
         >
-          <Check size={11} className="text-emerald-400" /> Saved
+          <Check size={11} className="text-ok" /> Saved
           {save.cloud === "failed" && (
-            <span
-              className="ml-1 inline-flex items-center gap-1 rounded border border-warn/40 bg-warn-soft px-1 py-0.5 text-warn"
+            <button
+              type="button"
+              onClick={() => S().set({ modal: "library" })}
+              className="ml-1 inline-flex items-center gap-1 rounded border border-warn/40 bg-warn-soft px-1 py-0.5 text-warn hover:brightness-110"
               title={save.cloudMessage}
             >
               <AlertTriangle size={10} /> cloud
-            </span>
+            </button>
           )}
         </span>
       ) : (
@@ -210,7 +213,7 @@ export function TopBar() {
           <span className="hidden items-center gap-1 text-[10px] text-mute xl:flex" title="Nodes finished and in flight this session">
             <Loader2 size={11} className="animate-spin" /> {finished} done · {running} running
           </span>
-          <Btn variant="danger" className="border border-red-500/40 px-2 sm:px-3" onClick={stopAll} aria-label={`Stop ${running} running nodes`}><Square size={12} fill="currentColor" /> <span className="hidden sm:inline">Stop</span> ({running})</Btn>
+          <Btn variant="danger" className="border border-danger/40 px-2 sm:px-3" onClick={stopAll} aria-label={`Stop ${running} running nodes`}><Square size={12} fill="currentColor" /> <span className="hidden sm:inline">Stop</span> ({running})</Btn>
         </>
       ) : (
         <RunScope />
@@ -230,7 +233,7 @@ export function TopBar() {
           aria-controls={moreMenuId}
         ><MoreHorizontal size={17} /></IconBtn>
         {moreOpen && (
-          <div id={moreMenuId} ref={moreMenuRef} role="dialog" aria-label="Additional workflow actions" className="absolute right-0 top-full z-[60] mt-1 max-h-[min(75vh,520px)] w-64 overflow-y-auto rounded-xl border border-line bg-panel p-1.5 shadow-2xl">
+          <div id={moreMenuId} ref={moreMenuRef} role="dialog" aria-label="Additional workflow actions" className="a2e-glass-menu absolute right-0 top-full z-[60] mt-1 max-h-[min(75vh,520px)] w-64 overflow-y-auto rounded-xl border border-line bg-panel p-1.5 shadow-2xl">
             <div className="px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-mute">Workflow</div>
             <label className="block px-2 pb-2 pt-1 text-[10px] text-mute lg:hidden">
               Workflow name
@@ -252,6 +255,27 @@ export function TopBar() {
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().setPanel(panel.open && panel.tab === "downloads" ? { open: false } : { open: true, tab: "downloads" }); setMoreOpen(false); }}><FolderDown size={14} /> Finished files</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "shortcuts" }); setMoreOpen(false); }}><Keyboard size={14} /> Keyboard shortcuts</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 sm:hidden" onClick={() => { S().setPanel({ open: !panel.open }); setMoreOpen(false); }}><PanelRight size={14} /> Toggle side panel</button>
+            <div className="my-1 h-px bg-line" />
+            <div className="px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-mute">Appearance</div>
+            <div className="grid grid-cols-3 gap-1 px-2 pb-1.5 pt-0.5">
+              {([["dark", "Dark"], ["light", "Light"], ["atelier", "Atelier"]] as const).map(([value, label]) => {
+                const active = theme === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    data-active={active ? "1" : undefined}
+                    onClick={() => { S().setSettings({ theme: value }); setMoreOpen(false); }}
+                    className={cx(
+                      "a2e-chip rounded-md border px-1.5 py-1 text-[10px] font-medium transition",
+                      active ? "border-accent bg-accent/15 text-ink" : "border-line bg-field text-mute hover:text-ink",
+                    )}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
@@ -261,7 +285,7 @@ export function TopBar() {
         onClick={() => apiToken ? void refreshAccountBalance(true) : S().set({ modal: "key" })}
         aria-label={`Cheap.dev balance ${balanceLabel}${accountBalance.loading ? ", refreshing" : ""}. ${apiToken ? "Click to refresh." : "Add an API token to check."}`}
         title={balanceTitle}
-        className="inline-flex h-7 min-w-0 items-center gap-1 rounded-lg border border-line bg-panel2 px-1.5 text-[11px] font-mono tabular-nums text-ink transition hover:border-accent sm:px-2"
+        className="a2e-glass-pill inline-flex h-7 min-w-0 items-center gap-1 rounded-lg border border-line bg-panel2 px-1.5 text-[11px] font-mono tabular-nums text-ink transition hover:border-accent sm:px-2"
       >
         {accountBalance.loading ? <Loader2 size={12} className="animate-spin" /> : <Wallet size={12} className="hidden sm:block" />}
         <span>{balanceLabel}</span>
@@ -270,7 +294,7 @@ export function TopBar() {
         onClick={() => S().set({ modal: "key" })}
         aria-label={keySet ? "Cheap.dev API token set" : "Add Cheap.dev API token"}
         title={keySet ? "Cheap.dev API token set — click to manage" : "Add Cheap.dev API token"}
-        className={cx("flex h-8 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs font-medium transition", keySet ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/15" : "animate-pulse border-amber-500/40 bg-amber-500/10 text-amber-400")}
+        className={cx("flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 sm:px-2.5 text-xs font-medium transition", keySet ? "border-ok/35 bg-ok-soft text-ok hover:brightness-110" : "animate-pulse border-warn/40 bg-warn-soft text-warn")}
       >
         <KeyRound size={13} /> <span className="hidden sm:inline">{keySet ? "Token set" : "Add token"}</span>
       </button>

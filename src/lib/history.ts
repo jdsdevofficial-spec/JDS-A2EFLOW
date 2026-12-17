@@ -202,13 +202,38 @@ const nested = (obj: any, depth: number): Record<string, unknown> => {
   return {};
 };
 
-const toItem = (family: string, model: string, r: any, kind: Media | null, def?: ModelDef): HistoryItem[] => {
-  const urls = urlsIn(r, kind);
-  const coins = Number(r?.coins);
-  const created = parseWhen(r?.createdAt ?? r?.created_at ?? r?.createTime ?? r?.created);
-  const expires = parseWhen(
-    r?.expirationDate ?? r?.expiration_date ?? r?.expireAt ?? r?.expire_at ?? r?.expiresAt ?? r?.expires_at ?? r?.expiredAt,
+/**
+ * Resolve hosted-file expiration metadata across A2E / Cheap.dev task schemas.
+ *
+ * Families do not agree on one field name:
+ *  - `GenerationTask` / `SunoMusicTask` / `KlingOmniTask`: `expirationDate`, `remainingDays`, `isExpired` (+ total `expirationDays`)
+ *  - `happyWanVideo`: `result_url_expires_at`
+ *  - `SeedAudioTask`: `expiration_time`, `expiration_days` (total retention days from creation)
+ *  - `share/downloadUrl`: `expires_at`
+ */
+export function resolveExpiry(r: any, created?: number, now = Date.now()): { expiresAt?: number; expiresInDays?: number; expired?: boolean } {
+  const directExpires = parseWhen(
+    r?.expirationDate ??
+      r?.expiration_date ??
+      r?.result_url_expires_at ??
+      r?.expiration_time ??
+      r?.expirationTime ??
+      r?.expireAt ??
+      r?.expire_at ??
+      r?.expiresAt ??
+      r?.expires_at ??
+      r?.expiredAt,
   );
+  // `expirationDays` / `expiration_days` is the *total retention period* from creation, not days
+  // left today — only convert it to a deadline when we know when the task was created.
+  const rawRetention = r?.expirationDays ?? r?.expiration_days;
+  const retentionDays = rawRetention === undefined || rawRetention === null || rawRetention === "" ? NaN : Number(rawRetention);
+  const expires =
+    directExpires !== undefined
+      ? directExpires
+      : created !== undefined && Number.isFinite(retentionDays) && retentionDays > 0
+        ? created + retentionDays * 86_400_000
+        : undefined;
   // `remainingDays` is only one of the ways A2E reports this, and it is frequently absent even when
   // `expirationDate` is present. A2E deletes results after a few days, so a missing countdown must
   // fall back to the date rather than showing nothing.
@@ -216,8 +241,21 @@ const toItem = (family: string, model: string, r: any, kind: Media | null, def?:
   const parsedDays = rawDays === undefined || rawDays === null || rawDays === "" ? NaN : Number(rawDays);
   const days =
     Number.isFinite(parsedDays) ? parsedDays
-      : expires !== undefined ? (expires - Date.now()) / 86_400_000
+      : expires !== undefined ? (expires - now) / 86_400_000
         : NaN;
+  const expired = r?.isExpired === true || r?.is_expired === true || (expires !== undefined && expires <= now) ? true : undefined;
+  return {
+    expiresAt: expires,
+    expiresInDays: Number.isFinite(days) ? days : undefined,
+    expired,
+  };
+}
+
+const toItem = (family: string, model: string, r: any, kind: Media | null, def?: ModelDef): HistoryItem[] => {
+  const urls = urlsIn(r, kind);
+  const coins = Number(r?.coins);
+  const created = parseWhen(r?.createdAt ?? r?.created_at ?? r?.createTime ?? r?.created);
+  const { expiresAt: expires, expiresInDays: days, expired } = resolveExpiry(r, created);
   // Poster/thumbnail only — shown next to a row, never listed as its own download.
   const cover = firstUrl(r, ["cover_url", "result_cover", "result_cover_url", "cover", "thumb_url", "preview_url", "image_url"]);
   // The exact model only: records from one family can come from different tiers, and the family
@@ -233,8 +271,8 @@ const toItem = (family: string, model: string, r: any, kind: Media | null, def?:
     coins: Number.isFinite(coins) ? coins : undefined,
     createdAt: created,
     expiresAt: expires,
-    expiresInDays: Number.isFinite(days) ? days : undefined,
-    expired: r?.isExpired === true || r?.is_expired === true || (expires !== undefined && expires <= Date.now()) ? true : undefined,
+    expiresInDays: days,
+    expired,
     status: r?.current_status ?? r?.status,
   }));
 };

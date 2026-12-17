@@ -83,3 +83,65 @@ describe("which records count as finished", () => {
     expect(isFinished({ _id: "x", current_status: "" })).toBe(true);
   });
 });
+
+describe("hosted-file expiry resolution", () => {
+  const DAY = 86_400_000;
+  const NOW = Date.parse("2026-12-16T12:00:00Z");
+
+  it("reads Happy Wan's result_url_expires_at timestamp", async () => {
+    const { resolveExpiry } = await import("../src/lib/history");
+    const target = NOW + 3 * DAY;
+    const out = resolveExpiry({ result_url_expires_at: new Date(target).toISOString() }, NOW, NOW);
+    expect(out.expiresAt).toBe(target);
+    expect(out.expiresInDays).toBeCloseTo(3, 5);
+    expect(out.expired).toBeUndefined();
+  });
+
+  it("reads Seed Audio's expiration_time and marks past deadlines expired", async () => {
+    const { resolveExpiry } = await import("../src/lib/history");
+    const future = NOW + 2 * DAY;
+    expect(resolveExpiry({ expiration_time: new Date(future).toISOString() }, NOW, NOW)).toMatchObject({
+      expiresAt: future,
+      expired: undefined,
+    });
+    const past = NOW - DAY;
+    expect(resolveExpiry({ expiration_time: new Date(past).toISOString() }, NOW - 4 * DAY, NOW)).toMatchObject({
+      expiresAt: past,
+      expired: true,
+    });
+  });
+
+  it("derives expiry from expiration_days or expirationDays using createdAt", async () => {
+    const { resolveExpiry } = await import("../src/lib/history");
+    const created = NOW - DAY;
+    const seed = resolveExpiry({ expiration_days: 3 }, created, NOW);
+    expect(seed.expiresAt).toBe(created + 3 * DAY);
+    expect(seed.expiresInDays).toBeCloseTo(2, 5);
+
+    const kling = resolveExpiry({ expirationDays: 7 }, created, NOW);
+    expect(kling.expiresAt).toBe(created + 7 * DAY);
+    expect(kling.expiresInDays).toBeCloseTo(6, 5);
+  });
+
+  it("does not invent a deadline from expirationDays when createdAt is missing", async () => {
+    const { resolveExpiry } = await import("../src/lib/history");
+    expect(resolveExpiry({ expiration_days: 3 }, undefined, NOW)).toEqual({
+      expiresAt: undefined,
+      expiresInDays: undefined,
+      expired: undefined,
+    });
+  });
+
+  it("prefers explicit timestamps and remainingDays over total retention period", async () => {
+    const { resolveExpiry } = await import("../src/lib/history");
+    const created = NOW - 2 * DAY;
+    const explicit = NOW + 5 * DAY;
+    const out = resolveExpiry(
+      { expirationDate: new Date(explicit).toISOString(), expirationDays: 3, remainingDays: 4 },
+      created,
+      NOW,
+    );
+    expect(out.expiresAt).toBe(explicit);
+    expect(out.expiresInDays).toBe(4);
+  });
+});

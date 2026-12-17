@@ -3,6 +3,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { loadSaved, useStore, workflowUnsaved } from "./lib/store";
 import { resumeInterrupted } from "./lib/engine";
 import { bootstrapSync } from "./lib/bootstrap";
+import type { PublicSupabaseConfig } from "./lib/supabase/client";
 import { DEFAULT_TEMPLATE_ID, TEMPLATES } from "./lib/templates";
 import { isDemoRoute, lockPresetWorkflow } from "./lib/demoMode";
 import { Canvas } from "./components/Canvas";
@@ -29,7 +30,7 @@ if (saved && Array.isArray(saved.nodes) && saved.nodes.length) {
   useStore.getState().load(isDemoRoute() ? lockPresetWorkflow(wf) : wf);
 }
 
-export default function App() {
+export default function App({ supabaseConfig = null }: { supabaseConfig?: PublicSupabaseConfig | null }) {
   const theme = useStore((s) => s.settings.theme);
   const accent = useStore((s) => s.settings.accent);
   const modal = useStore((s) => s.modal);
@@ -43,12 +44,18 @@ export default function App() {
   // Restore the signed-in user's workflows/settings from the cloud. Runs after
   // first paint so a slow network can never blank the canvas.
   useEffect(() => {
-    if (!isDemoRoute()) void bootstrapSync(saved);
-  }, []);
+    if (!isDemoRoute()) void bootstrapSync(saved, supabaseConfig);
+  }, [supabaseConfig]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    document.documentElement.style.setProperty("--c-accent", accent);
+    // Preserve Atelier's signature brushed champagne-gold accent when the untouched
+    // default violet swatch is still stored; custom user swatches still win.
+    if (theme === "atelier" && accent.toLowerCase() === "#8b5cf6") {
+      document.documentElement.style.removeProperty("--c-accent");
+    } else {
+      document.documentElement.style.setProperty("--c-accent", accent);
+    }
   }, [theme, accent]);
 
   // Narrow and portrait windows: the two side panels (286px + 318px) used to squeeze
@@ -125,7 +132,7 @@ export default function App() {
 
   return (
     <ReactFlowProvider>
-      <div className="flex h-full w-full flex-col bg-bg text-ink">
+      <div className="a2e-app-shell flex h-full w-full flex-col bg-bg text-ink">
         <TopBar />
         <div className="flex min-h-0 flex-1">
           <Sidebar />

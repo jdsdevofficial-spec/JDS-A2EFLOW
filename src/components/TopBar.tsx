@@ -163,22 +163,25 @@ export function TopBar() {
       <CaretSafeInput className="hidden w-44 truncate rounded-md bg-transparent px-2 py-1 text-xs font-medium outline-none hover:bg-panel2 focus:bg-panel2 lg:block" value={name} onValue={setName} spellCheck={false} aria-label="Workflow name" />
 
       {save.ok ? (
-        <span
-          className="hidden items-center gap-1 text-[10px] text-mute md:flex"
-          title={
-            (save.at ? `Saved to this browser at ${new Date(save.at).toLocaleTimeString()}` : "Saved automatically in this browser") +
-            (save.cloud === "saved" ? " · synced to your account" : "")
-          }
-        >
-          <Check size={11} className="text-ok" /> Saved
+        <span className="flex items-center gap-1 text-[10px] text-mute">
+          <span
+            className="hidden items-center gap-1 whitespace-nowrap md:flex"
+            title={
+              (save.at ? `Saved to this browser at ${new Date(save.at).toLocaleTimeString()}` : "Saved automatically in this browser") +
+              (save.cloud === "saved" ? " · synced to your account" : save.cloudSyncing ? " · syncing to your account…" : "")
+            }
+          >
+            {save.cloudSyncing ? <Loader2 size={11} className="animate-spin text-mute" /> : <Check size={11} className="text-ok" />}
+            {save.cloud === "saved" ? "Synced" : save.cloudSyncing ? "Syncing…" : "Saved"}
+          </span>
           {save.cloud === "failed" && (
             <button
               type="button"
               onClick={() => S().set({ modal: "library" })}
-              className="ml-1 inline-flex items-center gap-1 rounded border border-warn/40 bg-warn-soft px-1 py-0.5 text-warn hover:brightness-110"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-warn/40 bg-warn-soft px-1.5 py-0.5 text-warn hover:brightness-110"
               title={save.cloudMessage}
             >
-              <AlertTriangle size={10} /> cloud
+              <AlertTriangle size={10} /> Sync issue
             </button>
           )}
         </span>

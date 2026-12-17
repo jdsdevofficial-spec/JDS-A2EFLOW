@@ -440,7 +440,7 @@ export function QuickAdd() {
   };
   return (
     <div className="fixed inset-0 z-[100] grid place-items-start justify-items-center bg-black/50 p-4 pt-[14vh] backdrop-blur-sm" onMouseDown={() => S().set({ modal: null })}>
-      <div className="a2e-pop w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="a2e-pop a2e-modal-surface w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
         <div className="relative border-b border-line">
           <Search size={15} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-mute" />
           <input
@@ -516,7 +516,7 @@ export function Toasts() {
   return (
     <div className="pointer-events-none fixed bottom-16 left-1/2 z-[130] flex -translate-x-1/2 flex-col items-center gap-2">
       {t.map((x) => (
-        <div key={x.id} className={cx("a2e-pop pointer-events-auto flex max-w-md items-center gap-2 rounded-xl border px-3.5 py-2 text-xs shadow-2xl backdrop-blur", x.kind === "ok" && "border-emerald-500/30 bg-emerald-950/90 text-emerald-200", x.kind === "err" && "border-red-500/30 bg-red-950/90 text-red-200", x.kind === "info" && "border-line bg-panel/95 text-ink")}>
+        <div key={x.id} className={cx("a2e-pop a2e-toast pointer-events-auto flex max-w-md items-center gap-2 rounded-xl border px-3.5 py-2 text-xs shadow-2xl backdrop-blur", x.kind === "ok" && "border-emerald-500/30 bg-emerald-950/90 text-emerald-200", x.kind === "err" && "border-red-500/30 bg-red-950/90 text-red-200", x.kind === "info" && "border-line bg-panel/95 text-ink")}>
           {x.kind === "ok" ? <CheckCircle2 size={14} /> : x.kind === "err" ? <XCircle size={14} /> : <Info size={14} />}
           <span className="break-words">{x.msg}</span>
         </div>

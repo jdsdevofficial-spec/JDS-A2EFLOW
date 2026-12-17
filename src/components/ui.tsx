@@ -9,12 +9,12 @@ export function Btn({ variant = "ghost", size = "md", className, ...p }: ButtonH
     <button
       {...p}
       className={cx(
-        "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition select-none disabled:opacity-40 disabled:pointer-events-none",
-        size === "sm" ? "h-7 px-2 text-[11px]" : "h-8 px-3 text-xs",
-        variant === "primary" && "bg-accent text-white hover:brightness-110 shadow-[0_4px_18px_-4px_var(--c-accent)]",
+        "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition select-none disabled:opacity-40 disabled:pointer-events-none",
+        size === "sm" ? "min-h-7 px-2.5 py-1 text-[11px]" : "min-h-8 px-3 py-1.5 text-xs",
+        variant === "primary" && "a2e-btn-primary bg-accent text-accent-ink hover:brightness-110 shadow-[0_4px_18px_-4px_var(--c-accent)]",
         variant === "ghost" && "text-mute hover:text-ink hover:bg-panel2",
-        variant === "subtle" && "bg-panel2 text-ink border border-line hover:border-mute/50",
-        variant === "danger" && "text-red-400 hover:bg-red-500/10",
+        variant === "subtle" && "a2e-btn-subtle bg-panel2 text-ink border border-line hover:border-mute/50",
+        variant === "danger" && "text-danger hover:bg-danger-soft",
         className,
       )}
     />
@@ -45,7 +45,7 @@ export function Switch({ on, onChange, color, disabled }: { on: boolean; onChang
       className={cx("nodrag relative h-[18px] w-8 shrink-0 rounded-full border border-line transition", disabled && "cursor-not-allowed opacity-50")}
       style={{ background: on ? color ?? "var(--c-accent)" : "var(--c-field)" }}
     >
-      <span className={cx("absolute top-[2px] h-3 w-3 rounded-full bg-white shadow transition-all", on ? "left-[16px]" : "left-[2px] opacity-70")} />
+      <span className={cx("a2e-switch-thumb absolute top-[2px] h-3 w-3 rounded-full bg-white shadow transition-all", on ? "left-[16px]" : "left-[2px] opacity-70")} />
     </button>
   );
 }
@@ -112,12 +112,12 @@ export function Modal({ title, onClose, children, width = 520 }: { title: string
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="a2e-pop max-h-[88vh] w-full overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl outline-none"
+        className="a2e-pop a2e-modal-surface max-h-[88vh] w-full overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl outline-none"
         style={{ maxWidth: width }}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h2 id={titleId} className="text-sm font-semibold">{title}</h2>
+          <h2 id={titleId} className="a2e-modal-title text-sm font-semibold">{title}</h2>
           <IconBtn onClick={onClose} aria-label="Close dialog"><X size={15} /></IconBtn>
         </div>
         <div className="max-h-[calc(88vh-52px)] overflow-y-auto">{children}</div>
@@ -134,7 +134,7 @@ export const Kbd = ({ children }: { children: ReactNode }) => (
   <kbd className="rounded border border-line bg-panel2 px-1.5 py-0.5 font-mono text-[10px] text-mute">{children}</kbd>
 );
 
-export const SWATCHES = ["#8b5cf6", "#6366f1", "#3b82f6", "#38bdf8", "#14b8a6", "#10b981", "#84cc16", "#f59e0b", "#f97316", "#ef4444", "#ec4899", "#64748b"];
+export const SWATCHES = ["#8b5cf6", "#6366f1", "#3b82f6", "#38bdf8", "#14b8a6", "#10b981", "#c9a35a", "#a66a3d", "#b8bec8", "#f59e0b", "#ef4444", "#ec4899"];
 
 export function Swatches({ value, onChange }: { value?: string; onChange: (c: string) => void }) {
   return (

@@ -21,10 +21,17 @@ export function RightPanel() {
   const panel = useStore((s) => s.panel);
   if (!panel.open) return null;
   return (
-    <aside className="flex h-full w-[318px] shrink-0 flex-col border-l border-line bg-panel">
+    <aside className="a2e-right-panel flex h-full w-[318px] shrink-0 flex-col border-l border-line bg-panel">
       <div className="flex gap-1 border-b border-line p-2">
         {TABS.map(([k, label]) => (
-          <button key={k} onClick={() => useStore.getState().setPanel({ tab: k })} className={cx("h-7 flex-1 rounded-lg text-xs font-medium transition", panel.tab === k ? "bg-panel2 text-ink" : "text-mute hover:text-ink")}>{label}</button>
+          <button
+            key={k}
+            data-active={panel.tab === k ? "1" : undefined}
+            onClick={() => useStore.getState().setPanel({ tab: k })}
+            className={cx("a2e-panel-tab h-7 flex-1 whitespace-nowrap rounded-lg text-[11px] font-medium transition", panel.tab === k ? "text-ink" : "text-mute hover:text-ink")}
+          >
+            {label}
+          </button>
         ))}
       </div>
       <div className="flex-1 overflow-y-auto">
@@ -53,7 +60,7 @@ function Seg<T extends string>({ value, options, onChange }: { value: T; options
   return (
     <div className="flex rounded-lg border border-line bg-field p-0.5">
       {options.map(([v, l]) => (
-        <button key={v} onClick={() => onChange(v)} className={cx("h-6 rounded-md px-2 text-[11px] font-medium transition", value === v ? "bg-accent text-white" : "text-mute hover:text-ink")}>{l}</button>
+        <button key={v} onClick={() => onChange(v)} className={cx("h-6 whitespace-nowrap rounded-md px-2 text-[11px] font-medium transition", value === v ? "a2e-btn-primary bg-accent text-accent-ink" : "text-mute hover:text-ink")}>{l}</button>
       ))}
     </div>
   );
@@ -91,7 +98,7 @@ function AccountNotes() {
           {acct.busy ? "Checking…" : "Check balance"}
         </button>
         {acct.balanceUsd != null && <span className="font-mono text-[10px] text-ink">${acct.balanceUsd.toFixed(2)} USD</span>}
-        {acct.note && <span className="truncate text-[10px] text-amber-300" title={acct.note}>{acct.note}</span>}
+        {acct.note && <span className="truncate text-[10px] text-warn" title={acct.note}>{acct.note}</span>}
       </div>
       <a href="https://cheap.dev/pricing" target="_blank" rel="noreferrer" className="mt-2 inline-block text-[10px] text-mute underline hover:text-ink">Manage balance and pricing ↗</a>
     </section>
@@ -106,7 +113,21 @@ function CanvasSettings() {
       <AccountNotes />
       <section>
         <Label>Appearance</Label>
-        <Row label="Theme"><Seg value={s.theme} options={[["dark", "Dark"], ["light", "Light"]]} onChange={(v) => set({ theme: v })} /></Row>
+        <Row label="Theme"><Seg value={s.theme} options={[["dark", "Dark"], ["light", "Light"], ["atelier", "Atelier"]]} onChange={(v) => set({ theme: v })} /></Row>
+        {s.theme === "atelier" && (
+          <div className="a2e-material-card mt-1.5 mb-2 flex items-center justify-between gap-2 rounded-lg px-2.5 py-2">
+            <div>
+              <div className="text-[11px] font-semibold tracking-wide text-[#f5eee2]" style={{ fontFamily: "var(--font-display)" }}>Atelier finish</div>
+              <div className="text-[9px] text-[#c2b5a5]">Leather · Smoked glass · Gold · Silver</div>
+            </div>
+            <div className="flex items-center -space-x-1" aria-hidden="true">
+              <span className="h-4 w-4 rounded-full border border-[#cfd3d8]/40 bg-[#1b130e] shadow" title="Saddle leather" />
+              <span className="h-4 w-4 rounded-full border border-white/40 shadow backdrop-blur-sm" style={{ background: "linear-gradient(135deg, rgba(255,248,236,0.34), rgba(38,26,18,0.55))" }} title="Smoked glass" />
+              <span className="h-4 w-4 rounded-full border border-[#f5e5c2]/60 shadow" style={{ background: "linear-gradient(135deg, #ebd19a, #96702d)" }} title="Champagne gold" />
+              <span className="h-4 w-4 rounded-full border border-white/50 shadow" style={{ background: "linear-gradient(135deg, #e7eaee, #8d939d)" }} title="Sterling silver" />
+            </div>
+          </div>
+        )}
         <div className="py-1.5">
           <div className="mb-2 text-xs text-mute">Accent color</div>
           <Swatches value={s.accent} onChange={(c) => set({ accent: c })} />
@@ -211,7 +232,7 @@ function LogView() {
               <span className="font-semibold">{l.node}</span>
               <span className="ml-auto font-mono text-[10px] text-mute">{new Date(l.t).toLocaleTimeString()}</span>
             </div>
-            <div className={cx("mt-0.5 break-words", l.level === "err" ? "text-red-300" : "text-mute")}>{l.msg}</div>
+            <div className={cx("mt-0.5 break-words", l.level === "err" ? "text-danger" : "text-mute")}>{l.msg}</div>
           </div>
         ))}
       </div>
@@ -440,8 +461,8 @@ function NodeInspector({ id }: { id: string }) {
       {outTypes(node).includes("image") && <LinkList id={id} />}
       {def && <RequestPreview id={id} />}
       {rt?.status === "awaitingApproval" && (
-        <section className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
-          <div className="text-[11px] font-semibold text-amber-200">Approval required</div>
+        <section className="space-y-2 rounded-xl border border-warn/35 bg-warn-soft p-3">
+          <div className="text-[11px] font-semibold text-warn">Approval required</div>
           <p className="text-[10px] leading-relaxed text-mute">The upstream work is ready. No request has been sent and no usage has been billed for this node. Review the request preview above.</p>
           <div className="flex gap-2">
             <Btn variant="primary" className="flex-1" onClick={() => decideApproval(id, true)}>Approve & send</Btn>
@@ -586,9 +607,9 @@ function RequestPreview({ id }: { id: string }) {
           <IconBtn onClick={() => { navigator.clipboard?.writeText(curl); toast("cURL copied", "ok"); }} title="Copy as cURL"><ExternalLink size={13} /></IconBtn>
         </div>
       </div>
-      {st.endpoint && <div className="mb-1.5 truncate rounded-md bg-field px-2 py-1 font-mono text-[10px] text-mute"><span className="text-emerald-400">POST</span> {st.endpoint}</div>}
-      {st.error && <div className="mb-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-300">{st.error}</div>}
-      {st.note && <div className="mb-1.5 rounded-md border border-sky-500/20 bg-sky-500/5 px-2 py-1.5 text-[10px] leading-relaxed text-sky-200/80">{st.note}</div>}
+      {st.endpoint && <div className="mb-1.5 truncate rounded-md bg-field px-2 py-1 font-mono text-[10px] text-mute"><span className="text-ok">POST</span> {st.endpoint}</div>}
+      {st.error && <div className="mb-1.5 rounded-md border border-warn/35 bg-warn-soft px-2 py-1.5 text-[11px] text-warn">{st.error}</div>}
+      {st.note && <div className="mb-1.5 rounded-md border border-info/25 bg-info-soft px-2 py-1.5 text-[10px] leading-relaxed text-info">{st.note}</div>}
       {textFields.length > 0 && (
         <div className="mb-2 space-y-2 rounded-lg border border-line bg-panel2 p-2">
           <div>

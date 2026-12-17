@@ -91,7 +91,7 @@ export function NodeShell(p: Props) {
       <div
         onDoubleClick={onHeaderDoubleClick}
         className={cx(
-          "relative flex items-center gap-1.5 rounded-t-2xl px-2.5 py-1.5",
+          "a2e-node-header relative flex items-center gap-1.5 rounded-t-2xl px-2.5 py-1.5",
           p.bottomRounded ? "rounded-b-2xl" : "border-b border-line/50",
         )}
         style={{ background: `linear-gradient(90deg, ${p.color}2b, transparent 75%)` }}

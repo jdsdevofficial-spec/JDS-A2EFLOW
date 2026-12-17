@@ -121,7 +121,7 @@ export function HandleConnectMenu({
       <div
         role="dialog"
         aria-label={isTarget ? `Connect nodes to ${heading}` : `Connect ${heading} to nodes`}
-        className="a2e-pop fixed z-[61] w-[208px] overflow-hidden rounded-lg border border-line bg-panel/95 shadow-lg backdrop-blur-sm"
+        className="a2e-pop a2e-glass-menu fixed z-[61] w-[208px] overflow-hidden rounded-lg border border-line bg-panel/95 shadow-lg backdrop-blur-sm"
         style={{ left, top }}
       >
         <div className="flex items-center gap-1.5 border-b border-line/70 px-2 py-1">

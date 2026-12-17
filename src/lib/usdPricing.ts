@@ -168,7 +168,8 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
     const quality = String(body.quality_mode ?? "std");
     const sound = Boolean(body.sound);
     if (body.mode === "motion-control") {
-      if (sound) return null; // No motion-control sound variant is listed in the USD catalog.
+      // Live runs confirm sound: true bills the same motion-control rate (no surcharge):
+      // Kling 2.6 Pro sound ON (5s) = $0.70 ($0.14/s), Kling 3.0 Standard sound ON (5s) = $0.55 ($0.11/s).
       if (quality !== "std" && quality !== "pro") return null; // Native 4K is text/image-only on Kling 3.0.
       if (v === "3.0" && body.model_version !== "fast") return `kling30_motion_control_${quality}_per_second`;
       if (v === "2.6") return `kling26_motion_control_${quality}_per_second`;
@@ -391,8 +392,8 @@ export function estimateFromUsdCatalog(
   }
 
   // Kling 2.6 / 3.0 motion-control omits `duration` and bills measured input video length
-  // rounded up with a 0.3s tolerance.
-  if (model.endpoint === "/v1/klingVideo/start" && body.mode === "motion-control" && !body.sound && unit === "per_second") {
+  // rounded up with a 0.3s tolerance (same rate with sound on or off, verified live).
+  if (model.endpoint === "/v1/klingVideo/start" && body.mode === "motion-control" && unit === "per_second") {
     const rawInputSec = opts?.inputVideoSecondsMeasured ? measuredSeconds(opts.inputVideoSeconds) : null;
     if (rawInputSec !== null) {
       const billedSec = Math.max(1, Math.ceil(rawInputSec - 0.3 - 1e-9));

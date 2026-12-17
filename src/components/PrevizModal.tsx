@@ -108,6 +108,7 @@ export function PrevizModal() {
   const [gizmoMode, setGizmoMode] = useState<GizmoMode>("translate");
   const [showGrid, setShowGrid] = useState(true);
   const [showThirds, setShowThirds] = useState(false);
+  const [showCamPip, setShowCamPip] = useState(true);
   const [snapEnabled, setSnapEnabled] = useState(false);
   const [prompt, setPrompt] = useState("Three people meet at the airlock. Push in from a wide shot.");
   const [recording, setRecording] = useState<string | null>(null);
@@ -564,7 +565,16 @@ export function PrevizModal() {
             gizmoMode={gizmoMode}
             showGrid={showGrid}
             showThirds={showThirds}
+            showCamPip={showCamPip}
             snapEnabled={snapEnabled}
+            onToggleCamPip={() => setShowCamPip((v) => !v)}
+            onEnterCameraView={() => setViewMode("camera")}
+            onCycleCamera={(dir) => {
+              if (scene.cameras.length < 2) return;
+              const i = Math.max(0, scene.cameras.findIndex((c) => c.id === activeCam?.id));
+              const next = scene.cameras[(i + dir + scene.cameras.length) % scene.cameras.length];
+              if (next) selectItem("camera", next.id);
+            }}
             onSelect={selectItem}
             onTransformEnd={(kind, id, pos, rotY, scale, nextTarget) => {
               commit((s) => {
@@ -639,6 +649,16 @@ export function PrevizModal() {
             <button type="button" onClick={() => setShowThirds((v) => !v)} className={cx("rounded-full px-2 py-1 text-[10px]", showThirds ? "bg-white/15 text-white" : "text-white/60 hover:text-white")}>
               Thirds
             </button>
+            {viewMode === "director" && (
+              <button
+                type="button"
+                onClick={() => setShowCamPip((v) => !v)}
+                className={cx("flex items-center gap-1 rounded-full px-2 py-1 text-[10px]", showCamPip ? "bg-amber-500/25 text-amber-200" : "text-white/60 hover:text-white")}
+                title="Toggle live real-time camera preview window"
+              >
+                <Camera size={11} /> Cam PiP
+              </button>
+            )}
             {viewMode === "director" && (
               <button type="button" onClick={() => setSnapEnabled((v) => !v)} className={cx("flex items-center gap-1 rounded-full px-2 py-1 text-[10px]", snapEnabled ? "bg-white/15 text-white" : "text-white/60 hover:text-white")}>
                 <Magnet size={11} /> Snap

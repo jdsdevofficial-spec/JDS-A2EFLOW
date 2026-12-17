@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronLeft, ChevronRight, Maximize2, X } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -41,10 +42,14 @@ interface PrevizViewportProps {
   gizmoMode: GizmoMode;
   showGrid: boolean;
   showThirds: boolean;
+  showCamPip: boolean;
   snapEnabled: boolean;
   onSelect: (kind: SelectKind, id: string) => void;
   onTransformEnd: (kind: SelectKind, id: string, pos: Vec3, rotY: number, scale: Vec3, nextTarget?: Vec3) => void;
   onCameraPoseChange: (camId: string, pos: Vec3, target: Vec3) => void;
+  onToggleCamPip?: () => void;
+  onEnterCameraView?: () => void;
+  onCycleCamera?: (dir: -1 | 1) => void;
 }
 
 const r2 = (n: number) => Number(n.toFixed(2));
@@ -303,16 +308,20 @@ function buildTargetHandle(cam: PrevizCamera): THREE.Group {
 }
 
 export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportProps>(function PrevizViewport(
-  { sceneData, viewMode, activeCameraId, selectedId, selectedKind, gizmoMode, showGrid, showThirds, snapEnabled, onSelect, onTransformEnd, onCameraPoseChange },
+  { sceneData, viewMode, activeCameraId, selectedId, selectedKind, gizmoMode, showGrid, showThirds, showCamPip, snapEnabled, onSelect, onTransformEnd, onCameraPoseChange, onToggleCamPip, onEnterCameraView, onCycleCamera },
   ref,
 ) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pipSlotRef = useRef<HTMLDivElement>(null);
+  const pipDragRef = useRef<{ dx: number; dy: number } | null>(null);
   const [labels, setLabels] = useState<LabelPos[]>([]);
   const [frameBox, setFrameBox] = useState<{ w: number; h: number } | null>(null);
+  const [pipSize, setPipSize] = useState<"sm" | "md" | "lg">("md");
+  const [pipPos, setPipPos] = useState<{ x: number; y: number }>({ x: 14, y: 14 });
 
-  const stateRef = useRef({ sceneData, viewMode, activeCameraId, selectedId, selectedKind, gizmoMode, showGrid, snapEnabled, onSelect, onTransformEnd, onCameraPoseChange });
-  stateRef.current = { sceneData, viewMode, activeCameraId, selectedId, selectedKind, gizmoMode, showGrid, snapEnabled, onSelect, onTransformEnd, onCameraPoseChange };
+  const stateRef = useRef({ sceneData, viewMode, activeCameraId, selectedId, selectedKind, gizmoMode, showGrid, showCamPip, snapEnabled, onSelect, onTransformEnd, onCameraPoseChange });
+  stateRef.current = { sceneData, viewMode, activeCameraId, selectedId, selectedKind, gizmoMode, showGrid, showCamPip, snapEnabled, onSelect, onTransformEnd, onCameraPoseChange };
 
   const lastShotSyncRef = useRef<{ camId: string; key: string } | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
@@ -322,6 +331,7 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
     scene: THREE.Scene;
     directorCam: THREE.PerspectiveCamera;
     shotCam: THREE.PerspectiveCamera;
+    pipCam: THREE.PerspectiveCamera;
     orbit: OrbitControls;
     shotOrbit: OrbitControls;
     transform: TransformControls;
@@ -356,6 +366,7 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
     const scene = new THREE.Scene();
     const lp = LIGHT_PRESETS[stateRef.current.sceneData.lightPreset];
     scene.background = new THREE.Color(lp.bg);
+    renderer.setClearColor(lp.bg);
     scene.fog = new THREE.Fog(lp.fog, 18, 56);
 
     const w = Math.max(1, wrap.clientWidth);
@@ -364,6 +375,7 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
     directorCam.position.set(3.4, 3.2, 6.2);
 
     const shotCam = new THREE.PerspectiveCamera(42, 16 / 9, 0.08, 200);
+    const pipCam = new THREE.PerspectiveCamera(42, 16 / 9, 0.08, 200);
 
     const ambient = new THREE.AmbientLight("#ffffff", lp.ambient);
     scene.add(ambient);
@@ -599,11 +611,91 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
       transformHelper.visible = vm === "director" && !!transform.object;
       renderer.setSize(renderW, renderH, false);
 
-      // Apply Dutch angle roll cleanly for this frame, then restore so OrbitControls stays upright.
-      if (appliedRoll !== 0) activeCam.rotateZ(appliedRoll);
-      renderer.render(scene, activeCam);
-      projectLabels(activeCam, renderW, renderH);
-      if (appliedRoll !== 0) activeCam.rotateZ(-appliedRoll);
+      const eng = engineRef.current;
+      const pipEl = pipSlotRef.current;
+      const showPipNow = vm === "director" && stateRef.current.showCamPip && !!pipEl && !!eng;
+
+      if (!showPipNow) {
+        // Apply Dutch angle roll cleanly for this frame, then restore so OrbitControls stays upright.
+        if (appliedRoll !== 0) activeCam.rotateZ(appliedRoll);
+        renderer.render(scene, activeCam);
+        projectLabels(activeCam, renderW, renderH);
+        if (appliedRoll !== 0) activeCam.rotateZ(-appliedRoll);
+      } else {
+        // Full Director View + pixel-sharp live Camera PiP rendered on the same WebGL context (0 extra contexts).
+        renderer.autoClear = false;
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, renderW, renderH);
+        renderer.clear();
+        renderer.render(scene, directorCam);
+        projectLabels(directorCam, renderW, renderH);
+
+        const c = sd.cameras.find((x) => x.id === cid) ?? sd.cameras[0];
+        if (c) {
+          const cr = canvas.getBoundingClientRect();
+          const sr = pipEl.getBoundingClientRect();
+          const vx = Math.max(0, Math.round(sr.left - cr.left));
+          const vw = Math.max(0, Math.min(renderW - vx, Math.round(sr.width)));
+          const rawVy = Math.round(cr.height - (sr.top - cr.top) - sr.height);
+          const vy = Math.max(0, rawVy);
+          const vh = Math.max(0, Math.min(renderH - vy, Math.round(sr.height)));
+
+          if (vw >= 16 && vh >= 16) {
+            // Pull live dragged marker/target positions so moving camera or target updates the monitor at 60 FPS!
+            const liveMarker = eng.camMarkers.get(c.id);
+            const liveTarget = eng.targetHandles.get(c.id);
+            const pipPosVec = liveMarker ? liveMarker.position.clone() : new THREE.Vector3(...c.position);
+            let pipTargetVec: THREE.Vector3;
+            if (liveTarget) {
+              pipTargetVec = liveTarget.position.clone();
+            } else {
+              pipTargetVec = new THREE.Vector3(...c.target);
+            }
+            // If actively rotating the camera body itself, project aim down its rotated forward (-Z) ray.
+            if (transform.object && transform.object.userData?.kind === "camera" && transform.object.userData?.id === c.id && transform.mode === "rotate") {
+              const dist = Math.max(0.8, pipPosVec.distanceTo(pipTargetVec));
+              const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(transform.object.quaternion).normalize();
+              pipTargetVec = pipPosVec.clone().addScaledVector(fwd, dist);
+            }
+
+            pipCam.aspect = aspectRatioValue(c.aspect);
+            pipCam.fov = focalLengthToFov(c.focalMm, c.aspect);
+            pipCam.position.copy(pipPosVec);
+            pipCam.lookAt(pipTargetVec);
+            const pipRoll = THREE.MathUtils.degToRad(clampRoll(c.rollDeg));
+            if (pipRoll !== 0) pipCam.rotateZ(pipRoll);
+            pipCam.updateProjectionMatrix();
+
+            const prevCamVis = camGroup.visible;
+            const prevHelperVis = transformHelper.visible;
+            const prevGridVis = grid.visible;
+            const helperToggled: THREE.Object3D[] = [];
+            camGroup.visible = false;
+            transformHelper.visible = false;
+            grid.visible = false;
+            contentGroup.traverse((o) => {
+              if (o.userData?.isHelper && o.visible) {
+                o.visible = false;
+                helperToggled.push(o);
+              }
+            });
+
+            renderer.setScissorTest(true);
+            renderer.setViewport(vx, vy, vw, vh);
+            renderer.setScissor(vx, vy, vw, vh);
+            renderer.clear();
+            renderer.render(scene, pipCam);
+
+            helperToggled.forEach((o) => { o.visible = true; });
+            camGroup.visible = prevCamVis;
+            transformHelper.visible = prevHelperVis;
+            grid.visible = prevGridVis;
+            renderer.setScissorTest(false);
+            renderer.setViewport(0, 0, renderW, renderH);
+          }
+        }
+        renderer.autoClear = true;
+      }
     };
 
     const ro = new ResizeObserver(() => renderNow());
@@ -624,6 +716,7 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
       scene,
       directorCam,
       shotCam,
+      pipCam,
       orbit,
       shotOrbit,
       transform,
@@ -672,6 +765,7 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
 
     const lp = LIGHT_PRESETS[sceneData.lightPreset];
     eng.scene.background = new THREE.Color(lp.bg);
+    eng.renderer.setClearColor(lp.bg);
     eng.scene.fog = new THREE.Fog(lp.fog, 18, 56);
     eng.ambient.intensity = lp.ambient * sceneData.exposure;
     eng.keyLight.color = new THREE.Color(lp.key);
@@ -893,6 +987,36 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
 
   const activeCam = sceneData.cameras.find((c) => c.id === activeCameraId) ?? sceneData.cameras[0];
   const dims = activeCam ? exportDimensions(activeCam.aspect, 960) : null;
+  const pipLong = pipSize === "sm" ? 192 : pipSize === "lg" ? 344 : 264;
+  const pipAspect = activeCam ? aspectRatioValue(activeCam.aspect) : 16 / 9;
+  const pipW = pipAspect >= 1 ? pipLong : Math.round(pipLong * pipAspect);
+  const pipH = pipAspect >= 1 ? Math.round(pipLong / pipAspect) : Math.min(280, pipLong);
+
+  const onPipHeaderDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    e.stopPropagation();
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...pipPos };
+    pipDragRef.current = { dx: 0, dy: 0 };
+    const onMove = (ev: PointerEvent) => {
+      const maxX = Math.max(8, wrap.clientWidth - pipW - 10);
+      const maxY = Math.max(8, wrap.clientHeight - pipH - 38);
+      setPipPos({
+        x: Math.max(8, Math.min(maxX, orig.x + (ev.clientX - startX))),
+        y: Math.max(8, Math.min(maxY, orig.y + (ev.clientY - startY))),
+      });
+    };
+    const onUp = () => {
+      pipDragRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   return (
     <div ref={wrapRef} className="relative grid h-full w-full place-items-center overflow-hidden bg-[#06070d]">
@@ -920,8 +1044,8 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
           </div>
         )}
 
-        {/* Floating projected actor name badges */}
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        {/* Floating projected actor name badges (kept below PiP z-layer) */}
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
           {labels.map((l) =>
             l.visible ? (
               <button
@@ -937,6 +1061,64 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
             ) : null,
           )}
         </div>
+
+        {/* Live real-time Picture-in-Picture Camera Monitor (rendered via GPU scissor on the same WebGL context) */}
+        {viewMode === "director" && showCamPip && activeCam && (
+          <div
+            style={{ left: pipPos.x, top: pipPos.y, width: pipW + 2 }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute z-20 overflow-hidden rounded-lg border border-amber-400/50 bg-[#0b0d14]/95 shadow-[0_14px_40px_rgba(0,0,0,0.65)] ring-1 ring-black/80"
+          >
+            <div
+              onPointerDown={onPipHeaderDown}
+              className="flex h-6 cursor-grab select-none items-center gap-1 border-b border-white/10 bg-[#10131e] px-1.5 text-[9px] text-white/90 active:cursor-grabbing"
+              title="Drag to reposition live camera monitor"
+            >
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.9)]" />
+              <span className="min-w-0 flex-1 truncate font-semibold">{activeCam.label}</span>
+              <span className="shrink-0 font-mono text-[8px] text-white/60">
+                {activeCam.focalMm}mm · {activeCam.aspect}{clampRoll(activeCam.rollDeg) ? ` · ${clampRoll(activeCam.rollDeg)}°` : ""}
+              </span>
+              {sceneData.cameras.length > 1 && onCycleCamera && (
+                <div className="flex items-center">
+                  <button type="button" onClick={() => onCycleCamera(-1)} className="rounded p-0.5 text-white/65 hover:bg-white/10 hover:text-white" title="Previous camera"><ChevronLeft size={10} /></button>
+                  <button type="button" onClick={() => onCycleCamera(1)} className="rounded p-0.5 text-white/65 hover:bg-white/10 hover:text-white" title="Next camera"><ChevronRight size={10} /></button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setPipSize((s) => (s === "sm" ? "md" : s === "md" ? "lg" : "sm"))}
+                className="rounded px-1 font-mono text-[8px] uppercase text-white/65 hover:bg-white/10 hover:text-white"
+                title="Cycle monitor size (S / M / L)"
+              >
+                {pipSize === "sm" ? "S" : pipSize === "md" ? "M" : "L"}
+              </button>
+              {onEnterCameraView && (
+                <button type="button" onClick={onEnterCameraView} className="rounded p-0.5 text-white/65 hover:bg-white/10 hover:text-white" title="Expand to full Camera View"><Maximize2 size={9} /></button>
+              )}
+              {onToggleCamPip && (
+                <button type="button" onClick={onToggleCamPip} className="rounded p-0.5 text-white/65 hover:bg-white/10 hover:text-white" title="Hide camera monitor"><X size={10} /></button>
+              )}
+            </div>
+            {/* Transparent window interior — Three.js scissor renders live camera directly into this exact rect */}
+            <div
+              ref={pipSlotRef}
+              onDoubleClick={() => onEnterCameraView?.()}
+              style={{ width: pipW, height: pipH }}
+              className="relative cursor-pointer bg-transparent"
+              title="Double-click to enter full Camera View"
+            >
+              {showThirds && (
+                <div className="pointer-events-none absolute inset-0">
+                  <div className="absolute left-1/3 top-0 h-full w-px bg-white/25" />
+                  <div className="absolute left-2/3 top-0 h-full w-px bg-white/25" />
+                  <div className="absolute left-0 top-1/3 h-px w-full bg-white/25" />
+                  <div className="absolute left-0 top-2/3 h-px w-full bg-white/25" />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

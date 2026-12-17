@@ -19,6 +19,11 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const isApi = pathname.startsWith("/api/");
 
+  // Stateless MCP endpoint works in both local self-host and cloud builds.
+  if (pathname === "/api/mcp") {
+    return response;
+  }
+
   // An OAuth return that Supabase sent to the wrong path (its redirect
   // allow-list is missing our /auth/callback, so it fell back to the Site URL
   // root). Forward it to the route that can finish the exchange instead of

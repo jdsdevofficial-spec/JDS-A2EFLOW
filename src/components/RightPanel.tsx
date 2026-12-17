@@ -10,17 +10,23 @@ import {
   AlignVerticalDistributeCenter,
   ArrowDown,
   ArrowRight,
+  ArrowLeftRight,
   ChevronsRight,
+  Clapperboard,
   Columns3,
   Copy,
   CopyPlus,
   ExternalLink,
+  Globe,
   Grid3x3,
   Group,
+  Lock,
   Maximize2,
   MoveHorizontal,
   RotateCcw,
   Rows3,
+  ShieldCheck,
+  Sparkles,
   Trash2,
   Workflow,
 } from "lucide-react";
@@ -38,6 +44,10 @@ import { DownloadsView } from "./DownloadsPanel";
 import { KIND_COLORS } from "../lib/store";
 import { previewSound } from "../lib/sound";
 import { captureFrameMembers } from "../lib/layout";
+import { compatibleModels } from "../lib/modelSwitch";
+import { LOCALES } from "../lib/localize";
+import { PROVIDERS, type ProviderId } from "../lib/providers";
+import { formatUsd } from "../lib/usdPricing";
 import { exactModelName } from "../lib/modelName";
 
 const TABS = [["inspect", "Inspector"], ["canvas", "Settings"], ["downloads", "Downloads"], ["log", "Log"]] as const;
@@ -159,7 +169,42 @@ function CanvasSettings() {
         </div>
         <Row label="Compact nodes (hide hints)"><Switch on={s.compact} onChange={(v) => set({ compact: v })} /></Row>
         <Row label="Show port hints"><Switch on={s.showHints} onChange={(v) => set({ showHints: v })} /></Row>
+        <Row label="Poster-first video nodes (perf)"><Switch on={s.deferCanvasVideo ?? true} onChange={(v) => set({ deferCanvasVideo: v })} /></Row>
         <Row label="Notification sounds"><Switch on={!!s.sound} onChange={(v) => set({ sound: v })} /></Row>
+        <div className="space-y-1.5 rounded-lg border border-line bg-field px-2.5 py-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-mute">Provider &amp; MCP</div>
+          <Row label="Provider">
+            <select
+              className="a2e-field !h-7 !w-auto max-w-[155px] text-[10px]"
+              value={s.providerId ?? "cheapdev"}
+              onChange={(e) => set({ providerId: e.target.value as ProviderId })}
+            >
+              {PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+          </Row>
+          <Row label="Budget cap ($)">
+            <input
+              type="number"
+              min={0}
+              step={0.1}
+              placeholder="Off"
+              value={s.maxRunBudgetUsd ?? ""}
+              onChange={(e) => set({ maxRunBudgetUsd: Number(e.target.value) > 0 ? Number(e.target.value) : undefined })}
+              className="a2e-field !h-7 !w-20 font-mono text-[10px]"
+            />
+          </Row>
+          <button
+            type="button"
+            onClick={() => {
+              const url = `${typeof window !== "undefined" ? window.location.origin : ""}/api/mcp`;
+              navigator.clipboard?.writeText(url);
+              useStore.getState().toast("Copied MCP endpoint URL", "ok");
+            }}
+            className="flex w-full items-center justify-center gap-1 rounded-md border border-line px-2 py-1 text-[10px] text-mute transition hover:text-ink"
+          >
+            <Copy size={10} /> Copy /api/mcp endpoint
+          </button>
+        </div>
         {s.sound && (
           <div className="space-y-1.5 rounded-lg border border-line bg-field px-2.5 py-2">
             <Row label="Sound">
@@ -465,7 +510,145 @@ function FrameLayoutPanel({ id }: { id: string }) {
           <span>Flow</span>
           <ArrowDown size={10} className="shrink-0 text-mute" />
         </LayoutButton>
+        <LayoutButton onClick={() => S().set({ modal: "storyboard" })} title="Open storyboard timeline & browser export">
+          <Clapperboard size={12} className="shrink-0 text-mute" />
+          <span>Storyboard</span>
+        </LayoutButton>
+        <LayoutButton onClick={() => S().set({ modal: "optimize" })} title="Optimize models in live USD">
+          <Sparkles size={12} className="shrink-0 text-mute" />
+          <span>Optimize $</span>
+        </LayoutButton>
       </div>
+    </section>
+  );
+}
+
+function SwitchModelPanel({ node }: { node: import("../lib/types").FlowNode }) {
+  const S = useStore.getState;
+  const edges = useStore((s) => s.edges);
+  const quote = useStore((s) => s.runtime[node.id]?.quote);
+  const [open, setOpen] = useState(false);
+  const candidates = useMemo(() => (open ? compatibleModels(node, edges, quote) : []), [open, node, edges, quote]);
+  const direct = candidates.filter((c) => c.group === "direct");
+  const remap = candidates.filter((c) => c.group === "remap");
+
+  return (
+    <section className="space-y-2 rounded-xl border border-line bg-panel2/40 p-2.5">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-mute hover:text-ink">
+        <span className="flex items-center gap-1.5"><ArrowLeftRight size={11} /> Switch model &amp; Δ$</span>
+        <span className="font-mono">{open ? "Hide" : "Open"}</span>
+      </button>
+      {open && (
+        <div className="max-h-64 space-y-2 overflow-y-auto pr-0.5">
+          {([["Direct swap (no wire remap)", direct], ["Cross-mode (auto-remaps wires)", remap]] as const).map(([label, list]) =>
+            list.length > 0 ? (
+              <div key={label} className="space-y-1">
+                <div className="text-[9px] font-medium uppercase tracking-wide text-mute">{label}</div>
+                {list.map((c) => (
+                  <button
+                    key={c.def.id}
+                    type="button"
+                    onClick={() => { S().switchNodeModel(node.id, c.def.id); setOpen(false); }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-line bg-field px-2 py-1.5 text-left transition hover:border-accent"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[11px] font-medium text-ink">{c.def.name}</div>
+                      <div className="truncate text-[9px] text-mute">
+                        {c.edgePlan.remap.length > 0 ? `${c.edgePlan.remap.length} remap` : "keep wires"}
+                        {c.edgePlan.drop.length > 0 ? ` · ${c.edgePlan.drop.length} drop` : ""}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right font-mono text-[10px]">
+                      {c.estimate ? (
+                        <>
+                          <div className="text-ink">{formatUsd(c.estimate.totalUsd)}</div>
+                          {c.deltaUsd != null && (
+                            <div className={cx("text-[9px]", c.deltaUsd <= 0 ? "text-ok" : "text-warn")}>
+                              {c.deltaUsd <= 0 ? `-${formatUsd(Math.abs(c.deltaUsd))}` : `+${formatUsd(c.deltaUsd)}`}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-[9px] text-mute">quote</span>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : null,
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function EntityVaultPanel({ node }: { node: import("../lib/types").FlowNode }) {
+  const S = useStore.getState;
+  const role = String(node.data.entityRole ?? "character");
+  const locked = Boolean(node.data.locked);
+  return (
+    <section className="space-y-2 rounded-xl border border-line bg-panel2/40 p-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-mute">Entity vault</span>
+        <button
+          type="button"
+          onClick={() => S().updateData(node.id, { locked: !locked })}
+          className={cx("flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] font-medium", locked ? "border-accent bg-accent/15 text-ink" : "border-line text-mute")}
+        >
+          <Lock size={9} /> {locked ? "Locked" : "Unlock"}
+        </button>
+      </div>
+      <div className="grid grid-cols-5 gap-1">
+        {(["character", "wardrobe", "location", "style", "voice"] as const).map((r) => (
+          <button
+            key={r}
+            type="button"
+            onClick={() => S().updateData(node.id, { entityRole: r })}
+            className={cx("rounded border py-1 text-[9px] capitalize transition", role === r ? "border-accent bg-accent text-white" : "border-line bg-field text-mute hover:text-ink")}
+          >
+            {r}
+          </button>
+        ))}
+      </div>
+      <LayoutButton onClick={() => S().mountEntityToFrame(node.id)} title="Wire this entity into compatible model nodes in the same frame (or canvas)" className="w-full">
+        <Group size={12} className="shrink-0 text-mute" />
+        <span>Mount to frame / models</span>
+      </LayoutButton>
+    </section>
+  );
+}
+
+function LocalizePanel({ nodeId }: { nodeId: string }) {
+  const S = useStore.getState;
+  const [selected, setSelected] = useState<string[]>(["en", "ja", "es"]);
+  const toggle = (code: string) => setSelected((cur) => (cur.includes(code) ? cur.filter((c) => c !== code) : [...cur, code]));
+  return (
+    <section className="space-y-2 rounded-xl border border-line bg-panel2/40 p-2.5">
+      <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-mute">
+        <Globe size={11} /> Localize fan-out
+      </div>
+      <div className="grid grid-cols-4 gap-1">
+        {LOCALES.map((loc) => (
+          <button
+            key={loc.code}
+            type="button"
+            onClick={() => toggle(loc.code)}
+            title={`${loc.label} (${loc.native})`}
+            className={cx("rounded border py-1 font-mono text-[9px] uppercase transition", selected.includes(loc.code) ? "border-accent bg-accent text-white" : "border-line bg-field text-mute hover:text-ink")}
+          >
+            {loc.code}
+          </button>
+        ))}
+      </div>
+      <LayoutButton
+        onClick={() => { if (selected.length) S().localizeNode(nodeId, selected); }}
+        title="Clone into a grid-arranged localized group frame"
+        className="w-full"
+      >
+        <Globe size={12} className="shrink-0 text-mute" />
+        <span>Fan out {selected.length} language{selected.length === 1 ? "" : "s"}</span>
+      </LayoutButton>
     </section>
   );
 }
@@ -504,6 +687,23 @@ function CanvasLayoutPanel() {
             <span>Select all</span>
           </LayoutButton>
         )}
+      </div>
+      <div className="border-t border-line pt-2">
+        <div className="mb-1 text-[9px] font-medium uppercase tracking-wide text-mute">Studio tools</div>
+        <div className="grid grid-cols-3 gap-1">
+          <LayoutButton onClick={() => S().set({ modal: "storyboard" })} title="Storyboard timeline & WebM/SRT export" className="px-1">
+            <Clapperboard size={11} className="shrink-0 text-mute" />
+            <span>Cut</span>
+          </LayoutButton>
+          <LayoutButton onClick={() => S().set({ modal: "audit" })} title="Audit missing wires, limits, ratios & pricing" className="px-1">
+            <ShieldCheck size={11} className="shrink-0 text-mute" />
+            <span>Audit</span>
+          </LayoutButton>
+          <LayoutButton onClick={() => S().set({ modal: "optimize" })} title="Hybrid route optimizer in live USD" className="px-1">
+            <Sparkles size={11} className="shrink-0 text-mute" />
+            <span>Opt $</span>
+          </LayoutButton>
+        </div>
       </div>
     </div>
   );
@@ -720,6 +920,9 @@ function NodeInspector({ id }: { id: string }) {
         <Btn variant="subtle" className="w-full" onClick={() => S().set({ modal: "save-subflow" })}>Save selection as reusable subworkflow</Btn>
       </section>
       {node.type === "frame" && <FrameLayoutPanel id={id} />}
+      {node.type === "model" && <SwitchModelPanel node={node} />}
+      {node.type === "character" && <EntityVaultPanel node={node} />}
+      {(node.type === "prompt" || node.type === "model") && <LocalizePanel nodeId={id} />}
       {def && <PortSemantics node={node} def={def} />}
       {node.type === "model" && <BatchAction id={id} />}
       {/* Anything whose output can be a picture: image models, image sets, and the tools that return

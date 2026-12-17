@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, ClipboardList, DollarSign, Sparkles, Check, Eraser, FileDown, FolderDown, FolderOpen, History, Keyboard, KeyRound, LayoutTemplate, Loader2, MoreHorizontal, PanelLeftOpen, PanelRight, Receipt, Redo2, Square, Undo2, Upload, Wallet } from "lucide-react";
+import { AlertTriangle, Box, Clapperboard, ClipboardList, DollarSign, ShieldCheck, Sparkles, Check, Eraser, FileDown, FolderDown, FolderOpen, History, Keyboard, KeyRound, LayoutTemplate, Loader2, MoreHorizontal, PanelLeftOpen, PanelRight, Receipt, Redo2, Square, Undo2, Upload, Wallet } from "lucide-react";
 import { saveStatus, subscribeSaveStatus, useStore } from "../lib/store";
 import { auth, clearAccountBalanceCache, probeAccount, readAccountBalanceCache, saveAccountBalanceCache } from "../lib/api";
 import { resetSize } from "../lib/reset";
@@ -203,6 +203,16 @@ export function TopBar() {
 
       <Btn
         variant="subtle"
+        className="hidden px-2.5 sm:inline-flex"
+        onClick={() => S().set({ modal: "previz" })}
+        title="Open 3D Director Desk (previz white-box blocking, cameras & A→B animatics)"
+        aria-label="Open 3D Previz Creator"
+      >
+        <Box size={13} /> <span className="hidden md:inline">3D Previz</span>
+      </Btn>
+
+      <Btn
+        variant="subtle"
         className="px-2 tabular-nums sm:px-3"
         onClick={() => void quoteAll()}
         disabled={!models}
@@ -244,6 +254,10 @@ export function TopBar() {
             </label>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 lg:hidden" onClick={() => { S().undo(); setMoreOpen(false); }} disabled={!canUndo}><Undo2 size={14} /> Undo <span className="ml-auto text-[10px] text-mute">Ctrl Z</span></button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 lg:hidden" onClick={() => { S().redo(); setMoreOpen(false); }} disabled={!canRedo}><Redo2 size={14} /> Redo <span className="ml-auto text-[10px] text-mute">Ctrl Shift Z</span></button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "previz" }); setMoreOpen(false); }}><Box size={14} /> 3D Director Desk (Previz)</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "storyboard" }); setMoreOpen(false); }}><Clapperboard size={14} /> Storyboard &amp; export</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "audit" }); setMoreOpen(false); }}><ShieldCheck size={14} /> Audit wiring &amp; cost</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "optimize" }); setMoreOpen(false); }}><Sparkles size={14} /> Optimize routes (USD)</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "plan" }); setMoreOpen(false); }}><ClipboardList size={14} /> Workflow dry-run plan</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "runs" }); setMoreOpen(false); }}><History size={14} /> Run history & diffs</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "prices" }); setMoreOpen(false); }}><Receipt size={14} /> Cheap.dev price catalog</button>

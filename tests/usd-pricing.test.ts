@@ -430,6 +430,9 @@ describe("live USD catalog estimates", () => {
       version: "2.6", mode: "motion-control", quality_mode: "std", video_url: "https://example.test/m.mp4",
     }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 8 })?.totalUsd).toBeCloseTo(0.8);
     expect(estimateFromUsdCatalog(prices, units, m3, {
+      version: "3.0", mode: "motion-control", quality_mode: "4k", video_url: "https://example.test/m.mp4",
+    }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 5 })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, m3, {
       version: "3.0", mode: "motion-control", quality_mode: "pro", sound: true, video_url: "https://example.test/m.mp4",
     }, undefined, { inputVideoSecondsMeasured: true, inputVideoSeconds: 5 })).toBeNull();
   });

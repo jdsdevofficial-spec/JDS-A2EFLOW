@@ -155,7 +155,7 @@ const kling4: ModelDef = {
 
 function klingLegacy(version: "2.6" | "3.0"): ModelDef {
   const v3 = version === "3.0";
-  const fast = (p: Params) => v3 && p.model_version === "fast";
+  const fast = (p: Params) => v3 && p.mode !== "motion-control" && p.model_version === "fast";
   const durField = dur(`kling-${version}`, v3 ? 15 : 10, 5, { show: (p) => p.mode !== "motion-control" });
   return {
     id: `kling-${version}`, name: `Kling ${version}`, group: "Kling", kind: "video", out: ["video"],
@@ -165,9 +165,18 @@ function klingLegacy(version: "2.6" | "3.0"): ModelDef {
     textLimits: KLING_LIMITS,
     fields: [
       sel("mode", "Mode", o(["text-to-video", "Text → Video"], ["image-to-video", "Image → Video"], ["motion-control", "Motion control"]), "text-to-video", { full: true }),
-      ...(v3 ? [sel("model_version", "Tier", o(["standard", "Standard"], ["fast", "Fast"]), "standard")] : []),
-      // The compatible model API exposes std / pro / 4K on 3.0; 2.6 supports std / pro only.
-      sel("quality_mode", "Quality", v3 ? o(["std", "Standard 720p"], ["pro", "Pro 1080p"], ["4k", "Native 4K"]) : o(["std", "Standard"], ["pro", "Pro"]), "std", { show: (p) => !fast(p) }),
+      // Cheap.dev supports Fast tier and Native 4K on Kling 3.0 text-to-video / image-to-video only.
+      ...(v3 ? [sel("model_version", "Tier", o(["standard", "Standard"], ["fast", "Fast"]), "standard", { show: (p) => p.mode !== "motion-control" })] : []),
+      // The compatible model API exposes std / pro / 4K on 3.0 text/image; motion-control and 2.6 support std / pro only.
+      sel(
+        "quality_mode",
+        "Quality",
+        v3
+          ? (p) => (p.mode === "motion-control" ? o(["std", "Standard 720p"], ["pro", "Pro 1080p"]) : o(["std", "Standard 720p"], ["pro", "Pro 1080p"], ["4k", "Native 4K"]))
+          : o(["std", "Standard"], ["pro", "Pro"]),
+        "std",
+        { show: (p) => !fast(p) },
+      ),
       sel("resolution", "Resolution", o("720p", "1080p"), "720p", { show: fast }),
       durField,
       sel("aspect_ratio", "Aspect ratio", o("16:9", "9:16", "1:1"), "16:9", { show: (p) => p.mode === "text-to-video" }),
@@ -183,7 +192,7 @@ function klingLegacy(version: "2.6" | "3.0"): ModelDef {
     ],
     build: (p, i, c) => {
       const b: Record<string, any> = { mode: p.mode, prompt: c.prompt, version };
-      if (v3) b.model_version = p.model_version;
+      if (v3) b.model_version = p.mode === "motion-control" ? "standard" : p.model_version;
       if (fast(p)) b.resolution = p.resolution; else b.quality_mode = p.quality_mode;
       if (p.mode !== "motion-control") b.duration = String(p.duration);
       if (p.mode === "text-to-video") b.aspect_ratio = p.aspect_ratio;

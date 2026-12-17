@@ -9,6 +9,20 @@ import { clearHistoryCache } from "./historyCache";
 import { pushWorkflow as syncPush, pushSettings as syncPushSettings, syncClientGeneration, CURRENT_KEY, lastCloudError, pullLibrary, deleteWorkflow } from "./sync";
 import { isDemoRoute, isLockedNode } from "./demoMode";
 import { expandModelForParser as expandParserFanout } from "./batch";
+import {
+  applyFrameFits,
+  captureFrameMembers,
+  computeAlign,
+  computeAutoLayout,
+  computeGrid,
+  computeMatchWidth,
+  fitFrameBounds,
+  membersOfFrame,
+  selectLayoutTargets,
+  type AlignMode,
+  type LayoutDirection,
+  type LayoutOpts,
+} from "./layout";
 
 export const MEDIA_COLORS: Record<Media, string> = { text: "#94a3b8", image: "#34d399", video: "#a78bfa", audio: "#f472b6" };
 export const KIND_COLORS: Record<string, string> = { video: "#8b5cf6", image: "#10b981", audio: "#ec4899", tool: "#f59e0b", input: "#38bdf8" };
@@ -538,8 +552,13 @@ interface State {
   copy: () => void;
   paste: () => void;
   selectAll: () => void;
-  align: (mode: "left" | "right" | "top" | "bottom" | "cx" | "cy" | "dx" | "dy") => void;
-  autoLayout: () => void;
+  align: (mode: AlignMode, opts?: { gap?: number }) => void;
+  arrangeGrid: (opts?: { cols?: number; gap?: number; scope?: "all" | "selection" }) => void;
+  matchWidth: (mode?: "max" | "min" | "avg" | "first") => void;
+  groupInFrame: (title?: string) => string | null;
+  fitFrame: (id?: string) => number;
+  tidyFrame: (id: string, opts?: { cols?: number; gap?: number; direction?: LayoutDirection }) => void;
+  autoLayout: (opts?: { direction?: LayoutDirection; scope?: "all" | "selection"; gap?: number }) => void;
   setRuntime: (id: string, patch: Partial<RuntimeState>) => void;
   addLog: (node: string, level: LogEntry["level"], msg: string) => void;
   toast: (msg: string, kind?: Toast["kind"]) => void;
@@ -965,72 +984,148 @@ export const useStore = create<State>((set, get) => ({
   },
   selectAll: () => set((s) => ({ nodes: s.nodes.map((n) => ({ ...n, selected: true })) })),
 
-  align: (mode) => {
+  align: (mode, opts) => {
     const s = get();
-    const sel = s.nodes.filter((n) => n.selected);
-    if (sel.length < 2) return;
-    s.snapshot();
-    const w = (n: FlowNode) => n.measured?.width ?? n.width ?? 300;
-    const h = (n: FlowNode) => n.measured?.height ?? n.height ?? 200;
-    const minX = Math.min(...sel.map((n) => n.position.x)), maxX = Math.max(...sel.map((n) => n.position.x + w(n)));
-    const minY = Math.min(...sel.map((n) => n.position.y)), maxY = Math.max(...sel.map((n) => n.position.y + h(n)));
-    const pos = new Map<string, { x: number; y: number }>();
-    if (mode === "dx" || mode === "dy") {
-      const sorted = [...sel].sort((a, b) => (mode === "dx" ? a.position.x - b.position.x : a.position.y - b.position.y));
-      const total = sorted.reduce((a, n) => a + (mode === "dx" ? w(n) : h(n)), 0);
-      const gap = ((mode === "dx" ? maxX - minX : maxY - minY) - total) / (sorted.length - 1);
-      let cur = mode === "dx" ? minX : minY;
-      for (const n of sorted) {
-        pos.set(n.id, mode === "dx" ? { x: cur, y: n.position.y } : { x: n.position.x, y: cur });
-        cur += (mode === "dx" ? w(n) : h(n)) + gap;
-      }
-    } else {
-      for (const n of sel) {
-        const p = { ...n.position };
-        if (mode === "left") p.x = minX;
-        if (mode === "right") p.x = maxX - w(n);
-        if (mode === "cx") p.x = (minX + maxX) / 2 - w(n) / 2;
-        if (mode === "top") p.y = minY;
-        if (mode === "bottom") p.y = maxY - h(n);
-        if (mode === "cy") p.y = (minY + maxY) / 2 - h(n) / 2;
-        pos.set(n.id, p);
-      }
-    }
-    set({ nodes: s.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)) });
+    const targets = selectLayoutTargets(s.nodes, "selection");
+    if (targets.length < 2) return;
+    const movingIds = new Set(targets.map((n) => n.id));
+    const frameMembers = captureFrameMembers(s.nodes, movingIds);
+    const pos = computeAlign(targets, mode, {
+      gap: opts?.gap,
+      snap: s.settings.snap,
+      gridSize: s.settings.gridSize,
+    });
+    if (!pos.size) return;
+    s.snapshot(`align:${mode}`);
+    const moved = s.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n));
+    set({ nodes: applyFrameFits(moved, frameMembers) });
   },
 
-  autoLayout: () => {
+  arrangeGrid: (opts) => {
     const s = get();
-    const flow = s.nodes.filter((n) => n.type !== "frame" && n.type !== "note");
-    if (!flow.length) return;
-    s.snapshot();
-    const depth = new Map<string, number>();
-    const d = (id: string, seen: Set<string> = new Set()): number => {
-      if (depth.has(id)) return depth.get(id)!;
-      if (seen.has(id)) return 0;
-      seen.add(id);
-      const ins = s.edges.filter((e) => e.target === id);
-      const v = ins.length ? Math.max(...ins.map((e) => d(e.source, seen))) + 1 : 0;
-      depth.set(id, v);
-      return v;
-    };
-    flow.forEach((n) => d(n.id));
-    const cols = new Map<number, FlowNode[]>();
-    flow.forEach((n) => cols.set(depth.get(n.id)!, [...(cols.get(depth.get(n.id)!) ?? []), n]));
-    const pos = new Map<string, { x: number; y: number }>();
-    let x = 0;
-    [...cols.keys()].sort((a, b) => a - b).forEach((k) => {
-      const col = cols.get(k)!;
-      let y = 0;
-      let maxW = 0;
-      col.sort((a, b) => a.position.y - b.position.y).forEach((n) => {
-        pos.set(n.id, { x, y });
-        y += (n.measured?.height ?? n.height ?? 240) + 50;
-        maxW = Math.max(maxW, n.measured?.width ?? n.width ?? 320);
-      });
-      x += maxW + 120;
+    const sel = selectLayoutTargets(s.nodes, "selection");
+    const scope = opts?.scope ?? (sel.length > 1 ? "selection" : "all");
+    const targets = selectLayoutTargets(s.nodes, scope);
+    if (!targets.length) return;
+    const movingIds = new Set(targets.map((n) => n.id));
+    const frameMembers = captureFrameMembers(s.nodes, movingIds);
+    const { positions, cols, rows } = computeGrid(targets, {
+      cols: opts?.cols,
+      gap: opts?.gap,
+      snap: s.settings.snap,
+      gridSize: s.settings.gridSize,
     });
-    set({ nodes: s.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n)) });
+    if (!positions.size) return;
+    s.snapshot("arrange-grid");
+    const moved = s.nodes.map((n) => (positions.has(n.id) ? { ...n, position: positions.get(n.id)! } : n));
+    set({ nodes: applyFrameFits(moved, frameMembers) });
+    s.toast(`Arranged ${targets.length} node${targets.length === 1 ? "" : "s"} in ${cols}×${rows} grid`, "ok");
+  },
+
+  matchWidth: (mode = "max") => {
+    const s = get();
+    const targets = selectLayoutTargets(s.nodes, "selection");
+    const width = computeMatchWidth(targets, mode);
+    if (width == null) return;
+    const targetIds = new Set(targets.map((n) => n.id));
+    const frameMembers = captureFrameMembers(s.nodes, targetIds);
+    s.snapshot("match-width");
+    const resized = s.nodes.map((n) => (targetIds.has(n.id) ? { ...n, width } : n));
+    set({ nodes: applyFrameFits(resized, frameMembers) });
+    s.toast(`Matched ${targets.length} nodes to ${width}px wide`, "ok");
+  },
+
+  groupInFrame: (title = "Group") => {
+    const s = get();
+    const members = s.nodes.filter((n) => n.selected && n.type !== "frame");
+    if (!members.length) return null;
+    const bounds = fitFrameBounds(members);
+    const frame = makeNode("frame", { x: bounds.x, y: bounds.y });
+    frame.width = bounds.width;
+    frame.height = bounds.height;
+    frame.data = { ...frame.data, title };
+    frame.selected = false;
+    s.snapshot("group-in-frame");
+    // Place the frame before its members so it renders cleanly behind them.
+    set({ nodes: [frame, ...s.nodes] });
+    s.toast(`Grouped ${members.length} node${members.length === 1 ? "" : "s"} in frame`, "ok");
+    return frame.id;
+  },
+
+  fitFrame: (id) => {
+    const s = get();
+    let frameIds: string[] = [];
+    if (id) {
+      frameIds = [id];
+    } else {
+      const selFrames = s.nodes.filter((n) => n.selected && n.type === "frame").map((n) => n.id);
+      if (selFrames.length) {
+        frameIds = selFrames;
+      } else {
+        const selNonFrameIds = new Set(s.nodes.filter((n) => n.selected && n.type !== "frame").map((n) => n.id));
+        if (selNonFrameIds.size) {
+          frameIds = [...captureFrameMembers(s.nodes, selNonFrameIds).keys()];
+        } else {
+          frameIds = s.nodes.filter((n) => n.type === "frame").map((n) => n.id);
+        }
+      }
+    }
+    const frameMembers = new Map<string, string[]>();
+    for (const fid of frameIds) {
+      const f = s.nodes.find((n) => n.id === fid && n.type === "frame");
+      if (!f) continue;
+      const members = membersOfFrame(s.nodes, f).map((n) => n.id);
+      if (members.length) frameMembers.set(fid, members);
+    }
+    if (!frameMembers.size) return 0;
+    s.snapshot("fit-frame");
+    set({ nodes: applyFrameFits(s.nodes, frameMembers) });
+    s.toast(`Fitted ${frameMembers.size} frame${frameMembers.size === 1 ? "" : "s"} to contents`, "ok");
+    return frameMembers.size;
+  },
+
+  tidyFrame: (id, opts) => {
+    const s = get();
+    const frame = s.nodes.find((n) => n.id === id && n.type === "frame");
+    if (!frame) return;
+    const members = membersOfFrame(s.nodes, frame);
+    if (!members.length) return;
+    const memberIds = new Set(members.map((n) => n.id));
+    const layoutOpts: LayoutOpts = {
+      gap: opts?.gap,
+      cols: opts?.cols,
+      direction: opts?.direction,
+      snap: s.settings.snap,
+      gridSize: s.settings.gridSize,
+    };
+    const pos = opts?.direction
+      ? computeAutoLayout(s.nodes.map((n) => ({ ...n, selected: memberIds.has(n.id) })), s.edges, { ...layoutOpts, scope: "selection" })
+      : computeGrid(members, layoutOpts).positions;
+    if (!pos.size) return;
+    s.snapshot("tidy-frame");
+    const moved = s.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n));
+    set({ nodes: applyFrameFits(moved, new Map([[id, [...memberIds]]])) });
+    s.toast(`Arranged ${members.length} node${members.length === 1 ? "" : "s"} in frame`, "ok");
+  },
+
+  autoLayout: (opts) => {
+    const s = get();
+    const scope = opts?.scope ?? "all";
+    const targets = selectLayoutTargets(s.nodes, scope);
+    if (!targets.length) return;
+    const movingIds = new Set(targets.map((n) => n.id));
+    const frameMembers = captureFrameMembers(s.nodes, movingIds);
+    const pos = computeAutoLayout(s.nodes, s.edges, {
+      direction: opts?.direction ?? "lr",
+      scope,
+      gap: opts?.gap,
+      snap: s.settings.snap,
+      gridSize: s.settings.gridSize,
+    });
+    if (!pos.size) return;
+    s.snapshot(`auto-layout:${opts?.direction ?? "lr"}`);
+    const moved = s.nodes.map((n) => (pos.has(n.id) ? { ...n, position: pos.get(n.id)! } : n));
+    set({ nodes: applyFrameFits(moved, frameMembers) });
   },
 
   setRuntime: (id, patch) => set((s) => ({ runtime: { ...s.runtime, [id]: { ...({ status: "idle" } as RuntimeState), ...s.runtime[id], ...patch } } })),

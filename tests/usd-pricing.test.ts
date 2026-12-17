@@ -422,6 +422,38 @@ describe("live USD catalog estimates", () => {
     expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video-prime", mode: "reference", input: { media: [{ type: "reference_video", url: "https://example.test/v.mp4", duration: 5 }] }, parameters: { resolution: "1080P", duration: 5 } })).toBeNull();
   });
 
+  it("maps Hailuo 2.3 standard tier to Cheap.dev's std catalog keys and fails closed on invalid combos", () => {
+    const prices = {
+      hailuo_video_std_768p_6s: 0.18,
+      hailuo_video_std_768p_10s: 0.28,
+      hailuo_video_std_1080p_6s: 0.28,
+      hailuo_video_pro_768p_6s: 0.25,
+      hailuo_video_pro_768p_10s: 0.5,
+      hailuo_video_pro_1080p_6s: 0.45,
+    };
+    const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_output"]));
+    const m = { id: "hailuo-2.3", name: "Hailuo 2.3", endpoint: "/v1/hailuoVideo/start" };
+
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "standard", duration: "6", resolution: "768P" }))
+      .toMatchObject({ key: "hailuo_video_std_768p_6s", unitUsd: 0.18, unitCount: 1, totalUsd: 0.18 });
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "standard", duration: "10", resolution: "768P" }))
+      .toMatchObject({ key: "hailuo_video_std_768p_10s", unitUsd: 0.28, unitCount: 1, totalUsd: 0.28 });
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "standard", duration: "6", resolution: "1080P" }))
+      .toMatchObject({ key: "hailuo_video_std_1080p_6s", unitUsd: 0.28, unitCount: 1, totalUsd: 0.28 });
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "pro", duration: "6", resolution: "768P" }))
+      .toMatchObject({ key: "hailuo_video_pro_768p_6s", unitUsd: 0.25, unitCount: 1, totalUsd: 0.25 });
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "pro", duration: "10", resolution: "768P" }))
+      .toMatchObject({ key: "hailuo_video_pro_768p_10s", unitUsd: 0.5, unitCount: 1, totalUsd: 0.5 });
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "pro", duration: "6", resolution: "1080P" }))
+      .toMatchObject({ key: "hailuo_video_pro_1080p_6s", unitUsd: 0.45, unitCount: 1, totalUsd: 0.45 });
+
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "standard", duration: "10", resolution: "1080P" })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "pro", duration: "10", resolution: "1080P" })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "std", duration: "6", resolution: "768P" })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "standard", duration: "8", resolution: "768P" })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, m, { model: "unknown", duration: "6", resolution: "768P" })).toBeNull();
+  });
+
   it("formats currency without rounding away small USD prices", () => {
     expect(formatUsd(0.0045)).toBe("$0.0045");
     expect(formatUsd(1.2)).toBe("$1.20");

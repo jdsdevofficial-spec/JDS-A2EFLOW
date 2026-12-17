@@ -594,7 +594,20 @@ const hailuo: ModelDef = {
     sel("resolution", "Resolution", (p) => (p.duration === "10" ? o("768P") : o("768P", "1080P")), "768P"),
   ],
   ports: [pPrompt({ min: 1 }), pImg("image", "Image", 1, { min: 1 })],
-  build: (p, i, c) => ({ prompt: c.prompt, image_url: first(i.image), model: p.model, duration: p.duration, resolution: p.resolution }),
+  validate: (p, i) => {
+    const img = first(i.image);
+    if (i.image.length && !String(img ?? "").trim()) return "Hailuo 2.3 requires a non-blank image URL.";
+    if (String(p.duration) === "10" && p.resolution === "1080P") {
+      return "Hailuo 2.3 does not support 1080P at 10s. Choose 768P or 6s.";
+    }
+  },
+  build: (p, i, c) => ({
+    prompt: c.prompt,
+    image_url: first(i.image),
+    model: p.model,
+    duration: String(p.duration),
+    resolution: p.resolution,
+  }),
 };
 
 const minimaxH3: ModelDef = {

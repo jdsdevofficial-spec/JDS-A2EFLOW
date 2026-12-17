@@ -213,7 +213,16 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>): string | 
   if (endpoint === "/v1/userHappyhorseVideo/start") return body.model_version === "1.0" && body.mode === "i2v" ? `happyhorse_video_${res}_per_sec` : null;
   if (endpoint === "/v1/veoVideo/start") return body.model === "veo3_fast" ? "veo_video_fast" : body.model === "veo3" ? "veo_video_quality" : null;
   if (endpoint === "/v1/grokVideo/start") return body.model_version === "1.5" ? "grok_video_kie_v15_per_sec" : body.model_version === "legacy" ? "grok_video_kie_per_sec" : null;
-  if (endpoint === "/v1/hailuoVideo/start") return `hailuo_video_${token(body.model)}_${res}_${duration}s`;
+  if (endpoint === "/v1/hailuoVideo/start") {
+    // OpenAPI sends model tier "standard" | "pro", while Cheap.dev's live USD catalog keys
+    // the standard tier under "std" (e.g. hailuo_video_std_768p_6s). 10s + 1080P is rejected.
+    const rawTier = token(body.model);
+    const tier = rawTier === "standard" ? "std" : rawTier === "pro" ? "pro" : null;
+    if (!tier || (res !== "768p" && res !== "1080p")) return null;
+    if (duration !== "6" && duration !== "10") return null;
+    if (duration === "10" && res === "1080p") return null;
+    return `hailuo_video_${tier}_${res}_${duration}s`;
+  }
   if (endpoint === "/v1/minimaxH3Video/start") return res === "2k" ? "minimax_h3_2k_per_sec" : res === "768p" ? "minimax_h3_768p_per_sec" : null;
   if (endpoint === "/v1/userImage2Video/start") {
     // The live catalog has image-to-video base rates, not distinct text/reference/extend rows.

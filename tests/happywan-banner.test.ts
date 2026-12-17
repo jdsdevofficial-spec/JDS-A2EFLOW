@@ -1,11 +1,11 @@
 /**
  * Pins for the landing-page HappyWan running banner: an always-visible
  * marquee on the hero whose copy follows the exact-output rule (the clip is
- * the owner's real output — "actual HappyWan model output", never "sample"), and
- * clicking anywhere on it opens the same HappyWan showcase modal the editor's
- * Showcase pill opens.
+ * the owner's real output — "actual HappyWan model output", never "sample"),
+ * auto-opens the HappyWan showcase modal once per session on load, and clicking
+ * anywhere on it re-opens the same showcase modal anytime.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -23,7 +23,9 @@ g.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window);
 g.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(dom.window);
 
 import { useStore } from "../src/lib/store";
-import { HappyWanBanner } from "../src/components/Landing/HappyWanBanner";
+import { HAPPYWAN_LANDING_SESSION_KEY, HappyWanBanner } from "../src/components/Landing/HappyWanBanner";
+
+const unmounts: Array<() => Promise<void>> = [];
 
 async function mount(el: any) {
   const container = dom.window.document.createElement("div");
@@ -32,14 +34,29 @@ async function mount(el: any) {
   await act(async () => {
     root.render(createElement(el));
   });
-  return container;
+  const unmount = async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  };
+  unmounts.push(unmount);
+  return { container, unmount };
 }
+
+beforeEach(() => {
+  dom.window.sessionStorage.clear();
+  useStore.getState().set({ modal: null });
+});
+
+afterEach(async () => {
+  while (unmounts.length) await unmounts.pop()!();
+  useStore.getState().set({ modal: null });
+});
 
 describe("the landing HappyWan running banner", () => {
   it("runs as a marquee with truthful copy and no media of its own", async () => {
-    useStore.getState().set({ modal: null });
-    const c = await mount(HappyWanBanner);
-    expect(useStore.getState().modal).toBeNull(); // always-visible banner, not a modal
+    dom.window.sessionStorage.setItem(HAPPYWAN_LANDING_SESSION_KEY, "1");
+    const { container: c } = await mount(HappyWanBanner);
+    expect(useStore.getState().modal).toBeNull(); // stays closed once seen this session
     // The running track holds the content twice for the seamless -50% loop.
     const track = c.querySelector(".a2e-marquee");
     expect(track).toBeTruthy();
@@ -53,9 +70,45 @@ describe("the landing HappyWan running banner", () => {
     expect(c.querySelector("video")).toBeNull();
   });
 
+  it("auto-opens once per session on load and does not reopen after closing in the same session", async () => {
+    const first = await mount(HappyWanBanner);
+    await act(async () => {
+      await import("../src/components/Landing/HappyWanShowcaseHost");
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(dom.window.sessionStorage.getItem(HAPPYWAN_LANDING_SESSION_KEY)).toBe("1");
+    expect(useStore.getState().modal).toBe("happywan");
+    expect(dom.window.document.body.textContent ?? "").toContain("Add HappyWan to canvas");
+
+    await act(async () => {
+      useStore.getState().set({ modal: null });
+    });
+    await first.unmount();
+    expect(dom.window.document.body.textContent ?? "").not.toContain("Add HappyWan to canvas");
+
+    // Same session reload: stays closed.
+    const second = await mount(HappyWanBanner);
+    expect(useStore.getState().modal).toBeNull();
+    await second.unmount();
+
+    // New session: opens again.
+    dom.window.sessionStorage.clear();
+    const third = await mount(HappyWanBanner);
+    expect(useStore.getState().modal).toBe("happywan");
+    expect(dom.window.sessionStorage.getItem(HAPPYWAN_LANDING_SESSION_KEY)).toBe("1");
+    await third.unmount();
+  });
+
+  it("does not override another open modal or consume the session flag", async () => {
+    useStore.getState().set({ modal: "key" });
+    await mount(HappyWanBanner);
+    expect(useStore.getState().modal).toBe("key");
+    expect(dom.window.sessionStorage.getItem(HAPPYWAN_LANDING_SESSION_KEY)).toBeNull();
+  });
+
   it("opens the HappyWan showcase modal when clicked, and closes again", async () => {
-    useStore.getState().set({ modal: null });
-    const c = await mount(HappyWanBanner);
+    dom.window.sessionStorage.setItem(HAPPYWAN_LANDING_SESSION_KEY, "1");
+    const { container: c } = await mount(HappyWanBanner);
     const btn = c.querySelector("button")!;
     await act(async () => {
       btn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));

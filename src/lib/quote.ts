@@ -151,6 +151,35 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
         }
       }
     } else if (
+      def.endpoint === "/v1/userWan30/start"
+      && Number(quoteBody.parameters?.duration) > 0
+      && Array.isArray(quoteBody.input?.media)
+    ) {
+      const media: any[] = quoteBody.input.media;
+      const refVideoUrls: string[] = media
+        .filter((item: any) => item?.type === "reference_video" && typeof item.url === "string")
+        .map((item: any) => item.url as string);
+      if (refVideoUrls.length > 0) {
+        const uniqueUrls = [...new Set(refVideoUrls)];
+        const measuredEntries = await Promise.all(uniqueUrls.map(async (url) => [url, await cachedProbeDuration(url)] as const));
+        if (isStale()) return;
+        const measured = new Map<string, number>(measuredEntries);
+        if (refVideoUrls.every((url) => (measured.get(url) ?? 0) > 0)) {
+          quoteBody = {
+            ...quoteBody,
+            input: {
+              ...quoteBody.input,
+              media: media.map((item: any) => (
+                item?.type === "reference_video" && typeof item.url === "string"
+                  ? { ...item, duration: round2(measured.get(item.url)!) }
+                  : item
+              )),
+            },
+          };
+          estimateOpts = { inputVideoSecondsMeasured: true };
+        }
+      }
+    } else if (
       def.endpoint === "/v1/userWan25/start"
       && quoteBody.model === "wan2.7-i2v"
       && quoteBody.task_type === "reference_image"
@@ -207,7 +236,7 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
         : def.endpoint === "/v1/userWan30/start" && body?.parameters?.duration === -1
           ? "Wan 3.0 Intelligent duration (-1) chooses the output length during generation, so cost cannot be estimated before running; only the completed task's reported charge can be shown."
         : def.endpoint === "/v1/userWan30/start" && Array.isArray(body?.input?.media) && body.input.media.some((item: any) => item?.type === "reference_video")
-          ? "Wan 3.0 with reference videos accounts for billable input-video time (up to 15s total, 30s input+output), but Cheap.dev does not publish the exact input-second cap/formula for Wan 3.0; image/audio-only references show live estimates."
+          ? "Wan 3.0 with reference videos bills input-video duration (5s cap from live 480P run) plus output duration; could not read every reference video's metadata in this browser."
         : def.endpoint === "/v1/userWan25/start" && body?.model === "wan2.7-i2v" && body?.task_type === "reference_image" && Array.isArray(body?.reference_media) && body.reference_media.some((item: any) => item?.type === "reference_video")
           ? "Wan 2.7 Reference with video inputs bills input-video duration (5s cap) plus output duration; could not read every reference video's metadata in this browser."
         : def.endpoint === "/v1/userWan25/start" && body?.model === "wan2.7-i2v" && !["text_to_video", "first_frame", "first_last_frame", "video_extend"].includes(body?.task_type)

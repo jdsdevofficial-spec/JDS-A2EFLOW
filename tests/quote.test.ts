@@ -32,6 +32,8 @@ beforeEach(async () => {
         kling30_motion_control_std_per_second: { usd: 0.11, unit: "per_second" },
         kling26_motion_control_std_per_second: { usd: 0.1, unit: "per_second" },
         wan26_r2v_flash_720p_audio_per_sec: { usd: 0.04, unit: "per_second" },
+        wan30_video_480p_per_sec: { usd: 0.04, unit: "per_second" },
+        wan30_video_1080p_per_sec: { usd: 0.13, unit: "per_second" },
       },
     },
   };
@@ -317,11 +319,23 @@ describe("USD catalog estimates", () => {
       expect(useStore.getState().runtime[kFail.id]?.quoteStatus).toBe("unpriced");
       expect(useStore.getState().runtime[kFail.id]?.quoteError).toMatch(/could not read the source video metadata/);
 
-      const w30 = withPrompt(model("wan-3.0", { model: "wan3.0-video", mode: "reference", resolution: "1080P", duration: "5" }));
-      useStore.getState().updateData(w30.id, { manual: { refVideos: "https://example.test/shared-2s.mp4" } });
+      const w30 = withPrompt(model("wan-3.0", { model: "wan3.0-video", mode: "reference", resolution: "480P", duration: "5" }));
+      useStore.getState().updateData(w30.id, { manual: { refVideos: "https://example.test/shared-12s.mp4" } });
       await quoteNode(w30.id, { silent: true });
-      expect(useStore.getState().runtime[w30.id]?.quoteStatus).toBe("unpriced");
-      expect(useStore.getState().runtime[w30.id]?.quoteError).toMatch(/exact input-second cap\/formula/);
+      expect(q(w30.id)).toBeCloseTo(0.4);
+      expect(useStore.getState().runtime[w30.id]?.quoteBasis).toContain("5s in (5s cap) + 5s out, est. metadata");
+
+      const w30Short = withPrompt(model("wan-3.0", { model: "wan3.0-video", mode: "reference", resolution: "1080P", duration: "5" }));
+      useStore.getState().updateData(w30Short.id, { manual: { refVideos: "https://example.test/shared-2s.mp4" } });
+      await quoteNode(w30Short.id, { silent: true });
+      expect(q(w30Short.id)).toBeCloseTo(0.91);
+      expect(useStore.getState().runtime[w30Short.id]?.quoteBasis).toContain("2s in + 5s out, est. metadata");
+
+      const w30Fail = withPrompt(model("wan-3.0", { model: "wan3.0-video", mode: "reference", resolution: "1080P", duration: "5" }));
+      useStore.getState().updateData(w30Fail.id, { manual: { refVideos: "https://example.test/fail.mp4" } });
+      await quoteNode(w30Fail.id, { silent: true });
+      expect(useStore.getState().runtime[w30Fail.id]?.quoteStatus).toBe("unpriced");
+      expect(useStore.getState().runtime[w30Fail.id]?.quoteError).toMatch(/could not read every reference video's metadata/);
     } finally {
       spy.mockRestore();
     }

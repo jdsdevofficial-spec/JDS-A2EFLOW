@@ -1,5 +1,29 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ChevronsRight, Copy, CopyPlus, ExternalLink, RotateCcw, Trash2 } from "lucide-react";
+import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalDistributeCenter,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalDistributeCenter,
+  ArrowDown,
+  ArrowRight,
+  ChevronsRight,
+  Columns3,
+  Copy,
+  CopyPlus,
+  ExternalLink,
+  Grid3x3,
+  Group,
+  Maximize2,
+  MoveHorizontal,
+  RotateCcw,
+  Rows3,
+  Trash2,
+  Workflow,
+} from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { ContactLinks } from "./ContactLinks";
 import { defaultSettings, feedsPreview, imageSeat, imageSeatWhy, inPorts, nodeGroup, nodeLabel, outTypes, portMaxFor, useStore } from "../lib/store";
@@ -13,6 +37,7 @@ import { ResultView } from "./MediaView";
 import { DownloadsView } from "./DownloadsPanel";
 import { KIND_COLORS } from "../lib/store";
 import { previewSound } from "../lib/sound";
+import { captureFrameMembers } from "../lib/layout";
 import { exactModelName } from "../lib/modelName";
 
 const TABS = [["inspect", "Inspector"], ["canvas", "Settings"], ["downloads", "Downloads"], ["log", "Log"]] as const;
@@ -241,12 +266,263 @@ function LogView() {
   );
 }
 
+function LayoutButton({ onClick, title, children, className }: { onClick: () => void; title: string; children: React.ReactNode; className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      className={cx(
+        "flex h-7 items-center justify-center gap-1 rounded-md border border-line bg-field px-1.5 text-[10px] font-medium text-ink transition hover:border-accent/40 hover:bg-panel2 active:scale-[0.98]",
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+const GAP_PRESETS: [number, string][] = [[24, "Tight"], [40, "Normal"], [64, "Roomy"]];
+
+function SelectionLayoutPanel({ selCount, hasWrappingFrame }: { selCount: number; hasWrappingFrame: boolean }) {
+  const [gap, setGap] = useState(40);
+  const S = useStore.getState;
+  const alignH = [
+    ["left", AlignStartVertical, "Align left edges"],
+    ["cx", AlignCenterVertical, "Center horizontally"],
+    ["right", AlignEndVertical, "Align right edges"],
+  ] as const;
+  const alignV = [
+    ["top", AlignStartHorizontal, "Align top edges"],
+    ["cy", AlignCenterHorizontal, "Center vertically"],
+    ["bottom", AlignEndHorizontal, "Align bottom edges"],
+  ] as const;
+  const spaceBtns = [
+    ["dx", AlignHorizontalDistributeCenter, "Spread H", "Distribute horizontally (auto-unlaps overlapping nodes)"],
+    ["dy", AlignVerticalDistributeCenter, "Spread V", "Distribute vertically (auto-unlaps overlapping nodes)"],
+    ["pack-row", Columns3, "Pack row", "Pack into a single horizontal row with the selected gap"],
+    ["pack-col", Rows3, "Pack col", "Stack into a single vertical column with the selected gap"],
+  ] as const;
+  return (
+    <div className="space-y-3 rounded-xl border border-line bg-panel2/40 p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-mute">Layout & align</span>
+        <span className="font-mono text-[10px] text-mute">{selCount} selected</span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <div className="mb-1 text-[9px] font-medium uppercase tracking-wide text-mute">Horizontal</div>
+          <div className="grid grid-cols-3 gap-1">
+            {alignH.map(([m, Icon, t]) => (
+              <LayoutButton key={m} onClick={() => S().align(m, { gap })} title={t} className="px-0">
+                <Icon size={13} />
+              </LayoutButton>
+            ))}
+          </div>
+        </div>
+        <div>
+          <div className="mb-1 text-[9px] font-medium uppercase tracking-wide text-mute">Vertical</div>
+          <div className="grid grid-cols-3 gap-1">
+            {alignV.map(([m, Icon, t]) => (
+              <LayoutButton key={m} onClick={() => S().align(m, { gap })} title={t} className="px-0">
+                <Icon size={13} />
+              </LayoutButton>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div className="mb-1 text-[9px] font-medium uppercase tracking-wide text-mute">Distribute & pack</div>
+        <div className="grid grid-cols-2 gap-1">
+          {spaceBtns.map(([m, Icon, lbl, t]) => (
+            <LayoutButton key={m} onClick={() => S().align(m, { gap })} title={t}>
+              <Icon size={12} className="shrink-0 text-mute" />
+              <span className="truncate">{lbl}</span>
+            </LayoutButton>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <div className="mb-1 flex items-center justify-between">
+          <span className="text-[9px] font-medium uppercase tracking-wide text-mute">Spacing gap</span>
+          <div className="flex rounded-md border border-line bg-field p-0.5">
+            {GAP_PRESETS.map(([v, lbl]) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setGap(v)}
+                className={cx("rounded px-1.5 py-0.5 text-[9px] font-medium transition", gap === v ? "bg-accent text-white" : "text-mute hover:text-ink")}
+                title={`${v}px gap`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div className="mb-1 flex items-center gap-1 text-[9px] font-medium uppercase tracking-wide text-mute">
+          <Grid3x3 size={10} /> Tidy grid (columns)
+        </div>
+        <div className="grid grid-cols-6 gap-1">
+          {([undefined, 2, 3, 4, 5, 6] as const).map((cols) => (
+            <LayoutButton
+              key={cols ?? "auto"}
+              onClick={() => S().arrangeGrid({ cols, gap, scope: "selection" })}
+              title={cols ? `Arrange selection in ${cols} columns` : "Arrange selection in an auto-balanced grid"}
+              className="px-0 font-mono text-[10px]"
+            >
+              {cols ?? "Auto"}
+            </LayoutButton>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-1">
+        <LayoutButton onClick={() => S().autoLayout({ direction: "lr", scope: "selection", gap })} title="Auto-layout selected nodes left → right">
+          <Workflow size={12} className="shrink-0 text-mute" />
+          <span>Flow</span>
+          <ArrowRight size={10} className="shrink-0 text-mute" />
+        </LayoutButton>
+        <LayoutButton onClick={() => S().autoLayout({ direction: "tb", scope: "selection", gap })} title="Auto-layout selected nodes top → bottom">
+          <Workflow size={12} className="shrink-0 text-mute" />
+          <span>Flow</span>
+          <ArrowDown size={10} className="shrink-0 text-mute" />
+        </LayoutButton>
+        <LayoutButton onClick={() => S().matchWidth("max")} title="Match width of selected nodes to the widest selected node">
+          <MoveHorizontal size={12} className="shrink-0 text-mute" />
+          <span>Match width</span>
+        </LayoutButton>
+        <LayoutButton onClick={() => S().groupInFrame()} title="Wrap selected nodes inside a new group frame">
+          <Group size={12} className="shrink-0 text-mute" />
+          <span>Group frame</span>
+        </LayoutButton>
+      </div>
+
+      {hasWrappingFrame && (
+        <LayoutButton onClick={() => S().fitFrame()} title="Resize the wrapping group frame cleanly around its members" className="w-full">
+          <Maximize2 size={12} className="shrink-0 text-mute" />
+          <span>Fit wrapping frame</span>
+        </LayoutButton>
+      )}
+    </div>
+  );
+}
+
+function FrameLayoutPanel({ id }: { id: string }) {
+  const [gap, setGap] = useState(40);
+  const S = useStore.getState;
+  return (
+    <section className="space-y-2.5 rounded-xl border border-line bg-panel2/40 p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-mute">Group layout</span>
+        <div className="flex rounded-md border border-line bg-field p-0.5">
+          {GAP_PRESETS.map(([v, lbl]) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => setGap(v)}
+              className={cx("rounded px-1.5 py-0.5 text-[9px] font-medium transition", gap === v ? "bg-accent text-white" : "text-mute hover:text-ink")}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
+      <LayoutButton onClick={() => S().fitFrame(id)} title="Resize this frame tightly around the nodes inside it" className="w-full">
+        <Maximize2 size={12} className="shrink-0 text-mute" />
+        <span>Fit frame to contents</span>
+      </LayoutButton>
+      <div>
+        <div className="mb-1 flex items-center gap-1 text-[9px] font-medium uppercase tracking-wide text-mute">
+          <Grid3x3 size={10} /> Tidy contents in grid
+        </div>
+        <div className="grid grid-cols-5 gap-1">
+          {([undefined, 2, 3, 4, 5] as const).map((cols) => (
+            <LayoutButton
+              key={cols ?? "auto"}
+              onClick={() => S().tidyFrame(id, { cols, gap })}
+              title={cols ? `Arrange frame contents in ${cols} columns` : "Arrange frame contents in an auto-balanced grid"}
+              className="px-0 font-mono text-[10px]"
+            >
+              {cols ?? "Auto"}
+            </LayoutButton>
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-1">
+        <LayoutButton onClick={() => S().tidyFrame(id, { direction: "lr", gap })} title="Flow frame contents left → right">
+          <Workflow size={12} className="shrink-0 text-mute" />
+          <span>Flow</span>
+          <ArrowRight size={10} className="shrink-0 text-mute" />
+        </LayoutButton>
+        <LayoutButton onClick={() => S().tidyFrame(id, { direction: "tb", gap })} title="Flow frame contents top → bottom">
+          <Workflow size={12} className="shrink-0 text-mute" />
+          <span>Flow</span>
+          <ArrowDown size={10} className="shrink-0 text-mute" />
+        </LayoutButton>
+      </div>
+    </section>
+  );
+}
+
+function CanvasLayoutPanel() {
+  const S = useStore.getState;
+  const hasNodes = useStore((s) => s.nodes.some((n) => n.type !== "frame" && n.type !== "note"));
+  const hasFrames = useStore((s) => s.nodes.some((n) => n.type === "frame"));
+  if (!hasNodes) return null;
+  return (
+    <div className="space-y-2 rounded-xl border border-line bg-panel2/40 p-2.5">
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-mute">Canvas layout</div>
+      <div className="grid grid-cols-2 gap-1">
+        <LayoutButton onClick={() => S().autoLayout({ direction: "lr", scope: "all" })} title="Auto-layout the full canvas left → right">
+          <Workflow size={12} className="shrink-0 text-mute" />
+          <span>Flow</span>
+          <ArrowRight size={10} className="shrink-0 text-mute" />
+        </LayoutButton>
+        <LayoutButton onClick={() => S().autoLayout({ direction: "tb", scope: "all" })} title="Auto-layout the full canvas top → bottom">
+          <Workflow size={12} className="shrink-0 text-mute" />
+          <span>Flow</span>
+          <ArrowDown size={10} className="shrink-0 text-mute" />
+        </LayoutButton>
+        <LayoutButton onClick={() => S().arrangeGrid({ scope: "all" })} title="Arrange all flow nodes in a balanced grid">
+          <Grid3x3 size={12} className="shrink-0 text-mute" />
+          <span>Tidy grid</span>
+        </LayoutButton>
+        {hasFrames ? (
+          <LayoutButton onClick={() => S().fitFrame()} title="Fit all group frames around their member nodes">
+            <Maximize2 size={12} className="shrink-0 text-mute" />
+            <span>Fit frames</span>
+          </LayoutButton>
+        ) : (
+          <LayoutButton onClick={() => S().selectAll()} title="Select all nodes to align, distribute, or group">
+            <Group size={12} className="shrink-0 text-mute" />
+            <span>Select all</span>
+          </LayoutButton>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function Inspector() {
   const sel = useStore(useShallow((s) => s.nodes.filter((n) => n.selected).map((n) => n.id)));
+  const hasWrappingFrame = useStore((s) => {
+    const selected = s.nodes.filter((n) => n.selected);
+    if (selected.length < 2) return false;
+    if (selected.some((n) => n.type === "frame")) return true;
+    const ids = new Set(selected.map((n) => n.id));
+    return captureFrameMembers(s.nodes, ids).size > 0;
+  });
   const S = useStore.getState;
   if (sel.length === 0) {
     return (
       <div className="space-y-3 p-4 text-xs text-mute">
+        <CanvasLayoutPanel />
         <div className="text-[10px] font-semibold uppercase tracking-wider">Quick start</div>
         {[
           { n: "1", t: "Add your Cheap.dev API token", b: "Powers every model on the canvas.", action: true },
@@ -277,11 +553,6 @@ function Inspector() {
     );
   }
   if (sel.length > 1) {
-    const al = [
-      ["left", AlignStartVertical, "Align left"], ["cx", AlignCenterVertical, "Center horizontally"], ["right", AlignEndVertical, "Align right"],
-      ["top", AlignStartHorizontal, "Align top"], ["cy", AlignCenterHorizontal, "Center vertically"], ["bottom", AlignEndHorizontal, "Align bottom"],
-      ["dx", AlignHorizontalDistributeCenter, "Distribute horizontally"], ["dy", AlignVerticalDistributeCenter, "Distribute vertically"],
-    ] as const;
     return (
       <div className="space-y-4 p-4">
         <div className="text-sm font-semibold">{sel.length} nodes selected</div>
@@ -303,13 +574,8 @@ function Inspector() {
             </div>
           ) : null;
         })()}
+        <SelectionLayoutPanel selCount={sel.length} hasWrappingFrame={hasWrappingFrame} />
         <Btn variant="subtle" className="w-full" onClick={() => S().set({ modal: "save-subflow" })}>Save selected nodes as reusable subworkflow</Btn>
-        <div>
-          <Label>Align & distribute</Label>
-          <div className="flex flex-wrap gap-1">
-            {al.map(([m, Icon, t]) => <IconBtn key={m} className="border border-line" onClick={() => S().align(m)} title={t}><Icon size={14} /></IconBtn>)}
-          </div>
-        </div>
         <div>
           <Label>Color all</Label>
           <Swatches onChange={(c) => sel.forEach((id) => S().updateData(id, { color: c }, "color-multi"))} />
@@ -453,6 +719,7 @@ function NodeInspector({ id }: { id: string }) {
         </div>
         <Btn variant="subtle" className="w-full" onClick={() => S().set({ modal: "save-subflow" })}>Save selection as reusable subworkflow</Btn>
       </section>
+      {node.type === "frame" && <FrameLayoutPanel id={id} />}
       {def && <PortSemantics node={node} def={def} />}
       {node.type === "model" && <BatchAction id={id} />}
       {/* Anything whose output can be a picture: image models, image sets, and the tools that return

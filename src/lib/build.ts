@@ -254,11 +254,12 @@ const NUMERIC_KEYS = new Set([
 /**
  * Routes whose OpenAPI schema explicitly declares `duration` as a string enum instead of a number:
  * - `/v1/grokVideo/start` (`grok-video`): `"6" | "10" | "15"`
+ * - `/v1/hailuoVideo/start` (`hailuo-2.3`): `"6" | "10"`
  * - `/v1/userWan26R2V/start` (`wan-2.6-r2v`): `"2".."10"`
  * - `/v1/userWan25/start` (`wan-2.5`, `wan-2.6`, `wan-2.7`): `"5" | "10"` or `"2".."15"` (mode-dependent)
  * Note `/v1/userWanSpicy/start` (`wan-spicy`) declares `duration` as a number, so it stays numeric.
  */
-const STRING_DURATION_MODELS = new Set(["grok-video", "wan-2.6-r2v", "wan-2.5", "wan-2.6", "wan-2.7"]);
+const STRING_DURATION_MODELS = new Set(["grok-video", "hailuo-2.3", "wan-2.6-r2v", "wan-2.5", "wan-2.6", "wan-2.7"]);
 
 function numericBody(value: any, key?: string, keepDurationString = false): any {
   if (Array.isArray(value)) return value.map((v) => numericBody(v, key, keepDurationString));

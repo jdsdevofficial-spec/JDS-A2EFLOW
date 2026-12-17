@@ -583,7 +583,31 @@ describe("live USD catalog estimates", () => {
       .toBeCloseTo(1.05);
 
     expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video", mode: "text-to-video", parameters: { resolution: "1080P", duration: -1 } })).toBeNull();
+    // Unmeasured reference video duration must stay fail-closed (never trust synthetic 5s preview duration).
     expect(estimateFromUsdCatalog(prices, units, m, { model: "wan3.0-video-prime", mode: "reference", input: { media: [{ type: "reference_video", url: "https://example.test/v.mp4", duration: 5 }] }, parameters: { resolution: "1080P", duration: 5 } })).toBeNull();
+    // Live run confirmation: Wan 3.0 Standard 480P, 5s out + 5.17s ref video -> $0.40 (5s cap + 5s out @ $0.04/s).
+    expect(estimateFromUsdCatalog(prices, units, m, {
+      model: "wan3.0-video", mode: "reference",
+      input: { media: [{ type: "reference_image", url: "https://example.test/i.png" }, { type: "reference_video", url: "https://example.test/v.mp4", duration: 5.17 }] },
+      parameters: { resolution: "480P", duration: 5 },
+    }, undefined, { inputVideoSecondsMeasured: true })).toMatchObject({
+      key: "wan30_video_480p_per_sec", unitCount: 10, totalUsd: 0.4, basisNote: "5s in (5s cap) + 5s out, est. metadata",
+    });
+    expect(estimateFromUsdCatalog(prices, units, m, {
+      model: "wan3.0-video-prime", mode: "reference",
+      input: { media: [{ type: "reference_video", url: "https://example.test/v.mp4", duration: 4 }] },
+      parameters: { resolution: "1080P", duration: 5 },
+    }, undefined, { inputVideoSecondsMeasured: true })?.totalUsd).toBeCloseTo(1.89);
+    expect(estimateFromUsdCatalog(prices, units, m, {
+      model: "wan3.0-video", mode: "reference",
+      input: { media: [{ type: "reference_video", url: "https://example.test/v.mp4", duration: 10 }] },
+      parameters: { resolution: "1080P", duration: 5 },
+    }, undefined, { inputVideoSecondsMeasured: true })?.totalUsd).toBeCloseTo(1.3);
+    expect(estimateFromUsdCatalog(prices, units, m, {
+      model: "wan3.0-video", mode: "reference",
+      input: { media: [{ type: "reference_video", url: "https://example.test/v.mp4", duration: 5 }] },
+      parameters: { resolution: "1080P", duration: -1 },
+    }, undefined, { inputVideoSecondsMeasured: true })).toBeNull();
   });
 
   it("prices HappyHorse 1.0 and 1.1 across t2v/i2v/r2v and fails closed on 1.0 480P and video-edit", () => {

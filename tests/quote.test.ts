@@ -31,6 +31,7 @@ beforeEach(async () => {
         seedance25_flash_video_720p_per_sec_video: { usd: 0.13, unit: "per_second" },
         kling30_motion_control_std_per_second: { usd: 0.11, unit: "per_second" },
         kling26_motion_control_std_per_second: { usd: 0.1, unit: "per_second" },
+        kling26_motion_control_pro_per_second: { usd: 0.14, unit: "per_second" },
         wan26_r2v_flash_720p_audio_per_sec: { usd: 0.04, unit: "per_second" },
         wan30_video_480p_per_sec: { usd: 0.04, unit: "per_second" },
         wan30_video_1080p_per_sec: { usd: 0.13, unit: "per_second" },
@@ -306,6 +307,17 @@ describe("USD catalog estimates", () => {
       useStore.getState().updateData(k26.id, { manual: { image: "https://example.test/char.png", video: "https://example.test/shared-53s.mp4" } });
       await quoteNode(k26.id, { silent: true });
       expect(q(k26.id)).toBeCloseTo(0.5);
+
+      // Live runs (image-38.png): motion-control sound ON quotes the same rate (no surcharge).
+      const k26ProSound = withPrompt(model("kling-2.6", { mode: "motion-control", quality_mode: "pro", sound: true }));
+      useStore.getState().updateData(k26ProSound.id, { manual: { image: "https://example.test/char.png", video: "https://example.test/shared-53s.mp4" } });
+      await quoteNode(k26ProSound.id, { silent: true });
+      expect(q(k26ProSound.id)).toBeCloseTo(0.7);
+
+      const k30StdSound = withPrompt(model("kling-3.0", { mode: "motion-control", model_version: "standard", quality_mode: "std", sound: true }));
+      useStore.getState().updateData(k30StdSound.id, { manual: { image: "https://example.test/char.png", video: "https://example.test/shared-53s.mp4" } });
+      await quoteNode(k30StdSound.id, { silent: true });
+      expect(q(k30StdSound.id)).toBeCloseTo(0.55);
 
       const w26 = withPrompt(model("wan-2.6-r2v", { model: "wan2.6-r2v-flash", resolution: "720p", duration: "5", audio: true }));
       useStore.getState().updateData(w26.id, { manual: { refs: "https://example.test/shared-12s.mp4" } });

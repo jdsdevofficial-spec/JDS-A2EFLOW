@@ -269,8 +269,7 @@ const wan30: ModelDef = {
     sel("model", "Model", o(["wan3.0-video", "Standard (≈14 min)"], ["wan3.0-video-prime", "Prime (≈2 min)"]), "wan3.0-video", { full: true }),
     sel("resolution", "Resolution", o("480P", "720P", "1080P"), "1080P"),
     sel("ratio", "Aspect ratio", o("adaptive", "16:9", "4:3", "1:1", "3:4", "9:16"), "adaptive"),
-    tog("auto_duration", "Intelligent duration", false),
-    dur("wan-3.0", 30, 5, { show: (p) => !p.auto_duration }),
+    dur("wan-3.0", 30, 5),
     tog("audio", "Generate audio", true),
     tog("prompt_extend", "Prompt rewrite", false, { adv: true }),
   ],
@@ -287,8 +286,8 @@ const wan30: ModelDef = {
       return `Wan 3.0 supports 480P, 720P, or 1080P (${p.resolution} is not supported).`;
     }
     const d = Number(p.duration);
-    if (!p.auto_duration && (!Number.isInteger(d) || d < 2 || d > 30)) {
-      return `Wan 3.0 supports 2–30s or Intelligent duration (${p.duration}s is not supported).`;
+    if (!Number.isInteger(d) || d < 2 || d > 30) {
+      return `Wan 3.0 supports 2–30s (${p.duration}s is not supported).`;
     }
     if (p.mode === "reference" && !i.refImages.length && !i.refVideos.length && !i.refAudios.length) return "Reference mode needs at least one asset.";
   },
@@ -303,7 +302,7 @@ const wan30: ModelDef = {
     }
     return {
       model: p.model, mode: p.mode, input: { prompt: c.prompt, media },
-      parameters: { resolution: p.resolution, ratio: p.ratio, duration: p.auto_duration ? -1 : p.duration, audio: !!p.audio, prompt_extend: !!p.prompt_extend },
+      parameters: { resolution: p.resolution, ratio: p.ratio, duration: p.duration, audio: !!p.audio, prompt_extend: !!p.prompt_extend },
     };
   },
 };

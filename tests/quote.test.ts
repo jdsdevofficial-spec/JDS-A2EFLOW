@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { quoteNode, totalQuote } from "../src/lib/quote";
 import { useStore } from "../src/lib/store";
+import * as api from "../src/lib/api";
 import { featurePricing } from "../src/lib/api";
 import { fresh, model, withPrompt } from "./helpers";
 
@@ -18,6 +19,12 @@ beforeEach(async () => {
         kling40_flash_video_720p_per_second: { usd: 0.5, unit: "per_second" },
         image2video_base: { usd: 0.02, unit: "per_second" },
         wan27_image2video_720p_per_sec: { usd: 0.08, unit: "per_second" },
+        happywan_video_480p_per_sec: { usd: 0.25, unit: "per_second" },
+        happywan_video_720p_per_sec: { usd: 0.5, unit: "per_second" },
+        happywan_video_1080p_per_sec: { usd: 1, unit: "per_second" },
+        happyhorse_video_480p_per_sec: { usd: 0.18, unit: "per_second" },
+        happyhorse_video_720p_per_sec: { usd: 0.09, unit: "per_second" },
+        happyhorse_video_1080p_per_sec: { usd: 0.24, unit: "per_second" },
       },
     },
   };
@@ -189,5 +196,49 @@ describe("USD catalog estimates", () => {
     await quoteNode(edit.id, { silent: true });
     expect(useStore.getState().runtime[edit.id]?.quoteStatus).toBe("unpriced");
     expect(useStore.getState().runtime[edit.id]?.quoteError).toMatch(/video edit mode/);
+  });
+
+  it("probes video metadata for HappyWan edit/extend and HappyHorse video-edit and falls back when unreadable", async () => {
+    const spy = vi.spyOn(api, "probeDuration").mockImplementation(async (url: string) => {
+      if (url === "https://example.test/hw-10s.mp4") return 10;
+      if (url === "https://example.test/hh-85s.mp4") return 8.5;
+      return 0;
+    });
+
+    try {
+      const hwEdit = withPrompt(model("happy-wan", { mode: "video-edit", resolution: "1080P" }));
+      useStore.getState().updateData(hwEdit.id, { manual: { editVideo: "https://example.test/hw-10s.mp4" } });
+      await quoteNode(hwEdit.id, { silent: true });
+      expect(q(hwEdit.id)).toBeCloseTo(20);
+      expect(useStore.getState().runtime[hwEdit.id]?.quoteBasis).toContain("10s in + 10s out, est. metadata");
+
+      const hwExt = withPrompt(model("happy-wan", { mode: "video-extend", resolution: "1080P", duration: 5 }));
+      useStore.getState().updateData(hwExt.id, { manual: { editVideo: "https://example.test/hw-10s.mp4" } });
+      await quoteNode(hwExt.id, { silent: true });
+      expect(q(hwExt.id)).toBeCloseTo(15);
+      expect(useStore.getState().runtime[hwExt.id]?.quoteBasis).toContain("10s in + 5s out, est. metadata");
+      // Same positive URL is cached across mode/param changes.
+      expect(spy.mock.calls.filter(([u]) => u === "https://example.test/hw-10s.mp4")).toHaveLength(1);
+
+      const hwUnreadable = withPrompt(model("happy-wan", { mode: "video-edit", resolution: "1080P" }));
+      useStore.getState().updateData(hwUnreadable.id, { manual: { editVideo: "https://example.test/unreadable.mp4" } });
+      await quoteNode(hwUnreadable.id, { silent: true });
+      expect(useStore.getState().runtime[hwUnreadable.id]?.quoteStatus).toBe("unpriced");
+      expect(useStore.getState().runtime[hwUnreadable.id]?.quoteError).toMatch(/could not read the source video metadata/);
+
+      const hhEdit = withPrompt(model("happyhorse", { mode: "video-edit", resolution: "720P" }));
+      useStore.getState().updateData(hhEdit.id, { manual: { editVideo: "https://example.test/hh-85s.mp4" } });
+      await quoteNode(hhEdit.id, { silent: true });
+      expect(q(hhEdit.id)).toBeCloseTo(0.765);
+      expect(useStore.getState().runtime[hhEdit.id]?.quoteBasis).toContain("input video, est. metadata");
+
+      const hhUnreadable = withPrompt(model("happyhorse", { mode: "video-edit", resolution: "720P" }));
+      useStore.getState().updateData(hhUnreadable.id, { manual: { editVideo: "https://example.test/hh-fail.mp4" } });
+      await quoteNode(hhUnreadable.id, { silent: true });
+      expect(useStore.getState().runtime[hhUnreadable.id]?.quoteStatus).toBe("unpriced");
+      expect(useStore.getState().runtime[hhUnreadable.id]?.quoteError).toMatch(/could not read the source video metadata/);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

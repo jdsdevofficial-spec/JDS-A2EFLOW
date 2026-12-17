@@ -34,6 +34,7 @@ beforeEach(async () => {
         wan26_r2v_flash_720p_audio_per_sec: { usd: 0.04, unit: "per_second" },
         wan30_video_480p_per_sec: { usd: 0.04, unit: "per_second" },
         wan30_video_1080p_per_sec: { usd: 0.13, unit: "per_second" },
+        wan30_video_prime_1080p_per_sec: { usd: 0.21, unit: "per_second" },
       },
     },
   };
@@ -167,12 +168,17 @@ describe("USD catalog estimates", () => {
     expect(useStore.getState().runtime[flf.id]?.quoteError).toMatch(/First \+ Last frame/);
   });
 
-  it("explains Wan 3.0 and Wan 3.0 Prime unpriced intelligent-duration and reference-video states", async () => {
+  it("ignores legacy auto_duration on Wan 3.0 and keeps duration -1 overrides and unprobed reference videos unpriced", async () => {
     for (const mdl of ["wan3.0-video", "wan3.0-video-prime"]) {
-      const auto = withPrompt(model("wan-3.0", { model: mdl, mode: "text-to-video", resolution: "1080P", auto_duration: true }));
-      await quoteNode(auto.id, { silent: true });
-      expect(useStore.getState().runtime[auto.id]?.quoteStatus).toBe("unpriced");
-      expect(useStore.getState().runtime[auto.id]?.quoteError).toMatch(/Intelligent duration/);
+      const legacy = withPrompt(model("wan-3.0", { model: mdl, mode: "text-to-video", resolution: "1080P", auto_duration: true, duration: "5" }));
+      await quoteNode(legacy.id, { silent: true });
+      expect(q(legacy.id)).toBeCloseTo(mdl === "wan3.0-video-prime" ? 1.05 : 0.65);
+
+      const override = withPrompt(model("wan-3.0", { model: mdl, mode: "text-to-video", resolution: "1080P", duration: "5" }));
+      useStore.getState().updateData(override.id, { extra: JSON.stringify({ parameters: { duration: -1 } }) });
+      await quoteNode(override.id, { silent: true });
+      expect(useStore.getState().runtime[override.id]?.quoteStatus).toBe("unpriced");
+      expect(useStore.getState().runtime[override.id]?.quoteError).toMatch(/Intelligent duration/);
 
       const refVid = withPrompt(model("wan-3.0", { model: mdl, mode: "reference", resolution: "1080P", duration: "5" }));
       useStore.getState().updateData(refVid.id, { manual: { refVideos: "https://example.test/v.mp4" } });

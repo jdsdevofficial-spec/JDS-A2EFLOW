@@ -305,7 +305,7 @@ describe("Wan 2.5 / 2.6 / 2.7 (/v1/userWan25/start) wire payload", () => {
 });
 
 describe("Wan 3.0 & Wan 3.0 Prime (/v1/userWan30/start) wire payload", () => {
-  it("keeps integer parameters.duration (including -1), uppercase resolution, and clean media across both tiers and all 4 modes", async () => {
+  it("keeps integer parameters.duration, uppercase resolution, and clean media across both tiers and all 4 modes", async () => {
     for (const mdl of ["wan3.0-video", "wan3.0-video-prime"]) {
       const t2v = withPrompt(model("wan-3.0", { model: mdl, mode: "text-to-video", resolution: "1080P", duration: "5" }));
       const rT2v = await buildRequest(t2v.id, true);
@@ -319,11 +319,11 @@ describe("Wan 3.0 & Wan 3.0 Prime (/v1/userWan30/start) wire payload", () => {
       expect(typeof rT2v.body.parameters.duration).toBe("number");
       expect(rT2v.body).not.toHaveProperty("negative_prompt");
 
-      const auto = withPrompt(model("wan-3.0", { model: mdl, mode: "text-to-video", resolution: "720P", auto_duration: true }));
-      const rAuto = await buildRequest(auto.id, true);
-      expect(rAuto.error).toBeUndefined();
-      expect(rAuto.body.parameters.duration).toBe(-1);
-      expect(typeof rAuto.body.parameters.duration).toBe("number");
+      const legacyAuto = withPrompt(model("wan-3.0", { model: mdl, mode: "text-to-video", resolution: "720P", auto_duration: true, duration: "5" }));
+      const rLegacyAuto = await buildRequest(legacyAuto.id, true);
+      expect(rLegacyAuto.error).toBeUndefined();
+      expect(rLegacyAuto.body.parameters.duration).toBe(5);
+      expect(typeof rLegacyAuto.body.parameters.duration).toBe("number");
 
       const img = makeNode("media", { x: -400, y: 200 }, { media: "image" });
       img.data.items = [{ id: "i1", url: "https://example.test/first.png", name: "first.png", kind: "image" }];
@@ -377,8 +377,8 @@ describe("Wan 3.0 & Wan 3.0 Prime (/v1/userWan30/start) wire payload", () => {
     expect(def.validate?.({ mode: "text-to-video", resolution: "1080P", duration: "1" }, empty)).toContain("2–30s");
     expect(def.validate?.({ mode: "text-to-video", resolution: "1080P", duration: "31" }, empty)).toContain("2–30s");
     expect(def.validate?.({ mode: "text-to-video", resolution: "1080P", duration: "5.5" }, empty)).toContain("2–30s");
-    expect(def.validate?.({ mode: "text-to-video", resolution: "1080P", auto_duration: true, duration: "1" }, empty)).toBeUndefined();
     expect(def.validate?.({ mode: "reference", resolution: "1080P", duration: "5" }, empty)).toContain("at least one asset");
+    expect(def.fields.some((f) => f.key === "auto_duration")).toBe(false);
   });
 });
 

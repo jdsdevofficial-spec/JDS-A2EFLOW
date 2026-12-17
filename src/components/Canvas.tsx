@@ -455,7 +455,7 @@ export function Canvas() {
         onEdgesChange={S().onEdgesChange}
         onConnect={(c: Connection) => S().connect(c)}
         isValidConnection={(c) => canConnect(S().nodes, S().edges, c as any)}
-        colorMode={settings.theme}
+        colorMode={settings.theme === "light" ? "light" : "dark"}
         snapToGrid={settings.snap}
         snapGrid={[settings.gridSize, settings.gridSize]}
         deleteKeyCode={null}
@@ -486,19 +486,19 @@ export function Canvas() {
         elevateNodesOnSelect
       >
         {settings.background !== "none" && (
-          <Background variant={settings.background === "dots" ? BackgroundVariant.Dots : settings.background === "lines" ? BackgroundVariant.Lines : BackgroundVariant.Cross} gap={settings.gridSize} size={settings.background === "dots" ? 1.6 : 1} color={settings.theme === "dark" ? "#2e3445" : "#c5c9d4"} />
+          <Background variant={settings.background === "dots" ? BackgroundVariant.Dots : settings.background === "lines" ? BackgroundVariant.Lines : BackgroundVariant.Cross} gap={settings.gridSize} size={settings.background === "dots" ? 1.6 : 1} color={settings.theme === "atelier" ? "#6b5340" : settings.theme === "dark" ? "#2e3445" : "#c5c9d4"} />
         )}
         {settings.controls && <Controls position="bottom-left" showInteractive={false} />}
         {settings.minimap && (
           <MiniMap
             pannable zoomable position="bottom-right"
-            maskColor={settings.theme === "dark" ? "rgba(23,26,34,0.68)" : "rgba(226,228,234,0.70)"}
+            maskColor={settings.theme === "atelier" ? "rgba(21,15,11,0.74)" : settings.theme === "dark" ? "rgba(23,26,34,0.68)" : "rgba(226,228,234,0.70)"}
             nodeColor={(n) => (n.data as any)?.color || (n.type === "model" ? KIND_COLORS[getDef((n.data as any)?.modelId)?.kind ?? "video"] : n.type === "media" ? MEDIA_COLORS[(n.data as any).media as "image"] : n.type === "character" ? "#f472b6" : n.type === "frame" ? "#64748b55" : KIND_COLORS.input)}
             nodeStrokeWidth={0}
           />
         )}
         <Panel position="bottom-center">
-          <div className="flex items-center gap-0.5 rounded-xl border border-line bg-panel/95 p-1 shadow-xl backdrop-blur">
+          <div className="a2e-floating-bar flex items-center gap-0.5 rounded-xl border border-line bg-panel/95 p-1 shadow-xl backdrop-blur">
             <IconBtn active={tool === "hand"} onClick={() => S().set({ tool: "hand" })} title="Hand tool — drag empty canvas to pan (H). Objects are selected first, then dragged, in either tool."><Hand size={15} /></IconBtn>
             <IconBtn active={tool === "select"} onClick={() => S().set({ tool: "select" })} title="Select tool — drag to box-select (V)"><MousePointer2 size={15} /></IconBtn>
             <div className="mx-1 h-5 w-px bg-line" />
@@ -513,7 +513,7 @@ export function Canvas() {
 
       {nodes.length === 0 && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center px-6">
-          <div className="pointer-events-auto w-full max-w-lg rounded-2xl border border-line bg-panel/95 p-6 text-center shadow-2xl backdrop-blur">
+          <div className="a2e-modal-surface pointer-events-auto w-full max-w-lg rounded-2xl border border-line bg-panel/95 p-6 text-center shadow-2xl backdrop-blur">
             <div className="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-accent/15 text-accent"><Plus size={22} /></div>
             <div className="text-sm font-semibold">Start a graph</div>
             <p className="mt-1 text-xs text-mute">
@@ -576,7 +576,7 @@ function ContextMenu({ menu, onClose }: { menu: Menu; onClose: () => void }) {
   return (
     <>
       <div className="fixed inset-0 z-[60]" onMouseDown={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
-      <div className="a2e-pop fixed z-[61] w-56 rounded-xl border border-line bg-panel p-1.5 shadow-2xl" style={{ left, top }}>
+      <div className="a2e-pop a2e-glass-menu fixed z-[61] w-56 rounded-xl border border-line bg-panel p-1.5 shadow-2xl" style={{ left, top }}>
         {menu.kind === "pane" && (
           <>
             <MenuItem icon={<Plus size={14} />} label="Add node…" hint="Ctrl K" onClick={go(() => S().set({ modal: "quick", quickPos: menu.flow }))} />

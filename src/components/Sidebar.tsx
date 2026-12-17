@@ -52,13 +52,13 @@ function Item({ it, onAdd }: { it: LibItem; onAdd: () => void }) {
       onClick={onAdd}
       title={`${it.desc} — drag onto the canvas, or click to add`}
       data-dragging={draggingKey === it.key ? "1" : undefined}
-      className="group flex cursor-grab items-center gap-2.5 rounded-lg px-2 py-1.5 transition hover:bg-panel2 data-[dragging]:bg-panel2 data-[dragging]:ring-1 data-[dragging]:ring-accent/40 active:cursor-grabbing"
+      className="a2e-palette-row group flex cursor-grab items-center gap-2.5 rounded-lg px-2 py-1.5 transition hover:bg-panel2 data-[dragging]:bg-panel2 data-[dragging]:ring-1 data-[dragging]:ring-accent/40 active:cursor-grabbing"
     >
-      <div className="grid h-7 w-7 shrink-0 place-items-center rounded-lg" style={{ background: `${it.color}24`, color: it.color }}>{it.icon}</div>
+      <div className="a2e-palette-icon grid h-7 w-7 shrink-0 place-items-center rounded-lg" style={{ background: `${it.color}22`, color: it.color }}>{it.icon}</div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-xs font-medium">{it.label}</div>
+        <div className="truncate text-xs font-medium text-ink">{it.label}</div>
         <div className="flex items-center gap-1.5 text-[10px] text-mute">
-          {it.badge && <span className="shrink-0 rounded-full bg-panel2 px-1.5 font-medium text-mute">{it.badge}</span>}
+          {it.badge && <span className="shrink-0 rounded-full border border-line/70 bg-panel2/80 px-1.5 text-[9px] font-medium text-mute">{it.badge}</span>}
           <span className="truncate">{it.desc}</span>
         </div>
       </div>
@@ -110,7 +110,7 @@ export function Sidebar() {
 
   if (!open) return null;
   return (
-    <aside className="flex h-full w-[286px] shrink-0 flex-col border-r border-line bg-panel">
+    <aside className="a2e-sidebar flex h-full w-[286px] shrink-0 flex-col border-r border-line bg-panel">
       <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
         <div className="relative flex-1">
           <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-mute" />
@@ -120,11 +120,11 @@ export function Sidebar() {
       </div>
       {/* Category jump bar — one click to any model family in a 44+ model list */}
       {!query && sections.length > 1 && (
-        <div className="flex flex-wrap gap-1 border-b border-line px-2 py-1.5">
+        <div className="flex flex-wrap gap-1 border-b border-line px-2.5 py-2">
           {sections.map((sec) => (
             <button
               key={sec.id}
-              className="rounded-md border border-line bg-panel2/60 px-1.5 py-0.5 text-[9px] font-medium text-mute transition hover:border-accent/50 hover:text-ink"
+              className="a2e-chip rounded-md border border-line bg-panel2/60 px-2 py-0.5 text-[10px] font-medium text-mute transition hover:border-accent/50 hover:text-ink"
               onClick={() => {
                 const el = document.querySelector(`[data-section="${sec.id}"]`);
                 el?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -140,7 +140,7 @@ export function Sidebar() {
       <div className="flex-1 space-y-1 overflow-y-auto px-2 py-2">
         {sections.map((sec) => (
           <div key={sec.id}>
-            <button data-section={sec.id} onClick={() => setShut({ ...shut, [sec.id]: !shut[sec.id] })} className="sticky top-0 z-10 flex w-full items-center gap-1 bg-panel px-1.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-mute shadow-[0_6px_6px_-6px_rgba(0,0,0,0.5)] hover:text-ink">
+            <button data-section={sec.id} onClick={() => setShut({ ...shut, [sec.id]: !shut[sec.id] })} className="a2e-section-head sticky top-0 z-10 flex w-full items-center gap-1.5 rounded-sm px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-mute hover:text-ink">
               <ChevronDown size={12} className={cx("transition", shut[sec.id] && !query && "-rotate-90")} /> {sec.label}
             </button>
             {(!shut[sec.id] || query) && (
@@ -148,10 +148,10 @@ export function Sidebar() {
                 {sec.families.map((fam) => (
                   <div key={fam.name || "inputs"}>
                     {fam.name && (
-                      <div className="group/fam flex items-center gap-1 px-2 pb-0.5 pt-2">
-                        <span data-family={fam.name} className={cx("flex-1 text-[9px] font-semibold uppercase tracking-widest", fam.name === A2E_GROUP ? "text-ink" : "text-mute/70")}>
+                      <div className="group/fam flex items-center gap-1 px-2 pb-0.5 pt-2.5">
+                        <span data-family={fam.name} className={cx("flex-1 text-[9px] font-semibold uppercase tracking-widest", fam.name === A2E_GROUP ? "text-ink" : "text-mute/80")}>
                           {fam.name}
-                          {fam.name === A2E_GROUP && <span className="ml-1 normal-case tracking-normal text-[8px] text-mute/60">A2E models</span>}
+                          {fam.name === A2E_GROUP && <span className="ml-1.5 rounded-sm border border-line/70 px-1 py-px normal-case tracking-normal text-[8px] font-medium text-mute">pinned</span>}
                         </span>
                         {fam.name === "HappyWan" && (
                           <button
@@ -186,7 +186,7 @@ export function Sidebar() {
       </div>
       <div className="border-t border-line px-3 py-2 text-[10px] leading-relaxed text-mute">
         <div className="flex items-start gap-1.5">
-          <span className="flex-1">Drag the handle onto the canvas, or click a row to add. A2E&rsquo;s own models are pinned first; hover a family to move it.</span>
+          <span className="flex-1">Drag any row onto the canvas, or click to add. Hover a family to reorder.</span>
           {savedOrder && savedOrder.length > 0 && (
             <button className="mt-0.5 flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-mute hover:bg-field hover:text-ink" onClick={reset} title="Reset model order">
               <RotateCcw size={10} /> Reset

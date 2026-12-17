@@ -5,7 +5,16 @@ import { getDef } from "../lib/registry";
 import { downloadUrl } from "./MediaView";
 import { Btn, IconBtn, cx } from "./ui";
 import type { Media, Result } from "../lib/types";
-import { historyFailures, syncHistory, type HistoryItem, type HistorySync } from "../lib/history";
+import { historyFailures, type HistoryItem } from "../lib/history";
+import {
+  HISTORY_FRESH_MS,
+  getHistoryCache,
+  isHistoryFresh,
+  readHiddenDownloads,
+  refreshHistory,
+  subscribeHistoryCache,
+  writeHiddenDownloads,
+} from "../lib/historyCache";
 import { setHistoryDrag } from "../lib/media";
 import { exactModelTierLabel } from "../lib/modelName";
 
@@ -62,14 +71,14 @@ function when(at?: number): { short: string; full: string } {
  * *date* but no day count showed nothing at all.
  */
 function expiry(it: { expiresInDays?: number; expiresAt?: number; expired?: boolean }): { text: string; tone: string; full: string } | null {
-  if (it.expired) return { text: "expired", tone: "text-red-400", full: "The provider reports this file as deleted" };
+  if (it.expired) return { text: "expired", tone: "text-danger", full: "The provider reports this file as deleted" };
   const days = it.expiresInDays ?? (it.expiresAt !== undefined ? (it.expiresAt - Date.now()) / 86_400_000 : undefined);
   if (days === undefined || !Number.isFinite(days)) return null;
   const full = it.expiresAt ? `Deleted ${new Date(it.expiresAt).toLocaleString()}` : `Provider reports ${Math.round(days)} days remaining`;
-  if (days <= 0) return { text: "expires today", tone: "text-red-400", full };
-  if (days < 1) return { text: "expires today", tone: "text-amber-300", full };
-  // Under three days is urgent amber; anything longer is quiet, because it is reassurance not a warning.
-  const tone = days <= 3 ? "text-amber-300" : "text-mute";
+  if (days <= 0) return { text: "expires today", tone: "text-danger", full };
+  if (days < 1) return { text: "expires today", tone: "text-warn", full };
+  // Under three days is urgent amber (theme-aware contrast via --c-warn); anything longer is quiet.
+  const tone = days <= 3 ? "text-warn" : "text-mute";
   const text = days < 2 ? "1 day left" : `${Math.floor(days)} days left`;
   return { text, tone, full };
 }
@@ -90,30 +99,42 @@ export function DownloadsView() {
   const nodes = useStore((s) => s.nodes);
   const runtime = useStore((s) => s.runtime);
   const toast = useStore((s) => s.toast);
+  const apiKeySet = useStore((s) => s.apiKeySet);
   const [filter, setFilter] = useState<"all" | Media>("all");
   const [busy, setBusy] = useState<string | null>(null);
-  const [hidden, setHidden] = useState<Record<string, boolean>>({});
-  const apiKeySet = useStore((s) => s.apiKeySet);
-  const [hist, setHist] = useState<HistorySync | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [syncErr, setSyncErr] = useState<string | null>(null);
+  const [hidden, setHidden] = useState<Record<string, boolean>>(() => readHiddenDownloads());
+  const [cache, setCache] = useState(() => getHistoryCache());
+  // Keep relative timestamps ("scanned 3 min ago", "expires today") honest while the panel stays open.
+  const [, setTick] = useState(0);
 
-  const auto = useRef(false);
-  const sync = async () => {
-    if (!apiKeySet) { useStore.getState().set({ modal: "key" }); return; }
-    setSyncing(true);
-    setSyncErr(null);
-    try {
-      const h = await syncHistory();
-      setHist(h);
-      const ok = h.perFamily.filter((f) => !f.error).length;
-      useStore.getState().addLog("History", "info", `Scanned ${ok}/${h.perFamily.length} model families · ${h.items.length} finished result${h.items.length === 1 ? "" : "s"}`);
-      if (!h.items.length) useStore.getState().toast("No finished results found on this account", "info");
-    } catch (e: any) {
-      setSyncErr(e?.message ?? String(e));
-    } finally {
-      setSyncing(false);
+  const hist = cache.hist;
+  const syncing = cache.syncing;
+  const syncErr = cache.error;
+
+  useEffect(() => {
+    setCache(getHistoryCache());
+    return subscribeHistoryCache(() => setCache(getHistoryCache()));
+  }, [apiKeySet]);
+
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 30_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const sync = async (force = true, silent = false) => {
+    if (!apiKeySet) {
+      if (force) useStore.getState().set({ modal: "key" });
+      return;
     }
+    await refreshHistory({
+      force,
+      onSuccess: (h) => {
+        if (silent) return;
+        const ok = h.perFamily.filter((f) => !f.error).length;
+        useStore.getState().addLog("History", "info", `Scanned ${ok}/${h.perFamily.length} model families · ${h.items.length} finished result${h.items.length === 1 ? "" : "s"}`);
+        if (!h.items.length) useStore.getState().toast("No finished results found on this account", "info");
+      },
+    });
   };
 
   const items = useMemo<Item[]>(() => {
@@ -149,33 +170,39 @@ export function DownloadsView() {
     return out.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   }, [nodes, runtime]);
 
-  // Opening the tab should show what already exists, without a click.
+  // Show cached history immediately on mount; only scan in the background when empty or stale.
   useEffect(() => {
-    if (auto.current || hist || syncing) return;
     if (!apiKeySet) return;
-    auto.current = true;
-    void sync();
+    const snap = getHistoryCache();
+    if (!snap.hist) {
+      void sync(true, false);
+    } else if (!isHistoryFresh(snap.hist, HISTORY_FRESH_MS)) {
+      void sync(false, true);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiKeySet]);
 
   /**
-   * Account history is a snapshot, not a live mirror — results made outside this browser (or on any
-   * other machine) after the scan are missing until the scan runs again. Coming back to this
-   * tab after working elsewhere is exactly when those results exist, so re-scan automatically
-   * once the snapshot is over a minute old. The staleness guard keeps the per-endpoint query
-   * budget sane; the button still works for on-demand refreshes.
+   * Once scanned, keep the Downloads list persistent (no periodic polling timer).
+   * Only refresh silently when returning to the tab after the 5-minute freshness window —
+   * existing rows remain visible and interactive during any background refresh.
    */
   useEffect(() => {
-    const onVisible = () => {
+    if (!apiKeySet) return;
+    const maybeRefresh = () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      if (!auto.current || syncing) return;
-      if (Date.now() - (hist?.fetchedAt ?? 0) < 60_000) return;
-      void sync();
+      const snap = getHistoryCache();
+      if (snap.syncing || isHistoryFresh(snap.hist, HISTORY_FRESH_MS)) return;
+      void sync(false, true);
     };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", maybeRefresh);
+    if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("focus", maybeRefresh);
+    return () => {
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", maybeRefresh);
+      if (typeof window !== "undefined" && window.removeEventListener) window.removeEventListener("focus", maybeRefresh);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiKeySet, hist, syncing]);
+  }, [apiKeySet]);
 
   /** Account history, minus anything already shown from this session (same URL). */
   const histItems = useMemo<Item[]>(() => {
@@ -245,29 +272,41 @@ export function DownloadsView() {
 
   const remove = (it: Item) => {
     // Only drops the row from this list — the file remains on its node.
-    setHidden((h) => ({ ...h, [it.key]: true }));
+    setHidden((h) => {
+      const next = { ...h, [it.key]: true };
+      writeHiddenDownloads(next);
+      return next;
+    });
+  };
+
+  const restoreHidden = () => {
+    setHidden({});
+    writeHiddenDownloads({});
   };
 
   return (
-    <div className="space-y-2 p-3">
+    <div className="space-y-2.5 p-3">
       {/* Always visible: this is the only way to pull results the canvas didn't produce. */}
-      <div className="flex gap-1.5">
-        <Btn size="sm" variant="subtle" className="flex-1" disabled={syncing} onClick={() => void sync()} title="Fetch finished tasks from every model family on your account; provider retention windows vary">
-          {syncing ? <Loader2 size={11} className="animate-spin" /> : <CloudDownload size={11} />} {syncing ? "Scanning account…" : hist ? "Rescan history" : "Load history"}
+      <div className="space-y-1.5">
+        <Btn size="sm" variant="subtle" className="w-full" disabled={syncing} onClick={() => void sync(true, false)} title="Fetch finished tasks from every model family on your account; provider retention windows vary">
+          {syncing ? <Loader2 size={12} className="animate-spin" /> : <CloudDownload size={12} />}
+          <span>{syncing ? (hist ? "Updating history…" : "Scanning account…") : hist ? "Rescan history" : "Load history"}</span>
         </Btn>
         {hist && (
-          <span className="self-center font-mono text-[9px] text-mute" title={`Account history last scanned ${when(hist.fetchedAt).full} — it is a snapshot, not a live mirror of your account`}>
-            {histItems.length} from history · scanned {when(hist.fetchedAt).short}
-          </span>
+          <div className="flex items-center justify-between gap-2 px-0.5 font-mono text-[9px] text-mute" title={`Cached across tab switches and reloads (persists 5 min before auto-checking on tab return). Last scanned ${when(hist.fetchedAt).full}.`}>
+            <span className="whitespace-nowrap">{histItems.length} from history</span>
+            <span className="truncate opacity-80">{syncing ? "updating…" : `scanned ${when(hist.fetchedAt).short}`}</span>
+          </div>
         )}
       </div>
       {all.length > 0 && (
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {(["all", ...TYPE_ORDER.filter((t) => counts[t])] as ("all" | Media)[]).map((t) => (
             <button
               key={t}
+              data-active={filter === t ? "1" : undefined}
               onClick={() => setFilter(t)}
-              className={cx("rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition", filter === t ? "border-accent/50 bg-accent/15 text-ink" : "border-line text-mute hover:text-ink")}
+              className={cx("a2e-chip whitespace-nowrap rounded-md border px-2 py-0.5 text-[10px] font-medium transition", filter === t ? "border-accent/55 bg-accent/15 text-ink" : "border-line bg-field/60 text-mute hover:text-ink")}
             >
               {t === "all" ? `All ${all.filter((i) => !hidden[i.key]).length}` : `${PRETTY[t]} ${counts[t]}`}
             </button>
@@ -275,7 +314,7 @@ export function DownloadsView() {
         </div>
       )}
       {syncErr && (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-300">
+        <div className="rounded-lg border border-warn/35 bg-warn-soft px-2.5 py-1.5 text-[10px] text-warn">
           {syncErr}
         </div>
       )}
@@ -324,14 +363,14 @@ export function DownloadsView() {
           <Package size={11} /> Download {shown.length > 1 ? `all ${shown.length}` : "file"}
         </Btn>
         {Object.keys(hidden).some((k) => hidden[k]) && (
-          <Btn size="sm" variant="subtle" onClick={() => setHidden({})} title="Restore hidden rows"><Trash2 size={11} /> Restore</Btn>
+          <Btn size="sm" variant="subtle" onClick={restoreHidden} title="Restore hidden rows"><Trash2 size={11} /> Restore</Btn>
         )}
       </div>}
 
-      <div className="space-y-1">
+      <div className="space-y-1.5">
         {shown.map((it) => {
           return (
-            <div key={it.key} className="flex items-center gap-1.5 rounded-lg border border-line bg-field px-1.5 py-1" title={it.url}>
+            <div key={it.key} className="a2e-dl-row flex items-center gap-2 rounded-lg border px-2 py-1.5" title={it.url}>
               <Thumb item={it} onOpen={() => openPreview(it)} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[10px] font-medium text-ink">{baseName(it)}</div>
@@ -342,13 +381,13 @@ export function DownloadsView() {
                 */}
                 <div className="flex items-center gap-1 text-[9px] text-mute">
                   <span className="min-w-0 truncate">{it.nodeName}</span>
-                  {it.local && <span className="shrink-0 text-sky-300">· local</span>}
+                  {it.local && <span className="shrink-0 text-info">· local</span>}
                 </div>
                 <div className="flex items-center gap-1 text-[9px] text-mute">
-                  <span className="shrink-0 opacity-70" title={when(it.at).full}>{when(it.at).short}</span>
+                  <span className="shrink-0 opacity-80" title={when(it.at).full}>{when(it.at).short}</span>
                   {(() => {
                     const e = expiry(it);
-                    return e ? <span className={cx("shrink-0 whitespace-nowrap font-medium", e.tone)} title={e.full}>· {e.text}</span> : null;
+                    return e ? <span className={cx("shrink-0 whitespace-nowrap font-semibold", e.tone)} title={e.full}>· {e.text}</span> : null;
                   })()}
                 </div>
               </div>
@@ -373,7 +412,7 @@ export function DownloadsView() {
 function PreviewDialog({ item, onClose, onSave }: { item: Item; onClose: () => void; onSave: () => void }) {
   return (
     <div className="fixed inset-0 z-[110] grid place-items-center bg-black/70 p-6 backdrop-blur-sm" onClick={onClose}>
-      <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div className="a2e-modal-surface w-full max-w-sm rounded-xl border border-line bg-panel p-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-center gap-2">
           <Music size={13} className="text-mute" />
           <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-ink">{baseName(item)}</span>
@@ -394,15 +433,40 @@ function PreviewDialog({ item, onClose, onSave }: { item: Item; onClose: () => v
  * otherwise the browser grabs a frame (it seeks slightly past 0 so the first frame is
  * not a black fade). Audio shows a small waveform badge with its cover if present.
  */
+function captureVideoFrame(v: HTMLVideoElement): string | null {
+  try {
+    const c = document.createElement("canvas");
+    c.width = 168;
+    c.height = 112;
+    const ctx = c.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(v, 0, 0, c.width, c.height);
+    // Skip near-black intro frames so rows show a clean icon instead of an empty black box.
+    const data = ctx.getImageData(0, 0, c.width, c.height).data;
+    let sum = 0;
+    let samples = 0;
+    for (let i = 0; i < data.length; i += 64) {
+      sum += data[i] + data[i + 1] + data[i + 2];
+      samples += 3;
+    }
+    if (samples > 0 && sum / samples < 6) return null;
+    return c.toDataURL("image/jpeg", 0.72);
+  } catch {
+    // Tainted canvas (no CORS) — keep the icon placeholder.
+    return null;
+  }
+}
+
 function Thumb({ item, onOpen }: { item: Item; onOpen: () => void }) {
   const [src, setSrc] = useState<string | null>(item.cover ?? (item.type === "image" ? item.url : null));
   const [failed, setFailed] = useState(false);
+  const grabbed = useRef(false);
   const Icon = ICON[item.type] ?? Film;
   const size = "h-10 w-14";
 
   return (
     <button
-      className={cx("nodrag group/thumb relative shrink-0 overflow-hidden rounded-md border border-line bg-panel2", size)}
+      className={cx("a2e-dl-thumb nodrag group/thumb relative shrink-0 overflow-hidden rounded-md border border-line bg-panel2", size)}
       onClick={onOpen}
       draggable
       onDragStart={(e) => setHistoryDrag(e, { url: item.url, type: item.type, name: `${item.nodeName} #${item.index + 1}` })}
@@ -425,31 +489,40 @@ function Thumb({ item, onOpen }: { item: Item; onOpen: () => void }) {
 
       {item.type === "video" && (
         <>
-          <video
-            src={item.url}
-            preload="metadata"
-            muted
-            playsInline
-            className="hidden"
-            onLoadedMetadata={(e) => {
-              const v = e.currentTarget;
-              if (!item.cover && !failed) {
-                try { v.currentTime = Math.min(0.2, (v.duration || 1) / 10); } catch { /* not seekable */ }
-              }
-            }}
-            onLoadedData={(e) => {
-              // Only used when A2E gave us no cover: paint the grabbed frame as the thumbnail.
-              if (item.cover || failed) return;
-              const v = e.currentTarget;
-              try {
-                const c = document.createElement("canvas");
-                c.width = 168; c.height = 112;
-                c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
-                setSrc(c.toDataURL("image/jpeg", 0.7));
-              } catch { /* tainted canvas (no CORS) — keep the icon */ }
-            }}
-            onError={() => setFailed(true)}
-          />
+          {!item.cover && !failed && (
+            <video
+              src={item.url}
+              preload="metadata"
+              muted
+              playsInline
+              crossOrigin="anonymous"
+              className="hidden"
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                const target = Math.min(0.8, Math.max(0.2, (v.duration || 2) * 0.15));
+                try { v.currentTime = target; } catch { /* not seekable */ }
+              }}
+              onSeeked={(e) => {
+                // Capture after seeking past fade-in black frames.
+                if (grabbed.current) return;
+                const frame = captureVideoFrame(e.currentTarget);
+                if (frame) {
+                  grabbed.current = true;
+                  setSrc(frame);
+                }
+              }}
+              onLoadedData={(e) => {
+                // Fallback if a short clip finishes loading without firing onSeeked.
+                if (grabbed.current) return;
+                const frame = captureVideoFrame(e.currentTarget);
+                if (frame) {
+                  grabbed.current = true;
+                  setSrc(frame);
+                }
+              }}
+              onError={() => setFailed(true)}
+            />
+          )}
           <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/25 text-white/90 opacity-0 transition group-hover/thumb:opacity-100">
             <Maximize2 size={11} />
           </span>
@@ -458,7 +531,7 @@ function Thumb({ item, onOpen }: { item: Item; onOpen: () => void }) {
       {item.type === "audio" && (
         <span className="pointer-events-none absolute bottom-0 left-0 right-0 flex h-3 items-end justify-center gap-px bg-black/40">
           {[3, 6, 4, 8, 5, 7, 3, 6, 4, 5, 8, 4].map((h, i) => (
-            <i key={i} className="w-px rounded-full bg-sky-300/80" style={{ height: `${h}px` }} />
+            <i key={i} className="w-px rounded-full bg-info/80" style={{ height: `${h}px` }} />
           ))}
         </span>
       )}

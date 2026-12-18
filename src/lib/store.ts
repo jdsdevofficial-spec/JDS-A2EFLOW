@@ -523,7 +523,13 @@ interface State {
   panel: { open: boolean; tab: "inspect" | "canvas" | "downloads" | "log" };
   sidebar: boolean;
   tool: "hand" | "select";
-  modal: null | "key" | "templates" | "library" | "quick" | "prices" | "shortcuts" | "reset" | "unsaved" | "happywan" | "plan" | "runs" | "compare" | "save-subflow" | "storyboard" | "audit" | "optimize" | "previz";
+  modal: null | "key" | "templates" | "library" | "quick" | "prices" | "shortcuts" | "reset" | "unsaved" | "happywan" | "plan" | "runs" | "compare" | "save-subflow" | "storyboard" | "audit" | "optimize" | "previz" | "tutorial";
+  /**
+   * True while this browser still owes the user the guided canvas tour (first visit, or a
+   * refresh mid-tour). Cleared when the tour ends; also gates the first-timer key prompt.
+   */
+  newAccount?: boolean;
+  storyboardFrameId?: string;
   previzScene?: PrevizScene;
   /** Workflow waiting to be loaded once the unsaved-work question is answered. */
   pendingLoad: Workflow | null;
@@ -576,7 +582,10 @@ interface State {
   setPrevizScene: (scene: PrevizScene) => void;
   capturePrevizToCanvas: (dataUrl: string, label: string, prompt: string) => string;
   syncPrevizCamsToCanvas: (shots: { label: string; dataUrl: string; prompt: string }[], title: string) => string;
+  exportPrevizSnapsToStoryboard: (snaps: { label: string; dataUrl: string; prompt: string; durationSec?: number }[], title: string) => string;
   createPrevizABWorkflow: (startUrl: string, endUrl: string, label: string, prompt: string) => string;
+  createPrevizVideoReference: (mediaUrl: string, label: string) => string;
+  createPrevizReferencePackage: (opts: { label: string; prompt: string; webmUrl: string; refs: { url: string; name: string }[] }) => string;
   setRuntime: (id: string, patch: Partial<RuntimeState>) => void;
   addLog: (node: string, level: LogEntry["level"], msg: string) => void;
   toast: (msg: string, kind?: Toast["kind"]) => void;
@@ -1392,6 +1401,49 @@ export const useStore = create<State>((set, get) => ({
     return frameNode.id;
   },
 
+  exportPrevizSnapsToStoryboard: (snaps, title) => {
+    const s = get();
+    if (!snaps.length) return "";
+    const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 440 : 80;
+    const baseY = 120;
+    const cols = Math.min(4, snaps.length);
+    const cellW = 368;
+    const cellH = 340;
+    const rows = Math.ceil(snaps.length / cols);
+    const frameNode: FlowNode = {
+      id: uid(),
+      type: "frame",
+      zIndex: -1,
+      position: { x: baseX - 28, y: baseY - 52 },
+      style: { width: cols * cellW + 32, height: rows * cellH + 68 },
+      data: { title, color: "#f59e0b" },
+    };
+    const created: FlowNode[] = [];
+    const toUpload: [string, string, string, string][] = [];
+    snaps.forEach((sn, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const n = makeNode("media", { x: baseX + col * cellW, y: baseY + row * cellH }, { media: "image" });
+      const itemId = uid();
+      const fileName = `shot-${String(i + 1).padStart(2, "0")}-${sn.label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "snap"}.jpg`;
+      n.data = {
+        ...n.data,
+        label: `Shot ${String(i + 1).padStart(2, "0")} · ${sn.label}`,
+        items: [{ id: itemId, url: sn.dataUrl, name: fileName, preview: sn.dataUrl }],
+        note: sn.prompt,
+        durationSec: sn.durationSec ?? 3,
+        previzSnap: true,
+      };
+      created.push(n);
+      toUpload.push([n.id, itemId, sn.dataUrl, fileName]);
+    });
+    s.snapshot("previz-storyboard");
+    set({ nodes: [frameNode, ...s.nodes, ...created], storyboardFrameId: frameNode.id, modal: "storyboard" });
+    for (const [nid, iid, url, name] of toUpload) upgradePrevizDataUrl(nid, iid, url, name);
+    s.toast(`Exported ${snaps.length} shot${snaps.length === 1 ? "" : "s"} to Storyboard Studio`, "ok");
+    return frameNode.id;
+  },
+
   createPrevizABWorkflow: (startUrl, endUrl, label, prompt) => {
     const s = get();
     const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 440 : 80;
@@ -1435,6 +1487,100 @@ export const useStore = create<State>((set, get) => ({
     set({ nodes: nextNodes, edges: nextEdges });
     upgradePrevizDataUrl(frameA.id, aId, startUrl, aName);
     upgradePrevizDataUrl(frameB.id, bId, endUrl, bName);
+    requoteSoon(videoNode.id);
+    return videoNode.id;
+  },
+
+  /**
+   * Drop a recorded previz WebM onto the canvas as a video media node — the
+   * "video reference" for models with a reference-video port (Wan 3.0 Reference,
+   * Seedance reference-to-video, …). The item starts as a local data URL so the
+   * preview works offline, then upgrades to a hosted URL when a key is set.
+   */
+  createPrevizVideoReference: (mediaUrl, label) => {
+    const s = get();
+    const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 440 : 80;
+    const node = makeNode("media", { x: baseX, y: 120 }, { media: "video" });
+    const itemId = uid();
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "previz";
+    const name = `${slug}-previz.webm`;
+    const title = `Video Reference · ${label}`;
+    node.data = { ...node.data, title, label: title, items: [{ id: itemId, url: mediaUrl, name, preview: mediaUrl }] };
+    s.snapshot("previz-video-reference");
+    set({ nodes: [...s.nodes, node] });
+    upgradePrevizDataUrl(node.id, itemId, mediaUrl, name);
+    return node.id;
+  },
+
+  /**
+   * One-click Reference package: a wired Reference-mode A2E video workflow carrying the shot
+   * prompt, the previz camera-move WebM as a reference video, and the characters' real photos
+   * as reference assets. Frames and reference assets are mode-exclusive on every gateway model
+   * (A2E: `generation_params` is documented text/reference-only and must be omitted for
+   * image-to-video), so this trades frame-locking for identity + motion references together
+   * in a single request.
+   */
+  createPrevizReferencePackage: ({ label, prompt, webmUrl, refs }) => {
+    const s = get();
+    const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 440 : 80;
+    const baseY = 120;
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "previz";
+    const shown = refs.slice(0, 9);
+
+    const videoNode = makeNode("model", { x: baseX + 440, y: baseY + 200 }, { modelId: "a2e-video" });
+    videoNode.data = {
+      ...videoNode.data,
+      label: `A2E Reference · ${label}`,
+      params: {
+        ...(videoNode.data.params as Record<string, unknown>),
+        gmode: "reference-to-video",
+        // A2E's published negative-prompt default for identity-sensitive reference runs.
+        negative_prompt: "blurry, distorted, identity drift, extra limbs",
+      },
+    };
+
+    const created: FlowNode[] = [];
+    const newEdges: Edge[] = [];
+    const uploads: [string, string, string, string][] = [];
+
+    // Character photos → refImages: the model sees the real face, not the 3D proxy.
+    shown.forEach((ref, n) => {
+      const node = makeNode("media", { x: baseX, y: baseY + n * 190 }, { media: "image" });
+      const itemId = uid();
+      const title = `Character Ref ${n + 1} · ${label}`;
+      node.data = { ...node.data, title, label: title, items: [{ id: itemId, url: ref.url, name: ref.name, preview: ref.url }] };
+      created.push(node);
+      newEdges.push({ id: `e-${uid()}`, source: node.id, sourceHandle: "out", target: videoNode.id, targetHandle: "refImages" });
+      if (ref.url.startsWith("data:")) uploads.push([node.id, itemId, ref.url, ref.name]);
+    });
+
+    // The recorded camera move → refVideos: camera path, zoom and pacing as motion reference.
+    const webmNode = makeNode("media", { x: baseX, y: baseY + shown.length * 190 }, { media: "video" });
+    const webmItemId = uid();
+    const webmName = `${slug}-move.webm`;
+    const webmTitle = `Move Reference · ${label}`;
+    webmNode.data = { ...webmNode.data, title: webmTitle, label: webmTitle, items: [{ id: webmItemId, url: webmUrl, name: webmName, preview: webmUrl }] };
+    created.push(webmNode);
+    newEdges.push({ id: `e-${uid()}`, source: webmNode.id, sourceHandle: "out", target: videoNode.id, targetHandle: "refVideos" });
+    if (webmUrl.startsWith("data:")) uploads.push([webmNode.id, webmItemId, webmUrl, webmName]);
+
+    // Shot prompt → prompt: positions, zoom words and soul briefs (describeCameraShot).
+    const promptNode = makeNode("prompt", { x: baseX, y: baseY + shown.length * 190 + 230 });
+    promptNode.data = { ...promptNode.data, label: `Shot Prompt · ${label}`, text: prompt };
+    created.push(promptNode);
+    newEdges.push({ id: `e-${uid()}`, source: promptNode.id, sourceHandle: "out", target: videoNode.id, targetHandle: "prompt" });
+
+    const frameNode: FlowNode = {
+      id: uid(),
+      type: "frame",
+      position: { x: baseX - 32, y: baseY - 56 },
+      style: { width: 880, height: promptNode.position.y + 200 - (baseY - 56) },
+      data: { label: `Previz Ref Package · ${label}`, color: "#22d3ee" },
+    };
+
+    s.snapshot("previz-ref-package");
+    set({ nodes: [...s.nodes, frameNode, ...created, videoNode], edges: [...s.edges, ...newEdges] });
+    for (const [nid, iid, url, name] of uploads) upgradePrevizDataUrl(nid, iid, url, name);
     requoteSoon(videoNode.id);
     return videoNode.id;
   },

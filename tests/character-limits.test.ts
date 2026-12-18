@@ -40,9 +40,12 @@ const wire = (source: string, target = "m", targetHandle = "prompt", sourceHandl
 beforeEach(() => load([]));
 
 describe("which limits are declared", () => {
-  it("counts the A2E prompt limit", () => {
+  it("counts the A2E prompt limits", () => {
     const ls = textLimits(getDef("a2e-video")!, {});
-    expect(ls.map((l) => [l.key, l.max])).toEqual([["prompt", 2000]]);
+    expect(ls.map((l) => [l.key, l.max])).toEqual([
+      ["prompt", 2000],
+      ["negative_prompt", 200],
+    ]);
   });
 
   it("silently cuts at 1,000 on every Wan model except 3.0, which takes 20,000", () => {

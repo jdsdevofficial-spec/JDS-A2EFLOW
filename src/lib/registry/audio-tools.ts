@@ -208,5 +208,49 @@ const productAvatar = tool({
   },
 });
 
+/**
+ * Recast-class likeness swaps, restored to the product on the owner's explicit call (2026-12-16),
+ * overriding the 2026-12-05 Paddle AUP removal for actor swap and head swap. The ids stay camelCase
+ * because `scripts/safe-gate-loader.cjs` keys on them: the sale's safe build still fails closed on
+ * all four likeness ids, so the bundle a payment processor reviews never contains these definitions.
+ */
+const actorSwap = tool({
+  id: "actorSwap", name: "Actor Swap", out: ["video"], badge: "Recast",
+  desc: "Swap the person in a control video for the actor in a reference photo, keeping motion and scene.",
+  endpoint: "/v1/actorSwap/start", detail: (id) => `/v1/actorSwap/${id}`,
+  fields: [
+    sel("model_version", "Version", o(["v1", "V1 · classic swap"], [ "v2", "V2 · character swap"]), "v1"),
+    // V2 ignores negative_prompt outright and defaults its own character-swap prompt.
+    area("negative_prompt", "Negative prompt (V1 only)", { show: (p) => p.model_version === "v1", adv: true, hint: "V2 ignores this field" }),
+    num("timeout", "Timeout (s)", 300, { adv: true }),
+  ],
+  ports: [
+    pPrompt({ min: (p) => (p.model_version === "v1" ? 1 : 0), hint: "V1 requires one; V2 falls back to its character-swap prompt" }),
+    pImg("image", "Reference actor", 1, { min: 1 }),
+    pVid("video", "Control video", 1, { min: 1 }),
+  ],
+  build: (p, i, c) => ({
+    image_url: first(i.image),
+    video_url: first(i.video),
+    model_version: p.model_version,
+    prompt: c.prompt || undefined,
+    negative_prompt: p.model_version === "v1" ? p.negative_prompt || undefined : undefined,
+    timeout: Number(p.timeout),
+  }),
+});
+
+const headSwap = tool({
+  id: "headSwap", name: "Head Swap", out: ["image", "video"], badge: "Recast",
+  desc: "Transplant a source head onto a photo, or onto a video of up to 15 seconds.",
+  endpoint: "/v1/headSwap/start", detail: (id) => `/v1/headSwap/${id}`,
+  fields: [],
+  ports: [
+    pImg("image", "Source head", 1, { min: 1 }),
+    // One port for both outcomes: a photo target bills per use, a video target per second.
+    { id: "target", type: ["image", "video"], label: "Target photo or video (≤15s)", max: 1, min: 1 },
+  ],
+  build: (_p, i) => ({ image_url: first(i.image), target_image_url: first(i.target) }),
+});
+
 export const AUDIO_MODELS: ModelDef[] = [tts, seedAudio, suno, thinkSound];
-export const TOOL_MODELS: ModelDef[] = [upscale, captionRemoval, talkingPhoto, talkingVideo, motionTransfer, productAvatar];
+export const TOOL_MODELS: ModelDef[] = [upscale, captionRemoval, talkingPhoto, talkingVideo, motionTransfer, productAvatar, actorSwap, headSwap];

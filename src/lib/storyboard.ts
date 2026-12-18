@@ -45,7 +45,7 @@ export function collectStoryboardClips(
         const frame = nodes.find((n) => n.id === frameId && n.type === "frame");
         return frame ? membersOfFrame(nodes, frame) : [];
       })()
-    : nodes.filter((n) => n.type === "model");
+    : nodes.filter((n) => n.type === "model" || (n.type === "media" && n.data.previzSnap));
 
   const sorted = [...scope].sort((a, b) => {
     const rowDiff = Math.round(a.position.y / 120) - Math.round(b.position.y / 120);
@@ -54,6 +54,23 @@ export function collectStoryboardClips(
 
   const clips: StoryboardClip[] = [];
   for (const node of sorted) {
+    // Include exported 3D Previz storyboard snapshot nodes inside a frame (or tagged previzSnap).
+    if (node.type === "media" && node.data.media === "image" && (node.data.previzSnap || frameId)) {
+      const first = Array.isArray(node.data.items) ? (node.data.items as { id?: string; url?: string }[]).find((i) => i?.url) : undefined;
+      if (first?.url) {
+        const dur = Number(node.data.durationSec);
+        clips.push({
+          id: `${node.id}:${first.id ?? clips.length}`,
+          nodeId: node.id,
+          title: String(node.data.label || `Shot ${clips.length + 1}`),
+          caption: String(node.data.note || node.data.label || ""),
+          kind: "image",
+          url: first.url,
+          durationSec: Number.isFinite(dur) && dur > 0 ? Math.min(30, dur) : 3,
+        });
+      }
+      continue;
+    }
     const rt = runtime[node.id];
     const results = rt?.results ?? [];
     const media = results.find((r) => (r.type === "video" || r.type === "image") && r.url);

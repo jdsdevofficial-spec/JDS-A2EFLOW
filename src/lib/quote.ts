@@ -205,6 +205,23 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
           estimateOpts = { inputVideoSecondsMeasured: true };
         }
       }
+    } else if (def.endpoint === "/v1/actorSwap/start" && typeof quoteBody.video_url === "string") {
+      // Actor Swap bills per second of the control video — probe it so the estimate has real seconds.
+      const probed = await cachedProbeDuration(quoteBody.video_url);
+      if (isStale()) return;
+      if (probed > 0) {
+        quoteBody = { ...quoteBody, input_video_seconds: round2(probed) };
+        estimateOpts = { inputVideoSecondsMeasured: true, inputVideoSeconds: round2(probed) };
+      }
+    } else if (def.endpoint === "/v1/headSwap/start" && typeof quoteBody.target_image_url === "string") {
+      // A video target bills per second (probed → measured flag picks the per-second key); an image
+      // target fails the probe and stays on the per-use key.
+      const probed = await cachedProbeDuration(quoteBody.target_image_url);
+      if (isStale()) return;
+      if (probed > 0) {
+        quoteBody = { ...quoteBody, input_video_seconds: round2(probed) };
+        estimateOpts = { inputVideoSecondsMeasured: true, inputVideoSeconds: round2(probed) };
+      }
     }
 
     const table = await featurePricing();
@@ -222,6 +239,8 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
     if (!estimate) {
       const reason = def.endpoint === "/v1/userGrokImage/start"
         ? "No USD catalog price or billing unit is published for Grok Imagine Image; only the completed task's reported charge can be shown."
+        : def.endpoint === "/v1/userFlux2/start" && body?.model === "flux-3-klein"
+        ? "No USD catalog price or billing unit is published for Flux 3 Klein; only the completed task's reported charge can be shown."
         : def.endpoint === "/v1/seedance2Video/start" && body?.audio_urls?.length
           ? "Seedance 2.x with reference audio has no separate USD catalog rate; remove reference audio for live estimates, or check the completed task's reported charge."
         : def.endpoint === "/v1/seedance2Video/start" && body?.omni_reference_task_type === "edit"

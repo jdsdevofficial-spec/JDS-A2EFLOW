@@ -21,11 +21,13 @@ export type Gated = { id: string; group?: string; fields: Field[] };
 export type AnyModel = Gated;
 
 /**
- * Models blocked from the product. Empty as of 2026-12-05 (Paddle AUP): the four likeness tools —
- * face / head / actor swap and virtual try-on — were deleted from the registry outright, because
- * their names in this list would put the words back into the shipped JavaScript where a keyword
- * scan finds them regardless of whether any user can reach them. Restoring the tools is a git
- * revert of that commit, which brings the definitions and this block list back together.
+ * Models blocked from the product. Empty as of 2026-12-16: the owner restored actor swap and head
+ * swap to the registry (overriding the 2026-12-05 Paddle AUP removal), and putting their names in
+ * this list would write them back into the shipped JavaScript where a keyword scan finds them
+ * regardless — deletion, not gating, is what keeps face swap and virtual try-on out. The sale's
+ * safe build keeps its own fail-closed scan (scripts/safe-gate-loader.cjs throws on all four
+ * likeness ids), so the reviewed bundle never contains them while the product ships the two
+ * approved tools.
  */
 export const BLOCKED_MODEL_IDS: readonly string[] = [];
 

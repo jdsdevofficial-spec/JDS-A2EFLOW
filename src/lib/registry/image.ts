@@ -69,7 +69,9 @@ const seedream = base({
   fields: [
     sel("model_version", "Version", A("4.5", "5.0", "5.0-pro", "5.5"), "5.5"),
     sel("aspect_ratio", "Aspect ratio", A("1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9"), "1:1"),
-    sel("resolution", "Resolution", (p) => (p.model_version === "5.5" ? A("1K", "1.5K", "2K") : A("auto", "1K", "2K", "3K", "4K")), "2K"),
+    // 5.5 sells 1K / 1.5K / 2K rows, 5.0 Pro only 1K / 2K, and 4.5 / 5.0 bill the flat base
+    // seedream row at any resolution — so every option maps to a published catalog key.
+    sel("resolution", "Resolution", (p) => (p.model_version === "5.5" ? A("1K", "1.5K", "2K") : p.model_version === "5.0-pro" ? A("1K", "2K") : A("auto", "1K", "2K", "3K", "4K")), "2K"),
     sld("max_images", "Outputs", 1, (p) => (p.model_version === "5.5" ? 9 : 8), 1),
     sel("background", "Background", A("auto", "opaque", "transparent"), "auto", { show: (p) => p.model_version === "5.5" && !p.layers }),
     sel("output_format", "Format", A("png", "jpeg"), "png", { show: (p) => p.model_version === "5.5" }),
@@ -155,7 +157,8 @@ const gpt = base({
   fields: [
     sel("model", "Model", o("gpt-image-1.5", "gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6-economy"), "gpt-image-2.6-flare", { full: true }),
     sel("aspect_ratio", "Aspect ratio", A("auto", "1:1", "9:16", "16:9", "4:3", "3:4", "3:2", "2:3", "21:9", "9:21", "5:4", "4:5", "2:1", "1:2", "3:1", "1:3"), "1:1"),
-    sel("resolution", "Resolution", A("1K", "2K", "4K"), "1K", { show: (p) => p.model !== "gpt-image-1.5" }),
+    // Cheap.dev publishes only gpt_image_2_6_economy_1k; the other tiers sell 1K / 2K / 4K rows.
+    sel("resolution", "Resolution", (p) => p.model === "gpt-image-2.6-economy" ? A("1K") : A("1K", "2K", "4K"), "1K", { show: (p) => p.model !== "gpt-image-1.5" }),
     sel("quality", "Quality", (p) => (p.model === "gpt-image-1.5" ? A("medium", "high") : A("auto", "low", "medium", "high", "xhigh", "max")), "medium", { show: (p) => p.model !== "gpt-image-2.6-economy" }),
     sel("output_format", "Format", A("png", "jpeg", "webp", "gif", "svg"), "png", { adv: true }),
     sel("background", "Background", A("auto", "opaque", "transparent"), "auto", { adv: true, show: (p) => /2\.[56]/.test(p.model) }),
@@ -193,8 +196,13 @@ const wan27Img = base({
   build: (p, i, c) => ({ prompt: c.prompt, model: p.model, input_images: i.images, aspect_ratio: p.aspect_ratio }),
 });
 
-const SIZES_1K = ["1024*1024", "1328*880", "880*1328", "1152*864", "864*1152", "1280*720", "720*1280", "1512*648"];
-const SIZES_2K = ["2048*2048", "2048*1365", "1365*2048", "2048*1536", "1536*2048", "2048*1152", "1152*2048"];
+// Qwen's API takes a pixel size ("W*H") instead of a resolution tier, so the shared aspect +
+// resolution controls are mapped back to the exact size strings. 2K has no 21:9 entry — that ratio
+// only exists in the 1K ladder — which is why the aspect options are keyed by resolution.
+const QWEN_SIZES: Record<string, Record<string, string>> = {
+  "1K": { "1:1": "1024*1024", "3:2": "1328*880", "2:3": "880*1328", "4:3": "1152*864", "3:4": "864*1152", "16:9": "1280*720", "9:16": "720*1280", "21:9": "1512*648" },
+  "2K": { "1:1": "2048*2048", "3:2": "2048*1365", "2:3": "1365*2048", "4:3": "2048*1536", "3:4": "1536*2048", "16:9": "2048*1152", "9:16": "1152*2048" },
+};
 const qwen = base({
   id: "qwen-image", name: "Qwen Image", group: "Alibaba", desc: "Qwen Image 2.0 / 3.0 and Pro (3.0 Pro up to 2K). Edit with reference images.",
   endpoint: "/v1/userQwen2Image/start", detail: (id) => `/v1/userQwen2Image/detail/${id}`,
@@ -202,11 +210,18 @@ const qwen = base({
   textLimits: [{ key: "prompt", max: 1000, source: "Qwen" }],
   fields: [
     sel("model", "Model", A("qwen-image-2.0", "qwen-image-2.0-pro", "qwen-image-3.0", "qwen-image-3.0-pro"), "qwen-image-3.0", { full: true }),
-    sel("size", "Size", (p) => A(...SIZES_1K, ...(p.model === "qwen-image-3.0-pro" ? SIZES_2K : [])), "1024*1024"),
+    // Cheap.dev prices 3.0 Pro as qwen3_image_pro_1k / _2k and caps every other Qwen at 1K, so the
+    // tier control matches the published rows instead of exposing raw pixel sizes.
+    sel("resolution", "Resolution", (p) => p.model === "qwen-image-3.0-pro" ? A("1K", "2K") : A("1K"), "1K"),
+    sel("aspect_ratio", "Aspect ratio", (p) => A(...Object.keys(QWEN_SIZES[p.resolution === "2K" ? "2K" : "1K"])), "1:1"),
     tog("prompt_extend", "Prompt extend", true),
   ],
   ports: [pPrompt({ min: 1 }), imgs(() => 5)],
-  build: (p, i, c) => ({ prompt: c.prompt, model: p.model, input_images: i.images, size: p.size, prompt_extend: !!p.prompt_extend }),
+  build: (p, i, c) => ({
+    prompt: c.prompt, model: p.model, input_images: i.images,
+    size: QWEN_SIZES[p.resolution === "2K" ? "2K" : "1K"]?.[p.aspect_ratio] ?? QWEN_SIZES["1K"]["1:1"],
+    prompt_extend: !!p.prompt_extend,
+  }),
 });
 
 const flux = base({
@@ -217,7 +232,9 @@ const flux = base({
   fields: [
     sel("model", "Model", o(["flux-2-pro", "Flux 2 Pro"], ["flux-3-klein", "Flux 3 Klein"]), "flux-3-klein"),
     sel("aspect_ratio", "Aspect ratio", (p) => A("auto", "1:1", "16:9", "9:16", "4:3", "3:4", "2:3", "3:2", "21:9", "9:21", ...(p.model === "flux-2-pro" ? ["custom", "match_input_image"] : [])), "9:16"),
-    sel("resolution", "Resolution", A("1K", "2K", "4K"), "1K"),
+    // Cheap.dev's catalog stops at flux2_1k / flux2_2k, so Flux 2 Pro only offers the tiers that
+    // have published rows; Flux 3 Klein keeps the API's full ladder (it has no price row at all).
+    sel("resolution", "Resolution", (p) => p.model === "flux-2-pro" ? A("1K", "2K") : A("1K", "2K", "4K"), "1K"),
   ],
   ports: [pPrompt({ min: 1 }), imgs((p) => (p.model === "flux-3-klein" ? 10 : 8))],
   build: (p, i, c) => ({ prompt: c.prompt, model: p.model, input_images: i.images, aspect_ratio: p.aspect_ratio, resolution: p.resolution }),

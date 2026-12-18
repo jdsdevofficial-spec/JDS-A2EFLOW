@@ -355,26 +355,53 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
     controllers.set(id, ac);
     try {
       st().setRuntime(id, { status: "submitting", message: "Preparing request…" });
-      const { body, error, note } = await buildRequest(id, false);
+      const { body, error, note, extraKeys } = await buildRequest(id, false);
       if (error) throw new Error(error);
       // The node runs with what the port can take; say what was left out rather than let surplus
       // connections disappear silently.
       if (note) st().addLog(title, "info", note);
       const sent = new Set<string>();
-      JSON.stringify(body, (_k, v) => { if (typeof v === "string" && /^https?:\/\//.test(v)) sent.add(v); return v; });
+      const collectSent = (b: any) => {
+        sent.clear();
+        JSON.stringify(b, (_k, v) => { if (typeof v === "string" && /^https?:\/\//.test(v)) sent.add(v); return v; });
+      };
+      collectSent(body);
       st().addLog(title, "info", `POST ${def.endpoint}`);
-      const submit = () => a2e(def.endpoint, { method: "POST", body, signal: ac.signal });
-      const res = await (def.id === "happy-wan" ? submitHappyWan(submit, ac.signal) : submit()).catch((e: any) => {
-        // The compatible API can return a bare "Validation Failed" without naming the bad
-        // value. Keep the diagnostic honest: show only field names, state that the response
-        // lacked field-level detail, and retain its trace ID when available for support/debugging.
-        if (/validation failed/i.test(String(e?.message ?? ""))) {
-          const shape = Object.keys(body ?? {});
-          const trace = e?.traceId ? ` Trace ID: ${e.traceId}.` : "";
-          e.message = `The API rejected the request as invalid (${e.message}). Submitted fields: ${shape.join(", ")}. The API did not identify which value failed validation.${trace}`;
+      const post = (b: any) => {
+        const send = () => a2e(def.endpoint, { method: "POST", body: b, signal: ac.signal });
+        return def.id === "happy-wan" ? submitHappyWan(send, ac.signal) : send();
+      };
+      // The compatible API can return a bare "Validation Failed" without naming the bad
+      // value. Keep the diagnostic honest: show only field names, state that the response
+      // lacked field-level detail, and retain its trace ID when available for support/debugging.
+      const compose = (e: any, b: any) => {
+        if (!/validation failed/i.test(String(e?.message ?? ""))) return e;
+        const shape = Object.keys(b ?? {});
+        const trace = e?.traceId ? ` Trace ID: ${e.traceId}.` : "";
+        e.message = `The API rejected the request as invalid (${e.message}). Submitted fields: ${shape.join(", ")}. The API did not identify which value failed validation.${trace}`;
+        return e;
+      };
+      let res: any;
+      try {
+        res = await post(body);
+      } catch (e: any) {
+        // An Extra JSON override reaches the body only through imported workflow JSON — no
+        // editor writes it — and its legacy fields can draw a bare rejection. A rejected
+        // submission creates no task, so rebuilding without the override and retrying once
+        // costs a round trip, never a charge.
+        const retryable = /validation failed/i.test(String(e?.message ?? "")) && !!extraKeys?.length && !ac.signal.aborted;
+        if (!retryable) throw compose(e, body);
+        st().addLog(title, "info", `Validation Failed — retrying without the Extra JSON override (${extraKeys.join(", ")})`);
+        const clean = await buildRequest(id, false, { noExtra: true });
+        if (clean.error) throw compose(e, body);
+        try {
+          res = await post(clean.body);
+        } catch (e2: any) {
+          throw compose(e2, clean.body);
         }
-        throw e;
-      });
+        collectSent(clean.body);
+        if (clean.note) st().addLog(title, "info", clean.note);
+      }
 
       let results: Result[] = [];
       let coins: number | undefined;

@@ -231,12 +231,30 @@ export const sleep = (ms: number, signal?: AbortSignal) =>
     });
   });
 
+/** Cheap.dev gateway limit for a single upload — mirrors its "1 byte … 30 MiB" rule. */
+export const UPLOAD_MAX_BYTES = 30 * 1024 * 1024;
+
 export async function uploadFile(file: File, signal?: AbortSignal): Promise<string> {
+  // The gateway validates the declared byte count on the presign request
+  // (INVALID_RUNTIME_UPLOAD_SIZE: "Uploads must be between 1 byte and 30 MiB"),
+  // so fail fast with the same rule instead of round-tripping a doomed request.
+  if (file.size < 1) {
+    throw new ApiError("That file is empty (0 bytes) — nothing to upload.", 400, "INVALID_UPLOAD_SIZE");
+  }
+  if (file.size > UPLOAD_MAX_BYTES) {
+    throw new ApiError(
+      `Files must be 30 MiB or smaller — this one is ${(file.size / (1024 * 1024)).toFixed(1)} MiB. Compress it or paste a public URL instead.`,
+      413,
+      "INVALID_UPLOAD_SIZE",
+    );
+  }
   const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
   const contentType = file.type || "application/octet-stream";
+  // `fileSize` is what the gateway range-checks; without it the server sees 0 bytes
+  // and refuses with INVALID_RUNTIME_UPLOAD_SIZE even though the file is valid.
   const r = await a2e("/v1/r2/upload-presigned-url", {
     method: "POST",
-    body: { key: `flow/${Date.now()}-${safe}`, contentType },
+    body: { key: `flow/${Date.now()}-${safe}`, contentType, fileSize: file.size, expiresIn: 900 },
     signal,
   });
   const d = r.data ?? r;

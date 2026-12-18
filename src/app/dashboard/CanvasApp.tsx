@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
+import { setBrowserSupabaseConfig, type PublicSupabaseConfig } from "@/lib/supabase/client";
 
 /**
  * The canvas touches `window`/`localStorage` at module scope (it restores the
@@ -31,10 +32,13 @@ const App = dynamic(() => import("@/App"), {
   ),
 });
 
-export function CanvasApp() {
+export function CanvasApp({ supabaseConfig = null }: { supabaseConfig?: PublicSupabaseConfig | null }) {
+  if (typeof window !== "undefined") {
+    setBrowserSupabaseConfig(supabaseConfig);
+  }
   return (
     <AppErrorBoundary>
-      <App />
+      <App supabaseConfig={supabaseConfig} />
     </AppErrorBoundary>
   );
 }

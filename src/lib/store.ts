@@ -524,6 +524,7 @@ interface State {
   sidebar: boolean;
   tool: "hand" | "select";
   modal: null | "key" | "templates" | "library" | "quick" | "prices" | "shortcuts" | "reset" | "unsaved" | "happywan" | "plan" | "runs" | "compare" | "save-subflow" | "storyboard" | "audit" | "optimize" | "previz";
+  storyboardFrameId?: string;
   previzScene?: PrevizScene;
   /** Workflow waiting to be loaded once the unsaved-work question is answered. */
   pendingLoad: Workflow | null;
@@ -576,6 +577,7 @@ interface State {
   setPrevizScene: (scene: PrevizScene) => void;
   capturePrevizToCanvas: (dataUrl: string, label: string, prompt: string) => string;
   syncPrevizCamsToCanvas: (shots: { label: string; dataUrl: string; prompt: string }[], title: string) => string;
+  exportPrevizSnapsToStoryboard: (snaps: { label: string; dataUrl: string; prompt: string; durationSec?: number }[], title: string) => string;
   createPrevizABWorkflow: (startUrl: string, endUrl: string, label: string, prompt: string) => string;
   setRuntime: (id: string, patch: Partial<RuntimeState>) => void;
   addLog: (node: string, level: LogEntry["level"], msg: string) => void;
@@ -1389,6 +1391,49 @@ export const useStore = create<State>((set, get) => ({
     set({ nodes: [frameNode, ...s.nodes, ...created] });
     for (const [nid, iid, url, name] of toUpload) upgradePrevizDataUrl(nid, iid, url, name);
     s.toast(`Synced ${shots.length} camera frames to canvas`, "ok");
+    return frameNode.id;
+  },
+
+  exportPrevizSnapsToStoryboard: (snaps, title) => {
+    const s = get();
+    if (!snaps.length) return "";
+    const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 440 : 80;
+    const baseY = 120;
+    const cols = Math.min(4, snaps.length);
+    const cellW = 368;
+    const cellH = 340;
+    const rows = Math.ceil(snaps.length / cols);
+    const frameNode: FlowNode = {
+      id: uid(),
+      type: "frame",
+      zIndex: -1,
+      position: { x: baseX - 28, y: baseY - 52 },
+      style: { width: cols * cellW + 32, height: rows * cellH + 68 },
+      data: { title, color: "#f59e0b" },
+    };
+    const created: FlowNode[] = [];
+    const toUpload: [string, string, string, string][] = [];
+    snaps.forEach((sn, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const n = makeNode("media", { x: baseX + col * cellW, y: baseY + row * cellH }, { media: "image" });
+      const itemId = uid();
+      const fileName = `shot-${String(i + 1).padStart(2, "0")}-${sn.label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "snap"}.jpg`;
+      n.data = {
+        ...n.data,
+        label: `Shot ${String(i + 1).padStart(2, "0")} · ${sn.label}`,
+        items: [{ id: itemId, url: sn.dataUrl, name: fileName, preview: sn.dataUrl }],
+        note: sn.prompt,
+        durationSec: sn.durationSec ?? 3,
+        previzSnap: true,
+      };
+      created.push(n);
+      toUpload.push([n.id, itemId, sn.dataUrl, fileName]);
+    });
+    s.snapshot("previz-storyboard");
+    set({ nodes: [frameNode, ...s.nodes, ...created], storyboardFrameId: frameNode.id, modal: "storyboard" });
+    for (const [nid, iid, url, name] of toUpload) upgradePrevizDataUrl(nid, iid, url, name);
+    s.toast(`Exported ${snaps.length} shot${snaps.length === 1 ? "" : "s"} to Storyboard Studio`, "ok");
     return frameNode.id;
   },
 

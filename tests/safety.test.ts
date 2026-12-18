@@ -22,8 +22,6 @@ import {
  * A test that only passed in one state would either break the safe build or hide a broken gate.
  */
 
-const present = BLOCKED_MODEL_IDS.filter((id) => MODELS.some((m) => m.id === id));
-
 /** Minimal model shaped like the registry's, for testing the pure functions. */
 const fake = (id: string, keys: string[]): AnyModel =>
   ({ id, name: id, group: "Test", kind: "tool", fields: keys.map((key) => ({ key, type: "toggle" as const, label: key })) }) as AnyModel;
@@ -76,11 +74,15 @@ describe("gate functions", () => {
 });
 
 describe("repository state", () => {
-  it("ships none of the likeness models — the product gate is always on", () => {
-    // Temporary (2026-12-05, Paddle AUP): the four likeness nodes are removed from the product in
-    // every build. The source still defines them (the restore path and the sale's full build), but
-    // MODELS — the single list the app reads — must never offer them.
-    expect(present, "a likeness model is offered by the product").toHaveLength(0);
+  it("offers only the owner-approved likeness models", () => {
+    // Owner override (2026-12-16): actor swap and head swap are back in the product; face swap and
+    // virtual try-on stay out. The stripped tree carries none of them, so both states pass.
+    const likeness = ["faceSwap", "headSwap", "actorSwap", "tryOn"];
+    const approved = new Set(["actorSwap", "headSwap"]);
+    const offered = likeness.filter((id) => MODELS.some((m) => m.id === id));
+    expect(offered.every((id) => approved.has(id)), `unapproved likeness model offered: ${offered.join(", ")}`).toBe(true);
+    expect(offered).not.toContain("faceSwap");
+    expect(offered).not.toContain("tryOn");
     for (const m of MODELS) {
       if (m.group === "A2E") continue; // the provider's own force_generate lives here, on purpose
       for (const f of m.fields) expect(BLOCKED_FIELD_KEYS).not.toContain(f.key);

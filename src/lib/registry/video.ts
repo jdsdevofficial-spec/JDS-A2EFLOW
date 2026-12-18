@@ -153,6 +153,48 @@ const kling4: ModelDef = {
   },
 };
 
+/**
+ * Kling 4.5 Preview rides the same `/v1/klingVideo/start` endpoint as 4.0, but the provider
+ * rejects the legacy controls (`quality_mode`, `model_version`, `seed`, `cfg_scale`, `output_mode`,
+ * `character_orientation`) and audio is always on — so it is its own definition rather than another
+ * version option on the 4.0 node. 3–45 s (default 30), 480p draft / 1080p final (default 1080p),
+ * prompt up to 52,000 English characters. `draft-to-video` (1080p conversion of your own 480p
+ * draft) waits for its input field to be documented before it ships.
+ */
+const kling45: ModelDef = {
+  id: "kling-4.5", name: "Kling 4.5 Preview", group: "Kling", kind: "video", out: ["video"], badge: "45s · Audio",
+  desc: "Kling 4.5 Preview: text or image to video with native audio, 480p draft or 1080p final, 3–45 seconds.",
+  endpoint: "/v1/klingVideo/start", detail: (id) => `/v1/klingVideo/${id}`,
+  textLimits: [{ key: "prompt", max: 52000, source: "Kling 4.5" }],
+  fields: [
+    sel("mode", "Mode", o(["text-to-video", "Text → Video"], ["image-to-video", "Image → Video"]), "text-to-video", { full: true }),
+    sel("resolution", "Resolution", o("480p", "1080p"), "1080p", { hint: "480p is the draft tier — billed at the 480p rate" }),
+    sld("duration", "Duration", 3, 45, 30, { unit: "s" }),
+    // aspect_ratio only applies to text-to-video: image-to-video inherits the frame's ratio.
+    sel("aspect_ratio", "Aspect ratio", o("adaptive", "16:9", "9:16", "1:1", "4:3", "3:4"), "adaptive", { show: (p) => p.mode === "text-to-video" }),
+  ],
+  ports: [
+    pPrompt({ min: 1, hint: "≤52,000 English characters (mixed text scales proportionally)" }),
+    pImg("image", "First frame", 1, { show: (p) => p.mode === "image-to-video", min: 1 }),
+    pImg("endImage", "End frame (optional)", 1, { show: (p) => p.mode === "image-to-video", min: 0 }),
+  ],
+  // No validate(): the duration slider is clamped to 3–45 by normalizeParams and the first-frame
+  // requirement is enforced by the port's min before a body is ever assembled.
+  build: (p, i, c) => {
+    const b: Record<string, unknown> = {
+      mode: p.mode,
+      version: "4.5-preview",
+      prompt: c.prompt,
+      duration: Number(p.duration),
+      resolution: p.resolution,
+    };
+    if (p.mode === "text-to-video") b.aspect_ratio = p.aspect_ratio;
+    if (i.image.length) b.image_url = first(i.image);
+    if (i.endImage.length) b.end_image_url = first(i.endImage);
+    return b;
+  },
+};
+
 function klingLegacy(version: "2.6" | "3.0"): ModelDef {
   const v3 = version === "3.0";
   const fast = (p: Params) => v3 && p.mode !== "motion-control" && p.model_version === "fast";
@@ -667,6 +709,9 @@ const a2eVideo: ModelDef = {
   // the failure a warning is for.
   textLimits: [
     { key: "prompt", max: 2000, source: "A2E", truncates: true },
+    // Published on A2E's screen as "Negative Prompt 0/200"; over the limit it truncates like
+    // the main prompt rather than rejecting.
+    { key: "negative_prompt", max: 200, source: "A2E", truncates: true },
   ],
   fields: [
     // These are upstream model-version identifiers. Price is estimated separately from the
@@ -695,6 +740,9 @@ const a2eVideo: ModelDef = {
   ports: [
     // A2E video is image-driven: a source frame is mandatory except when extending a clip.
     pPrompt({ min: (p) => (p.gmode === "text-to-video" || p.gmode === "reference-to-video" ? 1 : 0) }),
+    // A text port rather than a plain field: the 0/200 counter and the over-limit strip both
+    // read through `textKey`, and a wired prompt parser can feed it like any other text box.
+    pTxt("negative_prompt", "Negative prompt", 1, { textKey: "negative_prompt", min: 0, hint: "0/200 — A2E truncates past 200 characters; applies in every mode" }),
     pImg("image", "Start image", 1, {
       show: (p) => p.gmode === "image-to-video" || p.gmode === "first-last-frame" || p.gmode === "extend-video",
       min: (p) => (p.gmode === "extend-video" ? 0 : 1),
@@ -739,6 +787,7 @@ const a2eVideo: ModelDef = {
       number_of_images: p.number_of_images, auto_add_audio: p.model_version === "a2e" ? false : !!p.auto_add_audio, force_generate: !!p.force_generate,
       generation_mode: g === "text-to-video" ? "text-to-video" : g === "reference-to-video" ? "reference-to-video" : "image-to-video",
     };
+    if (String(p.negative_prompt ?? "").trim()) b.negative_prompt = String(p.negative_prompt).trim();
     if (p.skip_face_enhance) b.skip_face_enhance = true;
     if (g === "first-last-frame") b.model_type = "FLF2V";
     if (g === "image-to-video" || g === "first-last-frame" || g === "extend-video") b.image_url = first(i.image);
@@ -761,7 +810,7 @@ export const VIDEO_MODELS: ModelDef[] = [
   seedance2({ id: "seedance-2.5", name: "Seedance 2.5", versions: [["2.5", "Seedance 2.5"]], def: "2.5", badge: "30 img · 10 vid · 10 aud", desc: "Flagship: up to 30s, 4K, edit & extend, 30 image + 10 video + 10 audio references." }),
   seedance2({ id: "seedance-2.5-flash", name: "Seedance 2.5 Flash", versions: [["2.5-flash", "Seedance 2.5 Flash"]], def: "2.5-flash", badge: "10 img · 5 vid · 5 aud", desc: "Faster 2.5: 480p/720p, up to 30s, 10 image + 5 video + 5 audio references." }),
   seedance2({ id: "seedance-2.0", name: "Seedance 2.0", versions: [["standard", "Standard"], ["fast", "Fast"], ["mini", "Mini"]], def: "standard", badge: "9 img · 3 vid · 3 aud", desc: "Seedance 2.0 standard / fast / mini, up to 15s, 9 image + 3 video + 3 audio references." }),
-  kling4, klingLegacy("3.0"), klingLegacy("2.6"), klingOmni,
+  kling4, kling45, klingLegacy("3.0"), klingLegacy("2.6"), klingOmni,
   wan30, wan27,
   wanI2V({
     id: "wan-2.6",

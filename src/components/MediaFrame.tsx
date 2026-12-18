@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Play } from "lucide-react";
 import { cx } from "./ui";
-import { fitBox, fitInBox } from "../lib/fit";
+import { aspectMismatch, fitBox, fitInBox } from "../lib/fit";
 
 /**
  * Fit media at its own aspect ratio instead of cropping it into a fixed box.
@@ -22,6 +22,8 @@ export function MediaFrame({
   title,
   videoProps,
   deferVideo = false,
+  expectRatio = null,
+  expectLabel,
 }: {
   src: string;
   kind: "image" | "video";
@@ -37,8 +39,12 @@ export function MediaFrame({
   videoProps?: { controls?: boolean; muted?: boolean; autoPlay?: boolean; playsInline?: boolean; poster?: string };
   /** Defer mounting `<video>` until visible + hovered/clicked to save decoder memory on big canvases. */
   deferVideo?: boolean;
+  /** Asked-for aspect (from the node's params); when the rendered media drifts past tolerance, a badge says so. */
+  expectRatio?: number | null;
+  expectLabel?: string;
 }) {
   const [ratio, setRatio] = useState<number | undefined>(undefined);
+  const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [inView, setInView] = useState(!deferVideo);
   const [activated, setActivated] = useState(!deferVideo);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -69,7 +75,10 @@ export function MediaFrame({
   };
 
   const measure = (w?: number, h?: number) => {
-    if (w && h) setRatio(w / h);
+    if (w && h) {
+      setRatio(w / h);
+      setDims({ w, h });
+    }
   };
 
   const mountVideo = kind === "video" && (!deferVideo || (inView && activated));
@@ -139,6 +148,14 @@ export function MediaFrame({
             poster
           </span>
         </button>
+      )}
+      {expectRatio != null && expectLabel && aspectMismatch(ratio, expectRatio) && dims && (
+        <span
+          className="pointer-events-none absolute left-1 top-1 z-10 rounded bg-amber-400/95 px-1 py-0.5 text-[9px] font-bold text-black shadow"
+          title={`Rendered ${dims.w}×${dims.h} — this node asked for ${expectLabel}`}
+        >
+          ≠ {expectLabel}
+        </span>
       )}
       {overlay}
     </div>

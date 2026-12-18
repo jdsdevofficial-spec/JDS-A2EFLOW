@@ -49,6 +49,8 @@ export interface PrevizActor {
   scale: number | Vec3;
   pose: ActorPose;
   visible: boolean;
+  /** Linked canvas Character profile (soul) node — its identity brief rides along in shot prompts. */
+  soulId?: string;
 }
 
 /** Practical light source attached to a prop (rendered as a THREE.PointLight in the viewport). */
@@ -418,6 +420,297 @@ export function createStarterScene(preset: SetPreset = "orbital"): PrevizScene {
 const ACTOR_COLORS = ["#38bdf8", "#fb7185", "#f59e0b", "#34d399", "#a78bfa", "#f97316"];
 const WORD_NUM: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, solo: 1, couple: 2, trio: 3 };
 
+/** Animals the prompt parser can spawn — shared by the blockout builder and the in-car cast. */
+const ANIMAL_MATCHERS: [RegExp, ActorSpecies, string][] = [
+  [/\b(dog|puppy|wolf|hound)\b/, "dog", "Dog"],
+  [/\b(cat|kitten|lion|tiger|panther)\b/, "cat", "Cat"],
+  [/\b(horse|stallion|pony|mare)\b/, "horse", "Horse"],
+  [/\b(bird|eagle|crow|hawk|raven|owl)\b/, "bird", "Bird"],
+  [/\b(bear|grizzly)\b/, "bear", "Bear"],
+  [/\b(dragon|dino|dinosaur|wyvern)\b/, "dragon", "Dragon"],
+];
+
+/** Deterministic per-index hash in [0,1) so generated layouts are stable across runs (no Math.random). */
+const layoutSeed = (i: number, salt: number): number => {
+  const v = Math.sin((i + 1) * 12.9898 + salt * 78.233) * 43758.5453;
+  return v - Math.floor(v);
+};
+
+/** How many of a noun a setting should stage: explicit count > quantity words > minimum. */
+function settingQuantity(lower: string, nouns: string, min: number, mid: number, max: number): number {
+  if (!new RegExp(`\\b(?:${nouns})\\b`).test(lower)) return min;
+  const digit = lower.match(new RegExp(`\\b(\\d{1,2})\\s*(?:${nouns})\\b`));
+  if (digit) return Math.max(min, Math.min(14, Number(digit[1])));
+  const wordNum = lower.match(new RegExp(`\\b(one|two|three|four|five|six|solo|couple|trio)\\s+(?:${nouns})\\b`));
+  if (wordNum) return Math.max(min, Math.min(14, WORD_NUM[wordNum[1]] ?? min));
+  if (/\b(full of|packed|crowded|dozens|lots of|plenty of|many|tons of|rows of)\b/.test(lower)) return max;
+  if (/\b(several|a few|some|scattered|sprinkled)\b/.test(lower)) return mid;
+  return min;
+}
+
+/** Stage a gallery shape at an exact floor position (pass y > 0 to hang it, e.g. bulbs). */
+const stageProp = (shape: PropShape, position: Vec3, rotationY = 0, scale?: Vec3, color?: string): PrevizProp => {
+  const item = PROP_GALLERY.find((g) => g.shape === shape)!;
+  const s: Vec3 = scale ? [...scale] : [...item.scale];
+  const prop = createGalleryProp(item, 0);
+  prop.scale = s;
+  prop.position = [position[0], position[1] > 0 ? position[1] : Number((s[1] / 2).toFixed(2)), position[2]];
+  prop.rotationY = rotationY;
+  if (color) prop.color = color;
+  return prop;
+};
+
+const CAR_COLORS = ["#ef4444", "#3b82f6", "#f59e0b", "#e2e8f0", "#0ea5e9", "#a3e635", "#f472b6", "#94a3b8"];
+const BUILDING_COLORS = ["#475569", "#334155", "#1e293b", "#64748b"];
+
+/** Two lanes of traffic down an asphalt strip, flanked by buildings, lamps and a sign. */
+const buildStreetSetting = (lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [
+    stageProp("box", [0, 0, -1], 0, [3.6, 0.08, 18], "#1e293b"), // asphalt strip
+    stageProp("box", [0, 0, -1], 0, [0.14, 0.1, 18], "#fde68a"), // center line
+  ];
+  const wantsHeavy = /\b(trucks?|buses|traffic)\b/.test(lower);
+  const perLane = Math.ceil(count / 2);
+  for (let i = 0; i < count; i++) {
+    const lane = i % 2;
+    const t = Math.floor(i / 2) / Math.max(1, perLane - 1);
+    const z = Number((-7 + t * 14 + (layoutSeed(i, 3) - 0.5)).toFixed(2));
+    const shape: PropShape = wantsHeavy && i % 4 === 3 ? (i % 8 === 7 ? "bus" : "truck") : "car";
+    props.push(
+      stageProp(shape, [lane === 0 ? -1.15 : 1.15, 0, z], lane === 0 ? Math.PI / 2 : -Math.PI / 2, undefined,
+        shape === "car" ? CAR_COLORS[i % CAR_COLORS.length] : undefined),
+    );
+  }
+  let bi = 0;
+  for (const side of [-1, 1] as const) {
+    for (let j = 0; j < 3; j++) {
+      const h = Number((5 + layoutSeed(bi, 7) * 8).toFixed(1));
+      props.push(stageProp("building", [side * 5.4, 0, -6 + j * 6], 0, [4, h, 4], BUILDING_COLORS[bi % BUILDING_COLORS.length]));
+      bi++;
+    }
+  }
+  props.push(stageProp("lamp", [2.9, 0, -3.5], -0.4));
+  props.push(stageProp("lamp", [-2.9, 0, 3.5], 2.7));
+  props.push(stageProp("sign", [-2.7, 0, -6], 0.3));
+  return props;
+};
+
+/** Rows of parked cars facing a drive aisle, with a sign, lamps and a fence run. */
+const buildParkingSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [];
+  const perRow = Math.max(2, Math.ceil(count / 2));
+  for (let i = 0; i < count; i++) {
+    const row = i < perRow ? 0 : 1;
+    const col = row === 0 ? i : i - perRow;
+    const x = Number(((col - (perRow - 1) / 2) * 2.6).toFixed(2));
+    props.push(stageProp("car", [x, 0, row === 0 ? -3 : 3], row === 0 ? Math.PI / 2 : -Math.PI / 2, undefined, CAR_COLORS[i % CAR_COLORS.length]));
+  }
+  props.push(stageProp("sign", [0, 0, 5.6], 0));
+  props.push(stageProp("lamp", [-5.8, 0, 0], 0));
+  props.push(stageProp("lamp", [5.8, 0, 0], 0));
+  props.push(stageProp("fence", [0, 0, -6.6], 0, [14, 1.2, 0.2]));
+  return props;
+};
+
+/** Golden-angle scatter of trees/pines around the actors with bushes and boulders. */
+const buildForestSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [];
+  for (let i = 0; i < count; i++) {
+    const ang = i * 2.39996;
+    const r = 2.8 + layoutSeed(i, 1) * 5.2;
+    const x = Number((Math.sin(ang) * r).toFixed(2));
+    const z = Number((Math.cos(ang) * r - 0.5).toFixed(2));
+    const v = Number((0.8 + layoutSeed(i, 5) * 0.6).toFixed(2));
+    const isPine = i % 3 === 0;
+    props.push(stageProp(isPine ? "pine" : "tree", [x, 0, z], layoutSeed(i, 9) * 6.28,
+      isPine ? [1.4 * v, 3.6 * v, 1.4 * v] : [1.6 * v, 3.2 * v, 1.6 * v]));
+  }
+  for (let i = 0; i < 4; i++) {
+    const ang = i * 1.9 + 0.7;
+    const r = 2.4 + layoutSeed(i, 11) * 4;
+    props.push(stageProp("bush", [Number((Math.sin(ang) * r).toFixed(2)), 0, Number((Math.cos(ang) * r - 0.5).toFixed(2))], 0));
+  }
+  props.push(stageProp("rock", [4.6, 0, 3.4], 0.6));
+  props.push(stageProp("rock", [-4.2, 0, -3.8], -0.9));
+  return props;
+};
+
+/** Fenced green with a tree ring, benches, flowers and a path lamp. */
+const buildParkSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [];
+  for (let i = 0; i < count; i++) {
+    const ang = i * 2.39996 + 1.2;
+    const r = 3.6 + layoutSeed(i, 2) * 3;
+    const x = Number((Math.sin(ang) * r).toFixed(2));
+    const z = Number((Math.cos(ang) * r - 0.5).toFixed(2));
+    props.push(stageProp(i % 3 === 0 ? "pine" : "tree", [x, 0, z], layoutSeed(i, 6) * 6.28));
+  }
+  props.push(stageProp("bench", [-3, 0, 2.2], 0.35));
+  props.push(stageProp("bench", [0, 0, 3.6], 0));
+  props.push(stageProp("bench", [3, 0, 2.2], -0.35));
+  props.push(stageProp("fence", [0, 0, -7], 0, [16, 1.2, 0.2]));
+  props.push(stageProp("fence", [0, 0, 7], 0, [16, 1.2, 0.2]));
+  props.push(stageProp("fence", [-7.6, 0, 0], Math.PI / 2, [14, 1.2, 0.2]));
+  props.push(stageProp("fence", [7.6, 0, 0], Math.PI / 2, [14, 1.2, 0.2]));
+  for (let i = 0; i < 4; i++) {
+    props.push(stageProp("flower", [Number((layoutSeed(i, 4) * 10 - 5).toFixed(2)), 0, Number((layoutSeed(i, 8) * 8 - 4).toFixed(2))], 0));
+  }
+  props.push(stageProp("lamp", [4.8, 0, -2.4], 0));
+  return props;
+};
+
+/** Water line at the horizon, palms along the shore and rocks at the waterline. */
+const buildBeachSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [stageProp("box", [0, 0, -9], 0, [16, 0.06, 9], "#0369a1")];
+  for (let i = 0; i < count; i++) {
+    const x = count === 1 ? 0 : Number((-6 + (i * 12) / (count - 1)).toFixed(2));
+    props.push(stageProp("palm", [x, 0, Number((-3.2 + layoutSeed(i, 2) * 1.6).toFixed(2))], layoutSeed(i, 5) * 6.28));
+  }
+  props.push(stageProp("rock", [-4.4, 0, -5.6], 0.4));
+  props.push(stageProp("rock", [3.8, 0, -6.2], -0.7));
+  props.push(stageProp("rock", [1.2, 0, -4.6], 1.2));
+  props.push(stageProp("bush", [-5.4, 0, 1.8], 0));
+  props.push(stageProp("bush", [5.8, 0, 2.4], 0));
+  return props;
+};
+
+/** Market stalls: two display tables, a run of crates, signs, a lamp and an arch gate. */
+const buildMarketSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [
+    stageProp("table", [-2.4, 0, -1], 0),
+    stageProp("table", [2.4, 0, -1], 0),
+  ];
+  for (let i = 0; i < count; i++) {
+    const x = Number((-4.4 + i * 1.5).toFixed(2));
+    props.push(stageProp(i % 3 === 2 ? "box" : "crate", [x, 0, 1.6 + (i % 2) * 1.2], (layoutSeed(i, 3) - 0.5) * 0.6));
+  }
+  props.push(stageProp("sign", [-5, 0, -0.6], 0.4));
+  props.push(stageProp("sign", [5, 0, -0.6], -0.4));
+  props.push(stageProp("lamp", [0, 0, -3.4], 0));
+  props.push(stageProp("arch", [0, 0, -5.4], 0));
+  return props;
+};
+
+/** Room interior: back wall, pillars, counter, hanging bulb and table/bench seating. */
+const buildInteriorSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [
+    stageProp("wall", [0, 0, -4.6], 0, [9, 3.2, 0.3], "#3f3f46"),
+    stageProp("pillar", [-3.8, 0, -3.4], 0),
+    stageProp("pillar", [3.8, 0, -3.4], 0),
+    stageProp("box", [3.6, 0, -1.6], 0, [2.2, 1.1, 1.1], "#57534e"), // counter
+    stageProp("bulb", [0, 2.6, -0.6], 0), // hanging light keeps its y
+    stageProp("lamp", [-4.4, 0, -1.2], 0),
+    stageProp("stairs", [-4.6, 0, -3.9], 0),
+  ];
+  const tableCount = Math.min(3, Math.max(1, count));
+  for (let i = 0; i < tableCount; i++) {
+    const x = Number((tableCount === 1 ? 0 : (i - (tableCount - 1) / 2) * 2.8).toFixed(2));
+    props.push(stageProp("table", [x, 0, 0.4], 0));
+    props.push(stageProp("bench", [x, 0, 1.6], Math.PI));
+  }
+  return props;
+};
+
+/** "…sitting inside the car" — hero sedan with seated occupants framed by the cabin windows. */
+const buildInCarSetting = (lower: string, _count: number): PrevizProp[] => {
+  const wantsRoad = /\b(street|road|highway|traffic|city|downtown|urban|driving)\b/.test(lower);
+  const props: PrevizProp[] = [];
+  if (wantsRoad) {
+    props.push(stageProp("box", [0, 0, -1], 0, [3.6, 0.08, 18], "#1e293b")); // asphalt
+    props.push(stageProp("box", [0, 0, -1], 0, [0.14, 0.1, 18], "#fde68a")); // center line
+    props.push(stageProp("car", [-2.7, 0, -5.5], -Math.PI / 2, undefined, CAR_COLORS[0])); // parked behind
+    props.push(stageProp("car", [2.7, 0, -7.5], -Math.PI / 2, undefined, CAR_COLORS[1]));
+  }
+  // Hero sedan: along the road when there is one, otherwise a 3/4 view on open ground.
+  props.push(stageProp("car", [0, 0, 0], wantsRoad ? -Math.PI / 2 : 0.3, undefined, "#e2e8f0"));
+  return props;
+};
+
+/** Seated occupants inside the hero sedan — scaled to the cabin so they read through the windows. */
+const buildInCarCast = (lower: string, count: number): PrevizActor[] => {
+  const wantsRoad = /\b(street|road|highway|traffic|city|downtown|urban|driving)\b/.test(lower);
+  const rot = wantsRoad ? -Math.PI / 2 : 0.3;
+  const c = Math.cos(rot);
+  const s = Math.sin(rot);
+  const facing = rot + Math.PI / 2; // the actor model faces +Z at rotationY 0; the car's nose is local +X
+  const seats: [number, number][] = [[-0.1, -0.18], [-0.1, 0.18]]; // local x, z inside the cabin
+  const animal = ANIMAL_MATCHERS.find(([re]) => re.test(lower));
+  const out: PrevizActor[] = [];
+  const n = Math.min(count, seats.length);
+  for (let i = 0; i < n; i++) {
+    const [lx, lz] = seats[i];
+    const position: Vec3 = [Number((lx * c + lz * s).toFixed(2)), animal ? 0.36 : 0.38, Number((-lx * s + lz * c).toFixed(2))];
+    if (animal) {
+      const [, species, label] = animal;
+      out.push({ id: previzId("act"), label, species, color: SPECIES_META[species].defaultColor, position, rotationY: facing, scale: 0.45, pose: "sit", visible: true });
+    } else {
+      out.push({
+        id: previzId("act"),
+        label: i === 0 ? "Driver" : "Passenger",
+        species: "human",
+        color: ACTOR_COLORS[i % ACTOR_COLORS.length],
+        position,
+        rotationY: facing,
+        scale: 0.34, // fits head under the cabin roof; torso and head show through the glass
+        pose: "sit",
+        visible: true,
+      });
+    }
+  }
+  return out;
+};
+
+type SceneSettingDef = {
+  key: string;
+  label: string;
+  match: RegExp;
+  nouns: string;
+  qty: [number, number, number];
+  lightPreset?: LightPreset;
+  build: (lower: string, count: number) => PrevizProp[];
+  buildCast?: (lower: string, count: number) => PrevizActor[];
+};
+
+/** Ordered archetype table — first match wins (in-car before street, parking before street, park before forest). */
+const SCENE_SETTINGS: SceneSettingDef[] = [
+  {
+    key: "inCar",
+    label: "In Car",
+    match: /\b(?:sitting|seated|riding|driving|driver|passenger|behind the wheel|getting in(?:to)?|gets? in(?:to)?|climbed in(?:to)?|inside|within)\b[^.]{0,40}\b(?:cars?|trucks?|buses|vehicle|backseat|back seat|sedan|cab)\b|\b(?:in|inside)\s+(?:the|a|my|our|their|that|this)\s+(?:cars?|trucks?|buses|vehicle|backseat|sedan)\b|\b(?:behind the wheel|driving)\b/,
+    nouns: "people|persons?|characters?|passengers?|drivers?|men|women|man|woman|dogs?|cats?",
+    qty: [1, 2, 2],
+    build: buildInCarSetting,
+    buildCast: buildInCarCast,
+  },
+  { key: "parking", label: "Parking Lot", match: /\b(parking|car ?parks?|carpark)\b/, nouns: "cars?|vehicles?", qty: [4, 7, 12], build: buildParkingSetting },
+  { key: "street", label: "Street", match: /\b(streets?|roads?|highways?|traffic|downtown|city|urban)\b/, nouns: "cars?|vehicles?|trucks?|buses", qty: [4, 7, 12], build: buildStreetSetting },
+  { key: "market", label: "Market", match: /\b(markets?|shops?|stores?|stalls?|bazaar|booths?|grocery)\b/, nouns: "crates?|boxes|tables?", qty: [4, 6, 8], lightPreset: "golden", build: buildMarketSetting },
+  { key: "interior", label: "Interior", match: /\b(rooms?|offices?|classrooms?|restaurants?|kitchens?|cafes?|cafeterias?|indoor|dining)\b/, nouns: "tables?|desks?", qty: [1, 2, 3], lightPreset: "studio", build: buildInteriorSetting },
+  { key: "beach", label: "Beach", match: /\b(beaches|beach|seaside|coast|coastal|shore|shoreline|ocean|sea|sand)\b/, nouns: "palms?", qty: [3, 4, 6], lightPreset: "golden", build: buildBeachSetting },
+  { key: "park", label: "Park", match: /\b(parks?|gardens?|yards?|meadows?|lawns?|playgrounds?)\b/, nouns: "trees?|benches|flowers", qty: [4, 6, 9], build: buildParkSetting },
+  { key: "forest", label: "Forest", match: /\b(forests?|woods|woodland|jungles?)\b/, nouns: "trees?|pines?", qty: [8, 12, 16], build: buildForestSetting },
+];
+
+export type GeneratedSceneSetting = { key: string; label: string; props: PrevizProp[]; actors?: PrevizActor[]; lightPreset?: LightPreset };
+
+/**
+ * Detect a scene-setting description ("street full of cars", "character sitting inside
+ * the car", "quiet forest") and lay out a full environment for it — deterministic,
+ * local, $0. Returns null for shot-only prompts.
+ */
+export function generateSceneSetting(prompt: string): GeneratedSceneSetting | null {
+  const lower = prompt.toLowerCase();
+  for (const def of SCENE_SETTINGS) {
+    if (def.match.test(lower)) {
+      const count = settingQuantity(lower, def.nouns, def.qty[0], def.qty[1], def.qty[2]);
+      const out: GeneratedSceneSetting = { key: def.key, label: def.label, props: def.build(lower, count), lightPreset: def.lightPreset };
+      if (def.buildCast) out.actors = def.buildCast(lower, count);
+      return out;
+    }
+  }
+  return null;
+}
+
 /** Instant $0 deterministic blockout builder turning a natural-language shot description into a 3D scene. */
 export function buildSceneFromPrompt(prompt: string, current?: PrevizScene): PrevizScene {
   const lower = prompt.toLowerCase();
@@ -460,15 +753,7 @@ export function buildSceneFromPrompt(prompt: string, current?: PrevizScene): Pre
   }
 
   // Also detect and spawn any animals explicitly mentioned in the shot prompt.
-  const animalMatchers: [RegExp, ActorSpecies, string][] = [
-    [/\b(dog|puppy|wolf|hound)\b/, "dog", "Dog"],
-    [/\b(cat|kitten|lion|tiger|panther)\b/, "cat", "Cat"],
-    [/\b(horse|stallion|pony|mare)\b/, "horse", "Horse"],
-    [/\b(bird|eagle|crow|hawk|raven|owl)\b/, "bird", "Bird"],
-    [/\b(bear|grizzly)\b/, "bear", "Bear"],
-    [/\b(dragon|dino|dinosaur|wyvern)\b/, "dragon", "Dragon"],
-  ];
-  const matchedAnimals = animalMatchers.filter(([re]) => re.test(lower));
+  const matchedAnimals = ANIMAL_MATCHERS.filter(([re]) => re.test(lower));
   if (matchedAnimals.length > 0) {
     // Keep people if mentioned, otherwise spawn just the requested animals cleanly centered.
     const hasHumanWord = /\b(people|persons?|actors?|pilot|detective|woman|man|girl|boy|child|human|soldier|commander|engineer)\b/.test(lower);
@@ -521,6 +806,15 @@ export function buildSceneFromPrompt(prompt: string, current?: PrevizScene): Pre
     poseA: { position: startPos, target: [0, 1.2, -0.35], focalMm },
     poseB: { position: endPos, target: [0, 1.25, -0.35], focalMm: isClose ? 65 : focalMm },
   };
+  // Scene-setting generation: lay out a full environment when the prompt names one
+  // ("street full of cars" → two lanes of cars between lit buildings, etc.).
+  const setting = generateSceneSetting(lower);
+  if (setting) {
+    base.props = [...setting.props]; // the setting IS the scene — replace the starter set
+    if (setting.actors?.length) base.actors = setting.actors; // in-car cast owns the scene
+    if (setting.lightPreset) base.lightPreset = setting.lightPreset;
+  }
+
   // Spawn a practical light-source prop when the prompt names one (lamp / neon / bulb fixtures).
   const lightMatchers: [RegExp, PropShape, string, string][] = [
     [/neon/, "neon", "Neon Tube", "#f472b6"],
@@ -566,7 +860,8 @@ export function buildSceneFromPrompt(prompt: string, current?: PrevizScene): Pre
     [/\b(stairs|staircase)\b/, "stairs"],
     [/\b(columns?|pillars?)\b/, "pillar"],
   ];
-  const matchedGallery = galleryMatchers.filter(([re]) => re.test(lower)).slice(0, 3);
+  const settingShapes = new Set(base.props.map((p) => p.shape));
+  const matchedGallery = galleryMatchers.filter(([re, shape]) => re.test(lower) && !settingShapes.has(shape)).slice(0, 3);
   matchedGallery.forEach(([, shape], i) => {
     const item = PROP_GALLERY.find((g) => g.shape === shape);
     if (item) base.props = [...base.props, createGalleryProp(item, base.props.length + i)];
@@ -577,30 +872,84 @@ export function buildSceneFromPrompt(prompt: string, current?: PrevizScene): Pre
   return base;
 }
 
-/** Generate a grounded, camera-blocking prompt describing what `cam` sees in `scene`. */
-export function describeCameraShot(scene: PrevizScene, cam: PrevizCamera): string {
+/** Max length of the brief identity text a Character profile contributes to a shot prompt. */
+export const SOUL_BRIEF_MAX = 200;
+
+/** Trim a character description to the 200-character brief the shot prompts carry. */
+export function soulBrief(text: string): string {
+  const t = String(text ?? "").trim();
+  if (t.length <= SOUL_BRIEF_MAX) return t;
+  return `${t.slice(0, SOUL_BRIEF_MAX - 1).trimEnd()}…`;
+}
+
+/**
+ * Observable light-response cue per preset — the material-light skill in one line: state the
+ * light the scene already has and one response it produces on surfaces. Never invent a lamp or
+ * prop just to explain the light; real practicals are reported from `scene.props` instead.
+ */
+const LIGHT_CUES: Record<LightPreset, string> = {
+  orbital: "cool overhead key with blue edge separation",
+  studio: "soft neutral key, even falloff across fabric",
+  golden: "warm side key, long soft falloff",
+  neon: "cyan-magenta rims with colored reflections on surfaces",
+};
+
+/** Shot size for a camera→subject distance, shared by the current pose and a move's landing pose. */
+const shotSizeFor = (dist: number): "close-up" | "medium shot" | "wide shot" =>
+  dist < 2.2 ? "close-up" : dist < 4.5 ? "medium shot" : "wide shot";
+
+/**
+ * Where a camera move lands, framed like the current pose (camera-continuity skill: a move
+ * prompt states one movement *and where it ends*). Empty when there is no landing pose.
+ */
+function endFraming(cam: PrevizCamera): string {
+  if (!cam.poseB) return "";
+  const d = Math.hypot(cam.poseB.position[0] - cam.poseB.target[0], cam.poseB.position[2] - cam.poseB.target[2]);
+  return `, ending on a ${shotSizeFor(d)}`;
+}
+
+/**
+ * Generate a grounded, camera-blocking prompt describing what `cam` sees in `scene`.
+ * `soulId → description` resolves linked Character profiles so a soul's identity brief
+ * (≤ {@link SOUL_BRIEF_MAX} chars) travels with its actor into every exported prompt.
+ */
+/**
+ * A2E truncates prompts silently at 2,000 characters, and every video composer (snap capture,
+ * A→B workflow, Ref Package) sends `describeCameraShot` output as the prompt — so the funnel
+ * itself stays under the wire limit instead of losing its ending without saying so.
+ */
+export const SHOT_PROMPT_MAX = 1990;
+
+export function describeCameraShot(scene: PrevizScene, cam: PrevizCamera, souls?: Record<string, string>): string {
   const visibleActors = scene.actors.filter((a) => a.visible);
   const angle = cam.position[1] < 0.9 ? "Low-angle" : cam.position[1] > 2.8 ? "High-angle" : "Eye-level";
   const dist = Math.hypot(cam.position[0] - cam.target[0], cam.position[2] - cam.target[2]);
-  const shot = dist < 2.2 ? "close-up" : dist < 4.5 ? "medium shot" : "wide shot";
+  const shot = shotSizeFor(dist);
   const castDesc = visibleActors.length
     ? visibleActors
         .sort((a, b) => a.position[0] - b.position[0])
         .map((a, i, arr) => {
           const side = arr.length === 1 ? "center" : i === 0 ? "left" : i === arr.length - 1 ? "right" : "center";
-          return `${a.label} (${side}, ${a.pose})`;
+          const brief = a.soulId ? soulBrief(souls?.[a.soulId] ?? "") : "";
+          return `${a.label} (${side}, ${a.pose})${brief ? ` — ${brief}` : ""}`;
         })
         .join(", ")
     : "empty staging set";
   const move = cam.poseA && cam.poseB ? ` Camera move: ${describeCameraMove(cam)}.` : "";
   const roll = clampRoll(cam.rollDeg);
   const dutch = Math.abs(roll) >= 3 ? ` Dutch angle ${roll > 0 ? "+" : ""}${roll}°.` : "";
-  return `${angle} ${cam.focalMm}mm ${shot} (${cam.aspect}), ${scene.name} set with ${LIGHT_PRESETS[scene.lightPreset].label.toLowerCase()} lighting.${dutch} Blocking: ${castDesc}.${move}`;
+  const practical = (scene.props ?? []).find((p) => p.visible && p.light);
+  const lightDesc = `${LIGHT_PRESETS[scene.lightPreset].label.toLowerCase()} lighting — ${LIGHT_CUES[scene.lightPreset]}${practical ? `; practical glow from the ${practical.label.toLowerCase()}` : ""}`;
+  // The move rides ahead of the cast so the silent 2,000-char cap trims identity briefs, never
+  // the camera instruction — video composers must see "Camera move:" stated exactly once.
+  const text = `${angle} ${cam.focalMm}mm ${shot} (${cam.aspect}), ${scene.name} set with ${lightDesc}.${dutch}${move} Blocking: ${castDesc}.`;
+  return text.length > SHOT_PROMPT_MAX ? text.slice(0, SHOT_PROMPT_MAX).trimEnd() : text;
 }
 
 export function describeCameraMove(cam: PrevizCamera): string {
   const tpl = cam.moveTemplateId ? CAMERA_MOVE_TEMPLATES.find((m) => m.id === cam.moveTemplateId) : undefined;
-  if (tpl) return `${tpl.label} — ${tpl.promptHint}`;
+  const end = endFraming(cam);
+  if (tpl) return `${tpl.label} — ${tpl.promptHint}${end}`;
   if (!cam.poseA || !cam.poseB) return "static locked-off camera";
   const dz = cam.poseB.position[2] - cam.poseA.position[2];
   const dx = cam.poseB.position[0] - cam.poseA.position[0];
@@ -616,7 +965,7 @@ export function describeCameraMove(cam: PrevizCamera): string {
   if (cam.poseB.focalMm > cam.poseA.focalMm + 4) parts.push("subtle lens zoom-in");
   else if (cam.poseB.focalMm < cam.poseA.focalMm - 4) parts.push("subtle lens zoom-out");
   if (Math.abs(droll) >= 3) parts.push(droll > 0 ? "clockwise Dutch roll" : "counter-clockwise Dutch roll");
-  return parts.length ? parts.join(", ") : "subtle handheld drift";
+  return (parts.length ? parts.join(", ") : "subtle handheld drift") + end;
 }
 
 export const CAMERA_MOVE_CATEGORIES: { id: CameraMoveCategory; label: string }[] = [
@@ -1206,34 +1555,70 @@ export const CAMERA_MOVE_TEMPLATES: CameraMoveTemplate[] = [
 ];
 
 /** Compute a natural scene focus point from visible actors (or fallback to `cam.target`). */
-export function getSceneFocusCenter(scene: PrevizScene | undefined, fallback: Vec3): Vec3 {
-  if (!scene) return [...fallback];
-  const vis = scene.actors.filter((a) => a.visible);
-  if (!vis.length) return [...fallback];
-  const sx = vis.reduce((s, a) => s + a.position[0], 0) / vis.length;
-  const sy = vis.reduce((s, a) => s + a.position[1] + 1.15 * actorScaleVec(a.scale)[1], 0) / vis.length;
-  const sz = vis.reduce((s, a) => s + a.position[2], 0) / vis.length;
-  return v3(sx, sy, sz);
-}
-
 /** Apply a filmmaking camera move template to `cam`, populating poseA/poseB and live framing. */
-export function applyCameraMoveTemplate(cam: PrevizCamera, templateId: string, scene?: PrevizScene): PrevizCamera {
+export function applyCameraMoveTemplate(cam: PrevizCamera, templateId: string): PrevizCamera {
   const tpl = CAMERA_MOVE_TEMPLATES.find((m) => m.id === templateId);
   if (!tpl) return cam;
-  const center = getSceneFocusCenter(scene, cam.target);
+  // The Look Target is the move's focus: poses are built around it and aim at it, so a
+  // template follows wherever the user aimed instead of recentering on the cast. The
+  // target itself never moves — only the camera does.
+  const center: Vec3 = [...cam.target];
   const built = tpl.buildPoses(cam, center);
+
+  // The side panel is the source of truth: shift the template's own lens & Dutch
+  // curves so pose A starts at the configured focal length and roll, while keeping
+  // the template's intended deltas (zoom amounts, dutch swings, the barrel roll's
+  // full turn). A constant-hold Dutch template at panel 0° keeps its authored tilt
+  // so the template still does what its name promises.
+  const focalShift = cam.focalMm - built.poseA.focalMm;
+  const configuredRoll = clampRoll(cam.rollDeg);
+  const rawRollA = built.poseA.rollDeg ?? 0;
+  const rawRollB = built.poseB.rollDeg ?? 0;
+  const rollShift = configuredRoll === 0 && rawRollA === rawRollB ? 0 : configuredRoll - rawRollA;
+  const shiftFocal = (mm: number) => Number(Math.max(FOCAL_MIN, Math.min(FOCAL_MAX, mm + focalShift)).toFixed(1));
+  const shiftRoll = (deg: number) => Number((deg + rollShift).toFixed(1));
+  const poseA: CameraPose = { ...built.poseA, focalMm: shiftFocal(built.poseA.focalMm), rollDeg: shiftRoll(rawRollA) };
+  const poseB: CameraPose = { ...built.poseB, focalMm: shiftFocal(built.poseB.focalMm), rollDeg: shiftRoll(rawRollB) };
+
   return {
     ...cam,
-    position: [...built.poseA.position],
-    target: [...built.poseA.target],
-    focalMm: built.poseA.focalMm,
-    rollDeg: built.rollDeg ?? built.poseA.rollDeg ?? 0,
-    poseA: built.poseA,
-    poseB: built.poseB,
+    position: [...poseA.position],
+    // The camera jumps to pose A; the Look Target stays locked at its world location.
+    target: [...cam.target],
+    // Panel settings stay exactly as configured — the move derives from them.
+    focalMm: cam.focalMm,
+    rollDeg: configuredRoll,
+    poseA,
+    poseB,
     moveTemplateId: tpl.id,
     movePath: tpl.path,
     moveDurationSec: tpl.durationSec,
   };
+}
+
+/** Re-aim the side-panel focal length, carrying any active move's lens curve with it. */
+export function setCameraFocalMm(cam: PrevizCamera, focalMm: number): PrevizCamera {
+  const next = Math.max(FOCAL_MIN, Math.min(FOCAL_MAX, Math.round(focalMm)));
+  const delta = next - cam.focalMm;
+  const out: PrevizCamera = { ...cam, focalMm: next };
+  if (cam.poseA && cam.poseB) {
+    const shift = (mm: number) => Number(Math.max(FOCAL_MIN, Math.min(FOCAL_MAX, mm + delta)).toFixed(1));
+    out.poseA = { ...cam.poseA, focalMm: shift(cam.poseA.focalMm) };
+    out.poseB = { ...cam.poseB, focalMm: shift(cam.poseB.focalMm) };
+  }
+  return out;
+}
+
+/** Re-aim the side-panel Dutch angle, carrying any active move's roll curve with it. */
+export function setCameraRollDeg(cam: PrevizCamera, rollDeg: number): PrevizCamera {
+  const next = clampRoll(rollDeg);
+  const delta = next - clampRoll(cam.rollDeg);
+  const out: PrevizCamera = { ...cam, rollDeg: next };
+  if (cam.poseA && cam.poseB) {
+    out.poseA = { ...cam.poseA, rollDeg: Number(((cam.poseA.rollDeg ?? 0) + delta).toFixed(1)) };
+    out.poseB = { ...cam.poseB, rollDeg: Number(((cam.poseB.rollDeg ?? 0) + delta).toFixed(1)) };
+  }
+  return out;
 }
 
 /** Sample camera pose at normalized time `t` (0..1), honoring curved paths like orbits, dives & barrel rolls. */
@@ -1275,7 +1660,9 @@ export function sampleCameraMovePose(cam: PrevizCamera, t: number): CameraPose {
   if (path === "barrelRoll") {
     const base = interpolatePose(a, b, k);
     const ease = k * k * (3 - 2 * k);
-    return { ...base, rollDeg: Number((ease * 360).toFixed(1)) };
+    // The full turn is authored by the sampler, starting from the pose-A roll so
+    // the side-panel Dutch base carries through (configured -12° → -12° + 360°).
+    return { ...base, rollDeg: Number(((a.rollDeg ?? 0) + ease * 360).toFixed(1)) };
   }
 
   if (path === "droneDive") {
@@ -1304,7 +1691,7 @@ export function sampleCameraMovePose(cam: PrevizCamera, t: number): CameraPose {
       ),
       target: lerpVec3(a.target, b.target, ease),
       focalMm: Number(lerp(a.focalMm, b.focalMm, ease).toFixed(1)),
-      rollDeg: 0,
+      rollDeg: Number(lerp(a.rollDeg ?? 0, b.rollDeg ?? 0, ease).toFixed(1)),
     };
   }
 

@@ -425,7 +425,7 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
           {done && toPreview && (
             <div className="rounded-lg border border-dashed border-line py-2 text-center text-[10px] text-mute">Output shown in the connected Preview</div>
           )}
-          {done && !toPreview ? <ResultView results={rt!.results!} color={color} compact={collapsed} /> : null}
+          {done && !toPreview ? <ResultView nodeId={id} results={rt!.results!} color={color} compact={collapsed} /> : null}
           {!collapsed && (rt?.takes?.length ?? 0) > 1 && (
             <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line bg-field/70 px-1.5 py-1">
               <span className="mr-0.5 text-[9px] font-semibold uppercase tracking-wide text-mute">Takes</span>

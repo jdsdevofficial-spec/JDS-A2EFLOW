@@ -15,6 +15,12 @@ export interface UsdCatalogEstimate {
   unitCount: number;
   key: string;
   basisNote?: string;
+  /**
+   * "catalog" rows come straight from Cheap.dev's live /dev/pricing export; "observed" prices
+   * are gateway charges recorded from completed runs for models the catalog does not publish
+   * (see OBSERVED_PER_USE_USD). Nothing else ever invents a rate.
+   */
+  source?: "catalog" | "observed";
 }
 
 export interface UsdEstimateOptions {
@@ -69,6 +75,31 @@ const measuredSeconds = (value: unknown): number | null => {
 const token = (value: unknown) => String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
 const resolutionOf = (body: Record<string, any>) => token(body.image_size ?? body.resolution ?? body.parameters?.resolution ?? body.quality_mode ?? body.mediakit_resolution);
 
+// Qwen's request body carries a pixel size instead of a resolution tier; these are the exact
+// size strings the API accepts, split into the two catalog tiers (1K / 2K) they bill as.
+const QWEN_1K_SIZES = new Set(["1024*1024", "1328*880", "880*1328", "1152*864", "864*1152", "1280*720", "720*1280", "1512*648"]);
+const QWEN_2K_SIZES = new Set(["2048*2048", "2048*1365", "1365*2048", "2048*1536", "1536*2048", "2048*1152", "1152*2048"]);
+const qwenSizeTier = (size: unknown): string => {
+  const s = String(size ?? "").trim().toLowerCase().replace(/\s+/g, "");
+  if (QWEN_2K_SIZES.has(s)) return "2k";
+  if (QWEN_1K_SIZES.has(s)) return "1k";
+  return "";
+};
+
+/**
+ * Per-image gateway charges observed on completed runs for models Cheap.dev publishes no
+ * catalog row for. Verified from the tasks' own reported charges (2026-12-16: Grok Imagine
+ * Image and Flux 3 Klein each billed $0.06 for one output image at 1K). Consulted only when
+ * the live catalog misses the exact key — a published row always wins — and never mixed into
+ * catalog rows, credit math, or any other model's estimate.
+ */
+const OBSERVED_PER_USE_USD: Record<string, number> = {
+  grok_imagine_image: 0.06,
+  flux3_klein_1k: 0.06,
+  flux3_klein_2k: 0.06,
+  flux3_klein_4k: 0.06,
+};
+
 /**
  * Exact operation + request-variant joins to Cheap.dev's public feature keys. The key names and
  * conditions are reconciled against the supplied OpenAPI and pricing export. Unknown or composite
@@ -89,13 +120,15 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
     const size = String(body.image_size ?? "").trim().toLowerCase();
     // Search is a separate catalog charge and cannot safely be combined with the base row here.
     if (body.google_search) return null;
-    if (model === "nano-banana-3" && ["1k", "2k", "4k", "8k"].includes(size)) return `nano_banana_3_${size}`;
+    // Layer decomposition publishes no distinct row, but it composes the plain model's per-image
+    // row: a live 3-layer 1K run charged $0.30 = 3 × nano_banana_3_1k, and the node's own field
+    // hint documents that the requested layer count is what gets billed.
+    if ((model === "nano-banana-3" || model === "nano-banana-3-layer-decomposition") && ["1k", "2k", "4k", "8k"].includes(size)) return `nano_banana_3_${size}`;
     if (model === "nano-banana-2-1" && ["1k", "2k", "4k"].includes(size)) return `nano_banana_2_1_${size}`;
     if (model === "nano-banana-2" && ["1k", "2k", "4k"].includes(size)) return `nano_banana_2_${size}`;
     if (model === "nano-banana-pro" && ["1k", "2k", "4k"].includes(size)) return `nano_banana_pro_${size}`;
     if (model === "nano-banana-2-lite") return "nano_banana_flash_lite_1k";
     if (model === "nano-banana") return "nano_banana";
-    // No distinct feature key for the layer-decomposition operation.
     return null;
   }
   if (endpoint === "/v1/userText2Image/start") {
@@ -112,8 +145,12 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
       }
       if (body.model_version === "5.5") {
         if (inputs) return null; // The input-image surcharge is a separate catalog feature.
-        return res === "2k" ? "text2image_seedream_5_5_2k" : ["1k", "1.5k"].includes(res) ? "text2image_seedream_5_5_standard" : null;
+        // resolutionOf's token() strips the dot, so 1.5K arrives as "15k".
+        return res === "2k" ? "text2image_seedream_5_5_2k" : ["1k", "15k"].includes(res) ? "text2image_seedream_5_5_standard" : null;
       }
+      // 4.5 / 5.0 at any resolution (including auto) bill the published base seedream row; every
+      // other version on this endpoint has its own feature key above.
+      if (body.model_version === "4.5" || body.model_version === "5.0") return "text2image_seedream";
     }
     return null;
   }
@@ -134,10 +171,22 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
     if (model === "qwen-image-2.0") return "qwen2_image";
     if (model === "qwen-image-2.0-pro") return "qwen2_image_pro";
     if (model === "qwen-image-3.0") return "qwen3_image";
-    if (model === "qwen-image-3.0-pro") return `qwen3_image_pro_${res}`;
+    if (model === "qwen-image-3.0-pro") {
+      // The tier rows are qwen3_image_pro_1k / _2k. Catalog estimates from params read
+      // `resolution`, while the live request body carries the pixel `size` ("2048*1152"), so the
+      // tier is taken from whichever spelling the body actually has.
+      const tier = res || qwenSizeTier(body.size);
+      return tier === "1k" || tier === "2k" ? `qwen3_image_pro_${tier}` : null;
+    }
     return null;
   }
-  if (endpoint === "/v1/userFlux2/start") return model === "flux-2-pro" ? `flux2_${res}` : null;
+  if (endpoint === "/v1/userFlux2/start") {
+    if (model === "flux-2-pro") return `flux2_${res}`;
+    // Klein has no published catalog rows; its key resolves only through the
+    // observed-charge table (OBSERVED_PER_USE_USD) when the catalog misses it.
+    if (model === "flux-3-klein") return ["1k", "2k", "4k"].includes(res) ? `flux3_klein_${res}` : null;
+    return null;
+  }
   if (endpoint === "/v1/userKlingImage/start") {
     if (model === "kling-image-3.0") return "kling_image";
     if (model !== "kling-image-4.0") return null;
@@ -164,6 +213,8 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
   }
   if (endpoint === "/v1/klingVideo/start") {
     const v = String(body.version ?? "");
+    // 4.5-preview has no quality tiers — 480p draft or 1080p final, always audio.
+    if (v === "4.5-preview") return `kling45_video_${res}_per_second`;
     if (v === "4.0" || v === "4.0-flash") return `kling40_${v === "4.0-flash" ? "flash_" : ""}video_${res}${withInput ? "_with_input" : ""}_per_second`;
     const quality = String(body.quality_mode ?? "std");
     const sound = Boolean(body.sound);
@@ -332,10 +383,15 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
     return keys[String(body.operation)] ?? null;
   }
   if (endpoint === "/v1/userCaptionRemoval/start") return "caption_removal_per_second";
+  if (endpoint === "/v1/actorSwap/start") return model === "v2" ? "actor_swap_v2_per_second_factor" : "actor_swap_per_second_factor";
+  // Image targets bill per use; the quoter only flags measured input when the target probed as video.
+  if (endpoint === "/v1/headSwap/start") return opts?.inputVideoSecondsMeasured ? "head_swap_video_per_second_factor" : "head_swap";
   // Both routes price the probed audio duration; the node's fallback duration is not the actual
   // billing duration, so do not turn it into a misleading USD estimate.
   if (endpoint === "/v1/talkingPhoto/start" || endpoint === "/v1/talkingVideo/start") return null;
   if (endpoint === "/v1/productAvatar/start") return "image_product";
+  // Grok Imagine Image publishes no catalog row; the observed-charge table prices it.
+  if (endpoint === "/v1/userGrokImage/start") return "grok_imagine_image";
   return null;
 }
 
@@ -355,9 +411,18 @@ export function estimateFromUsdCatalog(
 ): UsdCatalogEstimate | null {
   const key = exactCatalogKey(model.endpoint, body, opts);
   if (!key) return null;
-  const basePrice = n(usdPrices[key]);
-  const unit = unitOf(units[key]);
-  if (basePrice === undefined || !unit) return null;
+  let basePrice = n(usdPrices[key]);
+  let unit = unitOf(units[key]);
+  let observed = false;
+  if (basePrice === undefined || !unit) {
+    // No published catalog row: fall back to the observed gateway charge for this exact key,
+    // if one was recorded. Everything else stays unpriced rather than borrowing a rate.
+    const observedPrice = OBSERVED_PER_USE_USD[key];
+    if (observedPrice === undefined) return null;
+    basePrice = observedPrice;
+    unit = "per_use";
+    observed = true;
+  }
   let price = basePrice;
   if (model.endpoint === "/v1/userWan25/start" && String(body.model ?? "") === "wan2.6-i2v-flash" && body.audio) {
     const mult = n(multipliers?.wan26_flash_audio_multiplier);
@@ -509,6 +574,42 @@ export function estimateFromUsdCatalog(
     };
   }
 
+  // Actor Swap bills per second of the control video, and Head Swap on a video target per second of
+  // the target clip — the quoter measured the wired video's metadata into inputVideoSeconds.
+  if ((model.endpoint === "/v1/actorSwap/start" || model.endpoint === "/v1/headSwap/start") && unit === "per_second") {
+    const inputSec = opts?.inputVideoSecondsMeasured ? measuredSeconds(opts.inputVideoSeconds) : null;
+    if (inputSec !== null && inputSec > 0) {
+      return {
+        totalUsd: price * inputSec,
+        unitUsd: price,
+        unit,
+        unitCount: round2(inputSec),
+        key,
+        basisNote: "control video, est. metadata",
+      };
+    }
+  }
+
+  // Nano Banana layer decomposition bills the requested layer count as separate per-use charges —
+  // the node's field hint says so, and a live 3-layer 1K run charged $0.30 = 3 × nano_banana_3_1k.
+  // The catalog row is per_use (flat per request), so the layer multiplication happens here; with
+  // no layer count in the body there is nothing to multiply and no estimate is invented.
+  if (model.endpoint === "/v1/userNanoBanana/start" && String(body.model) === "nano-banana-3-layer-decomposition") {
+    const layers = n(body.num_layers);
+    if (unit !== "per_use" || layers === undefined || layers <= 0) return null;
+    // The gateway charges whole coins (a live 3 × $0.10 run = exactly 30 coins); coin-rounding
+    // here also absorbs the float noise of price × layers.
+    const totalUsd = Math.ceil(price * layers * GATEWAY_COINS_PER_USD - 1e-9) / GATEWAY_COINS_PER_USD;
+    return {
+      totalUsd,
+      unitUsd: price,
+      unit,
+      unitCount: layers,
+      key,
+      basisNote: "billed per requested layer",
+    };
+  }
+
   const count = countOf(body);
   let unitCount: number;
   switch (unit) {
@@ -535,6 +636,7 @@ export function estimateFromUsdCatalog(
     unit: unit,
     unitCount,
     key: key,
+    ...(observed ? { source: "observed" as const } : {}),
   };
 }
 
@@ -556,5 +658,6 @@ export function usdEstimateBasis(estimate: UsdCatalogEstimate): string {
     ? `${estimate.unitCount} ${unitLabel[estimate.unit]}${estimate.unitCount === 1 ? "" : "s"}`
     : `${estimate.unitCount} ${unitLabel[estimate.unit]}${estimate.unitCount === 1 ? "" : "s"}`;
   const note = estimate.basisNote ? ` (${estimate.basisNote})` : "";
-  return `${formatUsd(estimate.unitUsd)} / ${unitLabel[estimate.unit]} × ${count}${note} · live catalog`;
+  const source = estimate.source === "observed" ? "observed gateway charge" : "live catalog";
+  return `${formatUsd(estimate.unitUsd)} / ${unitLabel[estimate.unit]} × ${count}${note} · ${source}`;
 }

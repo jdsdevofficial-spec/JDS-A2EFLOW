@@ -2,20 +2,29 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Box,
   Camera,
+  Clapperboard,
   Copy,
   Crosshair,
   Download,
   Eye,
   EyeOff,
+  FileImage,
   Film,
   Grid3x3,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
+  Lightbulb,
   Loader2,
+  Lock,
   Magnet,
   Move,
+  Orbit,
+  Play,
   Plus,
   Redo2,
   RotateCcw,
@@ -26,31 +35,50 @@ import {
   Sun,
   Trash2,
   Undo2,
+  Unlock,
   Users,
   Video,
   X,
 } from "lucide-react";
 import {
+  ACTOR_SCALE_MAX,
+  ACTOR_SCALE_MIN,
   ASPECT_OPTIONS,
+  CAMERA_MOVE_CATEGORIES,
+  CAMERA_MOVE_TEMPLATES,
+  DEFAULT_PROP_LIGHT,
   FOCAL_MAX,
   FOCAL_MIN,
   LENS_PRESETS,
   LIGHT_PRESETS,
+  PROP_GALLERY,
+  PROP_GALLERY_CATEGORIES,
+  PROP_LIGHT_COLORS,
   ROLL_MAX,
   ROLL_MIN,
+  SPECIES_META,
+  SPECIES_OPTIONS,
+  actorScaleVec,
+  applyCameraMoveTemplate,
   buildSceneFromPrompt,
   clampRoll,
+  createGalleryProp,
   createStarterScene,
   describeCameraMove,
   describeCameraShot,
+  exportSnapsContactSheetDataUrl,
+  isLightShape,
   previzId,
-  type ActorPose,
+  sampleCameraMovePose,
+  type ActorSpecies,
+  type CameraMoveCategory,
   type LightPreset,
   type PrevizActor,
   type PrevizCamera,
   type PrevizProp,
   type PrevizScene,
-  type PropShape,
+  type PropGalleryCategory,
+  type PropGalleryItem,
   type SetPreset,
   type Vec3,
 } from "../lib/previz";
@@ -58,11 +86,10 @@ import { PrevizViewport, type GizmoMode, type PrevizViewportHandle, type SelectK
 import { useStore } from "../lib/store";
 import { cx } from "./ui";
 
-type RailTab = "scene" | "actors" | "cams" | "props" | "light" | "snaps";
+type RailTab = "scene" | "actors" | "cams" | "moves" | "props" | "light" | "snaps";
 
 const COLORS = ["#38bdf8", "#fb7185", "#f59e0b", "#34d399", "#a78bfa", "#f97316", "#475569", "#94a3b8"];
-const POSES: ActorPose[] = ["idle", "walk", "point", "confront", "sit"];
-const SHAPES: PropShape[] = ["box", "crate", "cylinder", "wall", "arch", "table"];
+
 
 function VecInput({ label, value, onChange, step = 0.1 }: { label: string; value: Vec3; onChange: (v: Vec3) => void; step?: number }) {
   return (
@@ -109,9 +136,16 @@ export function PrevizModal() {
   const [showGrid, setShowGrid] = useState(true);
   const [showThirds, setShowThirds] = useState(false);
   const [showCamPip, setShowCamPip] = useState(true);
+  const [lockScale, setLockScale] = useState(true);
   const [snapEnabled, setSnapEnabled] = useState(false);
   const [prompt, setPrompt] = useState("Three people meet at the airlock. Push in from a wide shot.");
   const [recording, setRecording] = useState<string | null>(null);
+  const [exportingSheet, setExportingSheet] = useState(false);
+  const [moveCategory, setMoveCategory] = useState<CameraMoveCategory>("all");
+  const [previewing, setPreviewing] = useState(false);
+  const [galleryMode, setGalleryMode] = useState<null | "add" | "replace">(null);
+  const [galleryCat, setGalleryCat] = useState<PropGalleryCategory | "all">("all");
+  const [galleryQuery, setGalleryQuery] = useState("");
 
   const commit = (updater: (prev: PrevizScene) => PrevizScene) => {
     setSceneState((prev) => {
@@ -153,7 +187,39 @@ export function PrevizModal() {
   const actors = scene.actors.filter((a) => !q || a.label.toLowerCase().includes(q));
   const props = scene.props.filter((p) => !q || p.label.toLowerCase().includes(q));
   const cams = scene.cameras.filter((c) => !q || c.label.toLowerCase().includes(q));
+  const filteredMoves = useMemo(
+    () =>
+      CAMERA_MOVE_TEMPLATES.filter((m) => {
+        if (moveCategory !== "all" && m.category !== moveCategory) return false;
+        if (!q) return true;
+        return m.label.toLowerCase().includes(q) || m.code.toLowerCase().includes(q) || m.summary.toLowerCase().includes(q);
+      }),
+    [moveCategory, q],
+  );
   const totalCount = scene.actors.length + scene.props.length + scene.cameras.length;
+
+  const handleApplyMove = (templateId: string) => {
+    const targetCam = selCam ?? activeCam;
+    if (!targetCam) return;
+    const tpl = CAMERA_MOVE_TEMPLATES.find((m) => m.id === templateId);
+    commit((s) => ({
+      ...s,
+      cameras: s.cameras.map((c) => (c.id === targetCam.id ? applyCameraMoveTemplate(c, templateId, s) : c)),
+    }));
+    selectItem("camera", targetCam.id);
+    if (tpl) S().toast(`Applied ${tpl.code} · ${tpl.label} to ${targetCam.label}`, "ok");
+  };
+
+  const handlePreviewMove = async (camOverride?: PrevizCamera) => {
+    const cam = camOverride ?? selCam ?? activeCam;
+    if (!cam || !vpRef.current || !cam.poseA || !cam.poseB || previewing) return;
+    setPreviewing(true);
+    try {
+      await vpRef.current.previewMove(cam, cam.moveDurationSec ?? 2.4);
+    } finally {
+      setPreviewing(false);
+    }
+  };
 
   const selectItem = (kind: SelectKind, id: string) => {
     setSelKind(kind);
@@ -172,20 +238,60 @@ export function PrevizModal() {
     S().toast(`Snapped "${targetCam.label}" to Director View`, "ok");
   };
 
-  const addActor = () => {
+  const addActor = (species: ActorSpecies = "human") => {
     const idx = scene.actors.length + 1;
+    const meta = SPECIES_META[species];
     const act: PrevizActor = {
       id: previzId("act"),
-      label: `Actor ${idx}`,
-      color: COLORS[(idx - 1) % 6],
-      position: [((idx % 3) - 1) * 1.3, 0, 0.4],
+      label: species === "human" ? `Actor ${idx}` : `${meta.label} ${idx}`,
+      species,
+      color: species === "human" ? COLORS[(idx - 1) % 6] : meta.defaultColor,
+      position: [((idx % 3) - 1) * 1.3, species === "bird" ? 1.0 : 0, 0.4],
       rotationY: 0,
-      scale: 1,
-      pose: "idle",
+      scale: [1, 1, 1],
+      pose: meta.poses[0],
       visible: true,
     };
     commit((s) => ({ ...s, actors: [...s.actors, act] }));
     selectItem("actor", act.id);
+  };
+
+  const moveSnap = (idx: number, dir: -1 | 1) => {
+    commit((s) => {
+      const next = [...s.snaps];
+      const to = idx + dir;
+      if (to < 0 || to >= next.length) return s;
+      [next[idx], next[to]] = [next[to], next[idx]];
+      return { ...s, snaps: next };
+    });
+  };
+
+  const handleExportStoryboard = () => {
+    if (!scene.snaps.length) {
+      S().toast("Capture at least one snapshot first", "info");
+      return;
+    }
+    S().exportPrevizSnapsToStoryboard(
+      scene.snaps.map((sn) => ({ label: sn.label, dataUrl: sn.dataUrl, prompt: sn.prompt, durationSec: sn.durationSec ?? 3 })),
+      `Storyboard · ${scene.name}`,
+    );
+  };
+
+  const handleDownloadContactSheet = async () => {
+    if (!scene.snaps.length) return;
+    setExportingSheet(true);
+    try {
+      const pngUrl = await exportSnapsContactSheetDataUrl(scene.snaps, `Storyboard · ${scene.name}`);
+      const a = document.createElement("a");
+      a.href = pngUrl;
+      a.download = `${scene.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "previz"}-storyboard.png`;
+      a.click();
+      S().toast("Downloaded storyboard contact sheet PNG", "ok");
+    } catch (e: any) {
+      S().toast(e?.message ?? "Contact sheet export failed", "err");
+    } finally {
+      setExportingSheet(false);
+    }
   };
 
   const addProp = () => {
@@ -203,6 +309,71 @@ export function PrevizModal() {
     commit((s) => ({ ...s, props: [...s.props, prop] }));
     selectItem("prop", prop.id);
   };
+
+  const addLightProp = () => {
+    const idx = scene.props.filter((p) => isLightShape(p.shape)).length + 1;
+    const prop: PrevizProp = {
+      id: previzId("prop"),
+      label: `Light ${String(idx).padStart(2, "0")}`,
+      shape: "lamp",
+      color: DEFAULT_PROP_LIGHT.color,
+      position: [2.4, 0.85, -1.4],
+      rotationY: -0.5,
+      scale: [0.7, 1.7, 0.7],
+      visible: true,
+      emissive: DEFAULT_PROP_LIGHT.color,
+      light: { ...DEFAULT_PROP_LIGHT },
+    };
+    commit((s) => ({ ...s, props: [...s.props, prop] }));
+    selectItem("prop", prop.id);
+  };
+
+  const openGallery = (mode: "add" | "replace") => {
+    setGalleryMode(mode);
+    setGalleryCat("all");
+    setGalleryQuery("");
+  };
+
+  const handleGalleryPick = (item: PropGalleryItem) => {
+    if (galleryMode === "replace" && selProp) {
+      const targetId = selProp.id;
+      commit((s) => ({
+        ...s,
+        props: s.props.map((p) => {
+          if (p.id !== targetId) return p;
+          const next: PrevizProp = {
+            ...p,
+            shape: item.shape,
+            color: item.color,
+            scale: [...item.scale],
+            position: [p.position[0], Number((item.scale[1] / 2).toFixed(2)), p.position[2]],
+            emissive: undefined,
+            light: undefined,
+          };
+          if (isLightShape(item.shape)) {
+            next.emissive = item.color;
+            next.light = { ...DEFAULT_PROP_LIGHT, color: item.color };
+          }
+          return next;
+        }),
+      }));
+    } else {
+      const prop = createGalleryProp(item, scene.props.length);
+      commit((s) => ({ ...s, props: [...s.props, prop] }));
+      selectItem("prop", prop.id);
+    }
+    setGalleryMode(null);
+    setGalleryQuery("");
+  };
+
+  const galleryItems = PROP_GALLERY.filter(
+    (i) =>
+      (galleryCat === "all" || i.category === galleryCat) &&
+      (!galleryQuery ||
+        i.label.toLowerCase().includes(galleryQuery) ||
+        i.shape.includes(galleryQuery) ||
+        i.hint.toLowerCase().includes(galleryQuery)),
+  );
 
   const addCamera = () => {
     const idx = scene.cameras.length + 1;
@@ -264,10 +435,12 @@ export function PrevizModal() {
     const withPoses = { ...cam, poseA, poseB };
     setRecording("Capturing A/B frames…");
     try {
-      const startUrl = vpRef.current.captureCamera({ ...cam, ...poseA }, { longSide: 960 });
-      const endUrl = vpRef.current.captureCamera({ ...cam, ...poseB }, { longSide: 960 });
+      const startPose = sampleCameraMovePose(withPoses, 0);
+      const endPose = sampleCameraMovePose(withPoses, 1);
+      const startUrl = vpRef.current.captureCamera({ ...cam, ...startPose }, { longSide: 960 });
+      const endUrl = vpRef.current.captureCamera({ ...cam, ...endPose }, { longSide: 960 });
       if (startUrl && endUrl) {
-        const blob = await vpRef.current.recordABWebm(withPoses, 2.2, (pct) => setRecording(`Recording WebM ${pct}%…`));
+        const blob = await vpRef.current.recordABWebm(withPoses, withPoses.moveDurationSec ?? 2.4, (pct) => setRecording(`Recording WebM ${pct}%…`));
         const webmUrl = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = webmUrl;
@@ -275,7 +448,7 @@ export function PrevizModal() {
         a.click();
         setTimeout(() => URL.revokeObjectURL(webmUrl), 5000);
         S().createPrevizABWorkflow(startUrl, endUrl, cam.label, `${describeCameraShot(scene, withPoses)} Move: ${describeCameraMove(withPoses)}.`);
-        S().toast("Exported A→B WebM & created wired First/Last-Frame flow", "ok");
+        S().toast("Exported clean A→B WebM (no other cameras) & wired First/Last-Frame flow", "ok");
       }
     } catch (e: any) {
       S().toast(e?.message ?? "Record A→B failed", "err");
@@ -313,6 +486,7 @@ export function PrevizModal() {
     ["scene", Layers, "Scene"],
     ["actors", Users, "Actors"],
     ["cams", Camera, "Cams"],
+    ["moves", Orbit, "Moves"],
     ["props", Box, "Props"],
     ["light", Sun, "Light"],
     ["snaps", ImageIcon, "Snaps"],
@@ -402,10 +576,10 @@ export function PrevizModal() {
         </nav>
 
         {/* Hierarchy Panel */}
-        <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-[#131520] p-3">
+        <aside className="flex w-52 shrink-0 flex-col border-r border-line bg-[#131520] p-2.5 xl:w-60 xl:p-3">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-semibold">Scene Hierarchy</span>
-            <span className="font-mono text-[10px] text-mute">{totalCount}</span>
+            <span className="text-xs font-semibold">{tab === "moves" ? "Camera Moves" : "Scene Hierarchy"}</span>
+            <span className="font-mono text-[10px] text-mute">{tab === "moves" ? filteredMoves.length : totalCount}</span>
           </div>
 
           {tab !== "light" && tab !== "snaps" && (
@@ -414,7 +588,7 @@ export function PrevizModal() {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search actors, props, cameras…"
+                placeholder={tab === "moves" ? "Search orbit, dolly, drone…" : "Search actors, props, cameras…"}
                 className="a2e-field !h-8 !pl-7 text-[11px]"
               />
             </div>
@@ -425,8 +599,25 @@ export function PrevizModal() {
               <div>
                 <div className="mb-1 flex items-center justify-between text-[10px] font-semibold text-mute">
                   <span>Actors ({scene.actors.length})</span>
-                  <button type="button" onClick={addActor} className="rounded p-0.5 hover:bg-panel2 hover:text-ink" title="Add actor"><Plus size={12} /></button>
+                  <div className="flex items-center gap-1">
+                    <button type="button" onClick={() => addActor("human")} className="rounded px-1 py-0.5 text-[9px] hover:bg-panel2 hover:text-ink" title="Add human actor">+ Human</button>
+                    <button type="button" onClick={() => addActor("dog")} className="rounded px-1 py-0.5 text-[9px] hover:bg-panel2 hover:text-ink" title="Add animal actor">+ Animal</button>
+                  </div>
                 </div>
+                {tab === "actors" && (
+                  <div className="mb-1.5 flex flex-wrap gap-1">
+                    {SPECIES_OPTIONS.map((sp) => (
+                      <button
+                        key={sp}
+                        type="button"
+                        onClick={() => addActor(sp)}
+                        className="rounded border border-line bg-field px-1.5 py-0.5 text-[9px] text-mute hover:border-accent hover:text-white"
+                      >
+                        + {SPECIES_META[sp].label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="space-y-0.5">
                   {actors.map((a) => (
                     <div
@@ -452,7 +643,11 @@ export function PrevizModal() {
               <div>
                 <div className="mb-1 flex items-center justify-between text-[10px] font-semibold text-mute">
                   <span>Props &amp; Sets ({scene.props.length})</span>
-                  <button type="button" onClick={addProp} className="rounded p-0.5 hover:bg-panel2 hover:text-ink" title="Add prop"><Plus size={12} /></button>
+                  <div className="flex items-center gap-0.5">
+                    <button type="button" onClick={() => openGallery("add")} className="rounded p-0.5 text-sky-300 hover:bg-panel2 hover:text-sky-200" title="Open prop gallery (trees, cars, houses, bridges…)"><LayoutGrid size={12} /></button>
+                    <button type="button" onClick={addLightProp} className="rounded p-0.5 text-amber-300 hover:bg-panel2 hover:text-amber-200" title="Add light source prop (lamp with practical light)"><Lightbulb size={12} /></button>
+                    <button type="button" onClick={addProp} className="rounded p-0.5 hover:bg-panel2 hover:text-ink" title="Add prop"><Plus size={12} /></button>
+                  </div>
                 </div>
                 <div className="space-y-0.5">
                   {props.map((p) => (
@@ -461,7 +656,11 @@ export function PrevizModal() {
                       onClick={() => selectItem("prop", p.id)}
                       className={cx("flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] transition", selKind === "prop" && selId === p.id ? "bg-panel2 text-white" : "text-mute hover:bg-panel2/50 hover:text-ink")}
                     >
-                      <Box size={11} className="shrink-0" />
+                      {p.light || isLightShape(p.shape) ? (
+                        <Lightbulb size={11} className="shrink-0 text-amber-300" />
+                      ) : (
+                        <Box size={11} className="shrink-0" />
+                      )}
                       <span className="flex-1 truncate">{p.label}</span>
                       <button type="button" onClick={(e) => { e.stopPropagation(); commit((s) => ({ ...s, props: s.props.map((x) => (x.id === p.id ? { ...x, visible: !x.visible } : x)) })); }} className="hover:text-white">
                         {p.visible ? <Eye size={11} /> : <EyeOff size={11} className="opacity-50" />}
@@ -502,6 +701,72 @@ export function PrevizModal() {
               </div>
             )}
 
+            {tab === "moves" && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap gap-1">
+                  {CAMERA_MOVE_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setMoveCategory(cat.id)}
+                      className={cx(
+                        "rounded-full border px-2 py-0.5 text-[9px] font-medium transition",
+                        moveCategory === cat.id ? "border-accent bg-accent text-white" : "border-line bg-field text-mute hover:text-ink",
+                      )}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between gap-1 rounded-lg border border-line bg-field px-2 py-1.5 text-[9px] text-mute">
+                  <span className="truncate">Target: <span className="font-semibold text-white">{(selCam ?? activeCam)?.label ?? "None"}</span></span>
+                  <button
+                    type="button"
+                    onClick={() => void handlePreviewMove()}
+                    disabled={previewing || !(selCam ?? activeCam)?.poseA || !(selCam ?? activeCam)?.poseB}
+                    className="flex shrink-0 items-center gap-1 rounded bg-panel2 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-40"
+                    title="Preview active camera move live"
+                  >
+                    {previewing ? <Loader2 size={9} className="animate-spin" /> : <Play size={9} />} Preview
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {filteredMoves.map((m) => {
+                    const isActiveMove = (selCam ?? activeCam)?.moveTemplateId === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => handleApplyMove(m.id)}
+                        className={cx(
+                          "w-full rounded-lg border p-2 text-left transition",
+                          isActiveMove ? "border-amber-400/70 bg-amber-500/10" : "border-line bg-field hover:border-accent/60 hover:bg-panel2",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-[10px] font-semibold text-white">{m.label}</span>
+                          <span className="shrink-0 rounded bg-panel2 px-1 py-0.5 font-mono text-[8px] text-sky-300">{m.code}</span>
+                        </div>
+                        <div className="mt-0.5 line-clamp-2 text-[9px] leading-snug text-mute">{m.summary}</div>
+                        <div className="mt-1 flex items-center justify-between font-mono text-[8px] text-white/45">
+                          <span className="uppercase">{m.path === "linear" ? "dolly/pan" : m.path}</span>
+                          <span>{m.durationSec.toFixed(1)}s</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                  {filteredMoves.length === 0 && (
+                    <div className="rounded-lg border border-dashed border-line py-4 text-center text-[10px] text-mute">
+                      No templates match "{search}".
+                    </div>
+                  )}
+                </div>
+                <div className="pt-1 text-[8px] leading-relaxed text-mute">
+                  Taxonomy adapted from <span className="text-white/70">ai-filmmaking-camera-control-seedance-2-5</span>. Toggle <span className="text-white/70">Pills</span> below for clean motion transfer clips.
+                </div>
+              </div>
+            )}
+
             {tab === "light" && (
               <div className="space-y-2">
                 <div className="text-[10px] font-semibold uppercase tracking-wide text-mute">Lighting presets</div>
@@ -527,22 +792,77 @@ export function PrevizModal() {
             {tab === "snaps" && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[10px] font-semibold text-mute">
-                  <span>Snapshots ({scene.snaps.length})</span>
+                  <span>Storyboard ({scene.snaps.length})</span>
                   <button type="button" onClick={handleSaveSnap} className="rounded bg-panel2 px-1.5 py-0.5 text-[9px] text-ink hover:bg-accent hover:text-white">+ Snap</button>
                 </div>
+                {scene.snaps.length > 0 && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleExportStoryboard}
+                      className="flex items-center justify-center gap-1 rounded-lg bg-accent py-1.5 text-[10px] font-semibold text-white hover:brightness-110"
+                      title="Export ordered shots into Storyboard Studio (WebM / SRT / EDL / FFmpeg)"
+                    >
+                      <Clapperboard size={11} /> Storyboard
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exportingSheet}
+                      onClick={() => void handleDownloadContactSheet()}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-line bg-panel2 py-1.5 text-[10px] font-medium hover:border-accent disabled:opacity-50"
+                      title="Download numbered PNG storyboard contact sheet"
+                    >
+                      {exportingSheet ? <Loader2 size={11} className="animate-spin" /> : <FileImage size={11} />} Sheet PNG
+                    </button>
+                  </div>
+                )}
                 {scene.snaps.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-line py-6 text-center text-[10px] text-mute">No snapshots yet. Click Capture or + Snap.</div>
                 ) : (
-                  scene.snaps.map((sn) => (
+                  scene.snaps.map((sn, idx) => (
                     <div key={sn.id} className="overflow-hidden rounded-lg border border-line bg-field">
-                      {/* eslint-disable-next-line @next/next/no-img-element -- local captured WebGL data URL snapshot */}
-                      <img src={sn.dataUrl} alt="" className="h-24 w-full object-cover" />
-                      <div className="flex items-center justify-between gap-1 px-2 py-1 text-[10px]">
-                        <span className="truncate">{sn.label}</span>
-                        <div className="flex gap-1">
-                          <a href={sn.dataUrl} download={`${sn.label.replace(/\s+/g, "-")}.jpg`} className="text-mute hover:text-white" title="Download"><Download size={11} /></a>
-                          <button type="button" onClick={() => S().capturePrevizToCanvas(sn.dataUrl, sn.label, sn.prompt)} className="text-mute hover:text-accent" title="Send to canvas"><Plus size={11} /></button>
-                          <button type="button" onClick={() => commit((s) => ({ ...s, snaps: s.snaps.filter((x) => x.id !== sn.id) }))} className="text-mute hover:text-danger"><Trash2 size={11} /></button>
+                      <div className="relative">
+                        {/* eslint-disable-next-line @next/next/no-img-element -- local captured WebGL data URL snapshot */}
+                        <img src={sn.dataUrl} alt="" className="h-24 w-full object-cover" />
+                        <span className="absolute left-1.5 top-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-300">
+                          #{String(idx + 1).padStart(2, "0")}
+                        </span>
+                      </div>
+                      <div className="space-y-1 p-1.5 text-[10px]">
+                        <div className="flex items-center gap-1">
+                          <input
+                            value={sn.label}
+                            onChange={(e) => commit((s) => ({ ...s, snaps: s.snaps.map((x) => (x.id === sn.id ? { ...x, label: e.target.value } : x)) }))}
+                            className="min-w-0 flex-1 rounded border border-line bg-panel2 px-1.5 py-0.5 text-[10px] text-ink outline-none"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            max={15}
+                            step={0.5}
+                            value={sn.durationSec ?? 3}
+                            onChange={(e) => commit((s) => ({ ...s, snaps: s.snaps.map((x) => (x.id === sn.id ? { ...x, durationSec: Math.max(0.5, Math.min(15, Number(e.target.value) || 3)) } : x)) }))}
+                            title="Shot duration (seconds)"
+                            className="w-11 rounded border border-line bg-panel2 px-1 py-0.5 text-center font-mono text-[9px] text-ink outline-none"
+                          />
+                          <span className="text-[8px] text-mute">s</span>
+                        </div>
+                        <input
+                          value={sn.prompt}
+                          onChange={(e) => commit((s) => ({ ...s, snaps: s.snaps.map((x) => (x.id === sn.id ? { ...x, prompt: e.target.value } : x)) }))}
+                          placeholder="Shot caption / blocking…"
+                          className="w-full rounded border border-line bg-panel2 px-1.5 py-0.5 text-[9px] text-mute outline-none focus:text-ink"
+                        />
+                        <div className="flex items-center justify-between pt-0.5">
+                          <div className="flex gap-0.5">
+                            <button type="button" onClick={() => moveSnap(idx, -1)} disabled={idx === 0} className="rounded p-0.5 text-mute hover:bg-panel2 hover:text-white disabled:opacity-25" title="Move shot earlier"><ArrowUp size={10} /></button>
+                            <button type="button" onClick={() => moveSnap(idx, 1)} disabled={idx === scene.snaps.length - 1} className="rounded p-0.5 text-mute hover:bg-panel2 hover:text-white disabled:opacity-25" title="Move shot later"><ArrowDown size={10} /></button>
+                          </div>
+                          <div className="flex gap-1.5">
+                            <a href={sn.dataUrl} download={`${sn.label.replace(/\s+/g, "-")}.jpg`} className="text-mute hover:text-white" title="Download JPG"><Download size={11} /></a>
+                            <button type="button" onClick={() => S().capturePrevizToCanvas(sn.dataUrl, sn.label, sn.prompt)} className="text-mute hover:text-accent" title="Send single shot to canvas"><Plus size={11} /></button>
+                            <button type="button" onClick={() => commit((s) => ({ ...s, snaps: s.snaps.filter((x) => x.id !== sn.id) }))} className="text-mute hover:text-danger" title="Delete shot"><Trash2 size={11} /></button>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -578,9 +898,17 @@ export function PrevizModal() {
             onSelect={selectItem}
             onTransformEnd={(kind, id, pos, rotY, scale, nextTarget) => {
               commit((s) => {
-                if (kind === "actor") return { ...s, actors: s.actors.map((a) => (a.id === id ? { ...a, position: pos, rotationY: rotY, scale: scale[0] } : a)) };
+                if (kind === "actor") {
+                  const clamped: Vec3 = [
+                    Math.max(ACTOR_SCALE_MIN, Math.min(ACTOR_SCALE_MAX, scale[0])),
+                    Math.max(ACTOR_SCALE_MIN, Math.min(ACTOR_SCALE_MAX, scale[1])),
+                    Math.max(ACTOR_SCALE_MIN, Math.min(ACTOR_SCALE_MAX, scale[2])),
+                  ];
+                  return { ...s, actors: s.actors.map((a) => (a.id === id ? { ...a, position: pos, rotationY: rotY, scale: clamped } : a)) };
+                }
                 if (kind === "prop") return { ...s, props: s.props.map((p) => (p.id === id ? { ...p, position: pos, rotationY: rotY, scale } : p)) };
                 if (kind === "target") return { ...s, cameras: s.cameras.map((c) => (c.id === id ? { ...c, target: pos } : c)) };
+                // Look Target intentionally stays pinned when moving camera (unless Rotate (E) projects nextTarget).
                 return { ...s, cameras: s.cameras.map((c) => (c.id === id ? { ...c, position: pos, ...(nextTarget ? { target: nextTarget } : {}) } : c)) };
               });
             }}
@@ -649,6 +977,14 @@ export function PrevizModal() {
             <button type="button" onClick={() => setShowThirds((v) => !v)} className={cx("rounded-full px-2 py-1 text-[10px]", showThirds ? "bg-white/15 text-white" : "text-white/60 hover:text-white")}>
               Thirds
             </button>
+            <button
+              type="button"
+              onClick={() => commit((s) => ({ ...s, pillMode: !s.pillMode }))}
+              className={cx("rounded-full px-2 py-1 text-[10px]", scene.pillMode ? "bg-sky-500/25 text-sky-200" : "text-white/60 hover:text-white")}
+              title="Toggle Seedance-style striped pill actors (no limbs) for clean AI camera-motion transfer"
+            >
+              Pills
+            </button>
             {viewMode === "director" && (
               <button
                 type="button"
@@ -683,21 +1019,44 @@ export function PrevizModal() {
         </main>
 
         {/* Right Inspector */}
-        <aside className="flex w-72 shrink-0 flex-col gap-3 overflow-y-auto border-l border-line bg-[#131520] p-3.5 text-xs">
-          {selKind === "actor" && selActor ? (
+        <aside className="flex w-64 shrink-0 flex-col gap-3 overflow-y-auto border-l border-line bg-[#131520] p-3 text-xs xl:w-72 xl:p-3.5">
+          {selKind === "actor" && selActor ? (() => {
+            const sp: ActorSpecies = selActor.species ?? "human";
+            const meta = SPECIES_META[sp];
+            const sv = actorScaleVec(selActor.scale);
+            const setActorScale = (next: Vec3) => commit((s) => ({ ...s, actors: s.actors.map((a) => (a.id === selActor.id ? { ...a, scale: next } : a)) }));
+            return (
             <>
               <div className="flex items-center justify-between">
                 <span className="font-semibold">{selActor.label}</span>
-                <span className="text-[10px] text-mute">Actor</span>
+                <span className="text-[10px] text-mute">{meta.label}</span>
               </div>
               <label className="block">
                 <div className="mb-1 text-[10px] text-mute">Label</div>
                 <input className="a2e-field !h-8" value={selActor.label} onChange={(e) => commit((s) => ({ ...s, actors: s.actors.map((a) => (a.id === selActor.id ? { ...a, label: e.target.value } : a)) }))} />
               </label>
               <div>
+                <div className="mb-1 text-[10px] text-mute">Species</div>
+                <div className="grid grid-cols-4 gap-1">
+                  {SPECIES_OPTIONS.map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => commit((s) => ({
+                        ...s,
+                        actors: s.actors.map((a) => (a.id === selActor.id ? { ...a, species: opt, pose: SPECIES_META[opt].poses.includes(a.pose) ? a.pose : SPECIES_META[opt].poses[0] } : a)),
+                      }))}
+                      className={cx("rounded-md border py-1 text-[9px] font-medium", sp === opt ? "border-accent bg-accent text-white" : "border-line bg-field text-mute hover:text-ink")}
+                    >
+                      {SPECIES_META[opt].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
                 <div className="mb-1 text-[10px] text-mute">Color</div>
-                <div className="flex gap-1.5">
-                  {COLORS.slice(0, 6).map((c) => (
+                <div className="flex flex-wrap gap-1.5">
+                  {COLORS.map((c) => (
                     <button key={c} type="button" onClick={() => commit((s) => ({ ...s, actors: s.actors.map((a) => (a.id === selActor.id ? { ...a, color: c } : a)) }))} className={cx("h-5 w-5 rounded-full border-2", selActor.color === c ? "border-white" : "border-transparent")} style={{ background: c }} />
                   ))}
                 </div>
@@ -705,7 +1064,7 @@ export function PrevizModal() {
               <div>
                 <div className="mb-1 text-[10px] text-mute">Pose</div>
                 <div className="grid grid-cols-3 gap-1">
-                  {POSES.map((pose) => (
+                  {meta.poses.map((pose) => (
                     <button key={pose} type="button" onClick={() => commit((s) => ({ ...s, actors: s.actors.map((a) => (a.id === selActor.id ? { ...a, pose } : a)) }))} className={cx("rounded-md border py-1 text-[10px] capitalize", selActor.pose === pose ? "border-accent bg-accent text-white" : "border-line bg-field text-mute hover:text-ink")}>
                       {pose}
                     </button>
@@ -717,10 +1076,49 @@ export function PrevizModal() {
                 <div className="mb-1 flex justify-between text-[10px] text-mute"><span>Rotation Y</span><span className="font-mono">{Math.round((selActor.rotationY * 180) / Math.PI)}°</span></div>
                 <input type="range" min={-Math.PI} max={Math.PI} step={0.05} value={selActor.rotationY} onChange={(e) => commit((s) => ({ ...s, actors: s.actors.map((a) => (a.id === selActor.id ? { ...a, rotationY: Number(e.target.value) } : a)) }))} className="a2e-range w-full" />
               </label>
-              <label className="block">
-                <div className="mb-1 flex justify-between text-[10px] text-mute"><span>Scale</span><span className="font-mono">{selActor.scale.toFixed(2)}×</span></div>
-                <input type="range" min={0.5} max={1.8} step={0.05} value={selActor.scale} onChange={(e) => commit((s) => ({ ...s, actors: s.actors.map((a) => (a.id === selActor.id ? { ...a, scale: Number(e.target.value) } : a)) }))} className="a2e-range w-full" />
-              </label>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] text-mute">
+                  <span>Size ({sv[0].toFixed(2)}×)</span>
+                  <button
+                    type="button"
+                    onClick={() => setLockScale((v) => !v)}
+                    className="flex items-center gap-1 rounded border border-line bg-field px-1.5 py-0.5 text-[9px] text-mute hover:text-white"
+                    title="Lock uniform X/Y/Z scaling"
+                  >
+                    {lockScale ? <Lock size={9} /> : <Unlock size={9} />} {lockScale ? "Locked" : "Free XYZ"}
+                  </button>
+                </div>
+                <input
+                  type="range"
+                  min={ACTOR_SCALE_MIN}
+                  max={ACTOR_SCALE_MAX}
+                  step={0.05}
+                  value={sv[0]}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setActorScale(lockScale ? [n, n, n] : [n, sv[1], sv[2]]);
+                  }}
+                  className="a2e-range w-full"
+                />
+                <VecInput
+                  label="Scale (X / Y / Z)"
+                  value={sv}
+                  step={0.05}
+                  onChange={(v) => {
+                    if (lockScale) {
+                      const changed = v[0] !== sv[0] ? v[0] : v[1] !== sv[1] ? v[1] : v[2];
+                      const c = Math.max(ACTOR_SCALE_MIN, Math.min(ACTOR_SCALE_MAX, changed));
+                      setActorScale([c, c, c]);
+                    } else {
+                      setActorScale([
+                        Math.max(ACTOR_SCALE_MIN, Math.min(ACTOR_SCALE_MAX, v[0])),
+                        Math.max(ACTOR_SCALE_MIN, Math.min(ACTOR_SCALE_MAX, v[1])),
+                        Math.max(ACTOR_SCALE_MIN, Math.min(ACTOR_SCALE_MAX, v[2])),
+                      ]);
+                    }
+                  }}
+                />
+              </div>
               <div className="mt-auto flex gap-2">
                 <button type="button" onClick={() => { const copy = { ...selActor, id: previzId("act"), position: [selActor.position[0] + 0.8, selActor.position[1], selActor.position[2]] as Vec3 }; commit((s) => ({ ...s, actors: [...s.actors, copy] })); selectItem("actor", copy.id); }} className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-line bg-panel2 py-1.5 text-[11px] hover:border-accent">
                   <Copy size={12} /> Duplicate
@@ -730,7 +1128,8 @@ export function PrevizModal() {
                 </button>
               </div>
             </>
-          ) : selKind === "prop" && selProp ? (
+            );
+          })() : selKind === "prop" && selProp ? (
             <>
               <div className="flex items-center justify-between">
                 <span className="font-semibold">{selProp.label}</span>
@@ -742,13 +1141,23 @@ export function PrevizModal() {
               </label>
               <div>
                 <div className="mb-1 text-[10px] text-mute">Shape</div>
-                <div className="grid grid-cols-3 gap-1">
-                  {SHAPES.map((shape) => (
-                    <button key={shape} type="button" onClick={() => commit((s) => ({ ...s, props: s.props.map((p) => (p.id === selProp.id ? { ...p, shape } : p)) }))} className={cx("rounded-md border py-1 text-[10px] capitalize", selProp.shape === shape ? "border-accent bg-accent text-white" : "border-line bg-field text-mute hover:text-ink")}>
-                      {shape}
-                    </button>
-                  ))}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => openGallery("replace")}
+                  className="flex w-full items-center justify-between rounded-md border border-line bg-field px-2 py-1.5 text-[10px] hover:border-accent hover:bg-panel2"
+                  title="Browse the full prop gallery (trees, cars, houses, bridges…)"
+                >
+                  <span className="flex items-center gap-1.5 capitalize">
+                    <span
+                      className="inline-block h-3 w-3 rounded-sm border border-white/20"
+                      style={{ background: selProp.color }}
+                    />
+                    {selProp.shape}
+                  </span>
+                  <span className="flex items-center gap-1 text-mute">
+                    <LayoutGrid size={10} /> Gallery…
+                  </span>
+                </button>
               </div>
               <div>
                 <div className="mb-1 text-[10px] text-mute">Color</div>
@@ -758,8 +1167,106 @@ export function PrevizModal() {
                   ))}
                 </div>
               </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[10px] text-mute">
+                  <span className="flex items-center gap-1"><Lightbulb size={10} /> Light Source</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commit((s) => ({
+                        ...s,
+                        props: s.props.map((p) =>
+                          p.id === selProp.id
+                            ? p.light
+                              ? { ...p, light: undefined }
+                              : { ...p, light: { ...DEFAULT_PROP_LIGHT, color: p.emissive ?? DEFAULT_PROP_LIGHT.color } }
+                            : p,
+                        ),
+                      }))
+                    }
+                    className={cx("rounded border px-1.5 py-0.5 text-[9px] font-semibold", selProp.light ? "border-amber-400/60 bg-amber-500/20 text-amber-200" : "border-line bg-field text-mute hover:text-ink")}
+                  >
+                    {selProp.light ? "On" : "Off"}
+                  </button>
+                </div>
+                {selProp.light && (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      {PROP_LIGHT_COLORS.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => commit((s) => ({ ...s, props: s.props.map((p) => (p.id === selProp.id && p.light ? { ...p, emissive: c, light: { ...p.light, color: c } } : p)) }))}
+                          className={cx("h-5 w-5 rounded-full border-2", selProp.light?.color === c ? "border-white" : "border-transparent")}
+                          style={{ background: c }}
+                        />
+                      ))}
+                    </div>
+                    <label className="block">
+                      <div className="mb-0.5 flex justify-between text-[9px] text-mute">
+                        <span>Intensity</span>
+                        <span className="font-mono text-white">{selProp.light.intensity.toFixed(1)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={12}
+                        step={0.5}
+                        value={selProp.light.intensity}
+                        onChange={(e) => commit((s) => ({ ...s, props: s.props.map((p) => (p.id === selProp.id && p.light ? { ...p, light: { ...p.light, intensity: Number(e.target.value) } } : p)) }))}
+                        className="a2e-range w-full"
+                      />
+                    </label>
+                    <label className="block">
+                      <div className="mb-0.5 flex justify-between text-[9px] text-mute">
+                        <span>Reach</span>
+                        <span className="font-mono text-white">{selProp.light.distance.toFixed(0)}m</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={2}
+                        max={40}
+                        step={1}
+                        value={selProp.light.distance}
+                        onChange={(e) => commit((s) => ({ ...s, props: s.props.map((p) => (p.id === selProp.id && p.light ? { ...p, light: { ...p.light, distance: Number(e.target.value) } } : p)) }))}
+                        className="a2e-range w-full"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
               <VecInput label="Position" value={selProp.position} onChange={(v) => commit((s) => ({ ...s, props: s.props.map((p) => (p.id === selProp.id ? { ...p, position: v } : p)) }))} />
-              <VecInput label="Scale" value={selProp.scale} step={0.05} onChange={(v) => commit((s) => ({ ...s, props: s.props.map((p) => (p.id === selProp.id ? { ...p, scale: [Math.max(0.1, v[0]), Math.max(0.1, v[1]), Math.max(0.1, v[2])] } : p)) }))} />
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] text-mute">
+                  <span>Resize</span>
+                  <button
+                    type="button"
+                    onClick={() => setLockScale((v) => !v)}
+                    className="flex items-center gap-1 rounded border border-line bg-field px-1.5 py-0.5 text-[9px] text-mute hover:text-white"
+                  >
+                    {lockScale ? <Lock size={9} /> : <Unlock size={9} />} {lockScale ? "Locked" : "Free XYZ"}
+                  </button>
+                </div>
+                <VecInput
+                  label="Scale (X / Y / Z)"
+                  value={selProp.scale}
+                  step={0.05}
+                  onChange={(v) => {
+                    const prev = selProp.scale;
+                    if (lockScale) {
+                      const ratio = v[0] !== prev[0] ? v[0] / Math.max(0.1, prev[0]) : v[1] !== prev[1] ? v[1] / Math.max(0.1, prev[1]) : v[2] / Math.max(0.1, prev[2]);
+                      const next: Vec3 = [
+                        Math.max(0.1, Number((prev[0] * ratio).toFixed(2))),
+                        Math.max(0.1, Number((prev[1] * ratio).toFixed(2))),
+                        Math.max(0.1, Number((prev[2] * ratio).toFixed(2))),
+                      ];
+                      commit((s) => ({ ...s, props: s.props.map((p) => (p.id === selProp.id ? { ...p, scale: next } : p)) }));
+                    } else {
+                      commit((s) => ({ ...s, props: s.props.map((p) => (p.id === selProp.id ? { ...p, scale: [Math.max(0.1, v[0]), Math.max(0.1, v[1]), Math.max(0.1, v[2])] } : p)) }));
+                    }
+                  }}
+                />
+              </div>
               <label className="block">
                 <div className="mb-1 flex justify-between text-[10px] text-mute"><span>Rotation Y</span><span className="font-mono">{Math.round((selProp.rotationY * 180) / Math.PI)}°</span></div>
                 <input type="range" min={-Math.PI} max={Math.PI} step={0.05} value={selProp.rotationY} onChange={(e) => commit((s) => ({ ...s, props: s.props.map((p) => (p.id === selProp.id ? { ...p, rotationY: Number(e.target.value) } : p)) }))} className="a2e-range w-full" />
@@ -846,7 +1353,7 @@ export function PrevizModal() {
                 <button
                   type="button"
                   onClick={() => {
-                    commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? { ...c, poseA: { position: [...c.position], target: [...c.target], focalMm: c.focalMm, rollDeg: clampRoll(c.rollDeg) } } : c)) }));
+                    commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? { ...c, moveTemplateId: undefined, movePath: "linear", poseA: { position: [...c.position], target: [...c.target], focalMm: c.focalMm, rollDeg: clampRoll(c.rollDeg) } } : c)) }));
                     S().toast("Saved Start Pose A", "ok");
                   }}
                   className={cx("rounded-lg border py-1.5 text-[10px] font-medium", selCam.poseA ? "border-ok/40 bg-ok-soft text-ok" : "border-line bg-field text-mute hover:text-ink")}
@@ -856,7 +1363,7 @@ export function PrevizModal() {
                 <button
                   type="button"
                   onClick={() => {
-                    commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? { ...c, poseB: { position: [...c.position], target: [...c.target], focalMm: c.focalMm, rollDeg: clampRoll(c.rollDeg) } } : c)) }));
+                    commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? { ...c, moveTemplateId: undefined, movePath: "linear", poseB: { position: [...c.position], target: [...c.target], focalMm: c.focalMm, rollDeg: clampRoll(c.rollDeg) } } : c)) }));
                     S().toast("Saved End Pose B", "ok");
                   }}
                   className={cx("rounded-lg border py-1.5 text-[10px] font-medium", selCam.poseB ? "border-ok/40 bg-ok-soft text-ok" : "border-line bg-field text-mute hover:text-ink")}
@@ -865,9 +1372,44 @@ export function PrevizModal() {
                 </button>
               </div>
 
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setTab("moves")}
+                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/10 py-1.5 text-[10px] font-medium text-sky-200 hover:bg-sky-500/20"
+                >
+                  <Orbit size={11} /> Move Templates
+                </button>
+                <button
+                  type="button"
+                  disabled={previewing || !selCam.poseA || !selCam.poseB}
+                  onClick={() => void handlePreviewMove(selCam)}
+                  className="flex items-center justify-center gap-1 rounded-lg border border-line bg-panel2 px-3 py-1.5 text-[10px] font-medium text-amber-200 hover:border-amber-400/60 disabled:opacity-40"
+                >
+                  {previewing ? <Loader2 size={10} className="animate-spin" /> : <Play size={10} />} Play
+                </button>
+              </div>
+
               {selCam.poseA && selCam.poseB && (
-                <div className="rounded-lg border border-line bg-field px-2.5 py-2 text-[10px] text-mute">
-                  Move: <span className="text-ink">{describeCameraMove(selCam)}</span>
+                <div className="space-y-1.5 rounded-lg border border-line bg-field px-2.5 py-2 text-[10px] text-mute">
+                  <div>
+                    Move: <span className="text-ink">{describeCameraMove(selCam)}</span>
+                  </div>
+                  <label className="block">
+                    <div className="mb-0.5 flex justify-between text-[9px]">
+                      <span>Duration</span>
+                      <span className="font-mono text-white">{(selCam.moveDurationSec ?? 2.4).toFixed(1)}s</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={6}
+                      step={0.2}
+                      value={selCam.moveDurationSec ?? 2.4}
+                      onChange={(e) => commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? { ...c, moveDurationSec: Number(e.target.value) } : c)) }))}
+                      className="a2e-range w-full"
+                    />
+                  </label>
                 </div>
               )}
 
@@ -889,6 +1431,105 @@ export function PrevizModal() {
           ) : null}
         </aside>
       </div>
+
+      {/* Extensive Prop Gallery overlay */}
+      {galleryMode && (
+        <div
+          className="absolute inset-0 z-[95] flex items-center justify-center bg-black/65 p-4"
+          onPointerDown={() => setGalleryMode(null)}
+        >
+          <div
+            className="flex max-h-[84%] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-[#131520] shadow-[0_24px_80px_rgba(0,0,0,0.7)]"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-line px-4 py-3">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <LayoutGrid size={15} className="text-sky-400" />
+                {galleryMode === "replace" ? (
+                  <span>
+                    Replace shape <span className="text-mute">— {selProp?.label ?? ""}</span>
+                  </span>
+                ) : (
+                  "Prop Gallery"
+                )}
+                <span className="font-mono text-[10px] font-normal text-mute">
+                  {galleryItems.length}/{PROP_GALLERY.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGalleryMode(null)}
+                className="rounded p-1 text-mute hover:bg-panel2 hover:text-white"
+                title="Close gallery"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-4 py-2">
+              {[{ id: "all" as const, label: "All" }, ...PROP_GALLERY_CATEGORIES].map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setGalleryCat(cat.id as PropGalleryCategory | "all")}
+                  className={cx(
+                    "rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition",
+                    galleryCat === cat.id
+                      ? "border-sky-400 bg-sky-500/25 text-sky-200"
+                      : "border-line bg-field text-mute hover:text-ink",
+                  )}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="px-4 pt-3">
+              <div className="relative">
+                <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-mute" />
+                <input
+                  value={galleryQuery}
+                  onChange={(e) => setGalleryQuery(e.target.value.toLowerCase())}
+                  placeholder="Search trees, cars, houses, bridges…"
+                  className="a2e-field !h-8 !pl-7 text-[11px]"
+                  autoFocus
+                />
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              {galleryItems.length > 0 ? (
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  {galleryItems.map((item) => (
+                    <button
+                      key={item.shape}
+                      type="button"
+                      onClick={() => handleGalleryPick(item)}
+                      className="group rounded-lg border border-line bg-field p-2 text-left transition hover:border-sky-400/70 hover:bg-panel2"
+                      title={`${item.label} — ${item.hint}`}
+                    >
+                      <div
+                        className="mb-1.5 h-9 rounded-md border border-white/10 transition group-hover:border-white/25"
+                        style={{ background: `linear-gradient(145deg, ${item.color} 0%, ${item.color}99 55%, #0f172a 100%)` }}
+                      />
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[10px] font-semibold text-white">{item.label}</span>
+                        {isLightShape(item.shape) && <Lightbulb size={9} className="shrink-0 text-amber-300" />}
+                      </div>
+                      <div className="truncate text-[8px] text-mute">{item.hint}</div>
+                      <div className="mt-0.5 font-mono text-[8px] text-white/40">
+                        {item.scale[0]}×{item.scale[1]}×{item.scale[2]}m
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-10 text-center text-[11px] text-mute">No props match “{galleryQuery}”.</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -25,7 +25,8 @@ export function StoryboardModal() {
   const edges = useStore((s) => s.edges);
   const runtime = useStore((s) => s.runtime);
   const frames = useMemo(() => nodes.filter((n) => n.type === "frame"), [nodes]);
-  const [frameId, setFrameId] = useState<string>("");
+  const initialFrameId = useStore((s) => s.storyboardFrameId);
+  const [frameId, setFrameId] = useState<string>(() => initialFrameId ?? "");
   const baseClips = useMemo(
     () => collectStoryboardClips(nodes, edges, runtime, frameId || undefined),
     [nodes, edges, runtime, frameId],

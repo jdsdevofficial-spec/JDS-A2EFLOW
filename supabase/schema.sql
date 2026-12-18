@@ -19,6 +19,9 @@ create table if not exists public.workflows (
 
 create index if not exists workflows_user_idx on public.workflows (user_id, updated_at desc);
 
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.workflows to authenticated;
+
 alter table public.workflows enable row level security;
 
 drop policy if exists "users own workflows" on public.workflows;
@@ -34,6 +37,8 @@ create table if not exists public.settings (
   data jsonb not null default '{}'::jsonb,
   updated_at timestamptz default now()
 );
+
+grant select, insert, update, delete on public.settings to authenticated;
 
 alter table public.settings enable row level security;
 

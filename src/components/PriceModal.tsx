@@ -53,7 +53,7 @@ export function PriceModal() {
     <Modal title="Cheap.dev live USD prices" onClose={() => set({ modal: null })} width={720}>
       <div className="space-y-3 p-4">
         <p className="text-xs leading-relaxed text-mute">
-          Prices and billing units are read from <a href="https://cheap.dev/dev/pricing" target="_blank" rel="noreferrer" className="text-ink underline">Cheap.dev&apos;s live catalog</a>. Estimates use catalog USD and its listed unit only; unpriced requests are never guessed from credits.
+          Prices and billing units are read from <a href="https://cheap.dev/dev/pricing" target="_blank" rel="noreferrer" className="text-ink underline">Cheap.dev&apos;s live catalog</a>. Estimates use catalog USD and its listed unit only; the two models with no published row (Grok Imagine Image, Flux 3 Klein) show their observed gateway charge instead. Unpriced requests are never guessed from credits.
         </p>
 
         <div className="flex items-center gap-2">

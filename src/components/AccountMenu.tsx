@@ -3,15 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { LifeBuoy, LogIn, LogOut, User } from "lucide-react";
 import Link from "next/link";
-import { createClient } from "../lib/supabase/client";
-import { supabaseConfigured } from "../lib/supabase/env";
+import { browserSupabaseConfigured, createClient } from "../lib/supabase/client";
 import { useStore } from "../lib/store";
 import { wipeLocalWorkspace } from "../lib/api";
 import { IconBtn } from "./ui";
 
 /** Account menu shared by the authenticated canvas and public demo. */
 export function AccountMenu() {
-  const authEnabled = supabaseConfigured();
+  const authEnabled = browserSupabaseConfigured();
   const [email, setEmail] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -32,7 +31,7 @@ export function AccountMenu() {
   }, [open]);
 
   async function signOut() {
-    if (supabaseConfigured()) {
+    if (browserSupabaseConfigured()) {
       const supabase = createClient();
       await supabase.auth.signOut();
     }

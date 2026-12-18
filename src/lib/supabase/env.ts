@@ -29,7 +29,7 @@
  * same project. The unprefixed name is a server-only fallback.
  */
 export function supabaseUrl(): string | undefined {
-  return process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || undefined;
+  return (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL)?.trim() || undefined;
 }
 
 /**
@@ -44,9 +44,8 @@ export function supabasePublishableKey(): string | undefined {
     // Unprefixed fallbacks: Supabase shows these names, and this runs on the
     // server too (middleware, route handlers), where they are readable.
     process.env.SUPABASE_PUBLISHABLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    undefined
-  );
+    process.env.SUPABASE_ANON_KEY
+  )?.trim() || undefined;
 }
 
 /**

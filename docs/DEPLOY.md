@@ -13,7 +13,9 @@ Configure Supabase when you want account sign-in and cross-device workflow sync:
 1. Create a Supabase project.
 2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in the deployment environment (legacy anon-key environment names remain supported).
 3. Run `supabase/schema.sql` in the Supabase SQL editor for workflow and settings tables.
-4. Enable a sign-in provider and add `{origin}/auth/callback` to its allowed redirects.
+4. Enable a sign-in provider. These are two different consoles with two different URLs — mixing them up causes `redirect_uri_mismatch`:
+   - **Supabase → Authentication → URL Configuration → Redirect URLs**: add `{origin}/auth/callback` (where Supabase sends the user back after the provider).
+   - **Google Cloud Console → Credentials → your OAuth client → Authorized redirect URIs**: add `https://<PROJECT-REF>.supabase.co/auth/v1/callback` — that is the only URI Google checks for this flow, never your app URL. Your app origins (`https://<your-domain>`, `http://localhost:5173`) go in **Authorized JavaScript origins** instead, and the Client ID there must match Supabase → Authentication → Providers → Google.
 5. Deploy/restart and test sign-in, callback, and sync. With Supabase configured, confirm signed-out requests to `/dashboard` redirect to `/login`; without Supabase, confirm `/dashboard` opens in local-only mode. `/demo` remains public in both cases.
 
 `ADMIN_SECRET`, access-code tables, and referral migrations are not needed for current product access. Legacy billing-related database data can be retained; it no longer gates the canvas.

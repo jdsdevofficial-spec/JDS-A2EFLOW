@@ -14,6 +14,8 @@ import { ResetModal, ApiKeyModal, LibraryModal, Lightbox, QuickAdd, ShortcutsMod
 import { PriceModal } from "./components/PriceModal";
 import { UnsavedModal } from "./components/UnsavedModal";
 import { HappyWanShowcase } from "./components/HappyWanShowcase";
+import { TutorialModal } from "./components/TutorialModal";
+import { detectNewAccount, SEEN_KEY } from "./lib/onboarding";
 import { StoryboardModal, AuditModal, RouteOptimizerModal } from "./components/StudioModals";
 
 // Lazy-load the Three.js 3D Director Desk so WebGL stays out of the initial canvas bundle.
@@ -104,7 +106,7 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
       const el = e.target as HTMLElement;
       if (el && /input|textarea|select/i.test(el.tagName)) return;
       if (el?.isContentEditable) return;
-      if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey && !useStore.getState().modal) {
         e.preventDefault();
         useStore.getState().set({ modal: "shortcuts" });
       }
@@ -114,10 +116,21 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
   }, []);
 
   useEffect(() => {
-    if (!localStorage.getItem("a2e-flow:seen")) {
-      localStorage.setItem("a2e-flow:seen", "1");
-      if (!useStore.getState().apiKeySet) setTimeout(() => useStore.getState().set({ modal: "key" }), 500);
-    }
+    const firstVisit = !localStorage.getItem(SEEN_KEY);
+    // The first-visit mark is a timestamp now (old builds wrote "1"); either value still
+    // reads as "seen" for the HappyWan showcase below.
+    if (firstVisit) localStorage.setItem(SEEN_KEY, String(Date.now()));
+    // New browsers (first visit, or a refresh mid-tour) meet the guided canvas tour first.
+    // Returning browsers — including everyone from builds that predate the tour — are
+    // simply established.
+    const newAccount = detectNewAccount();
+    useStore.setState({ newAccount });
+    if (!newAccount) return;
+    const t = setTimeout(() => {
+      const S = useStore.getState();
+      if (!S.modal && S.newAccount) S.set({ modal: "tutorial" });
+    }, 350);
+    return () => clearTimeout(t);
   }, []);
 
   // "New model just dropped" — the HappyWan showcase opens once per browser, only for
@@ -154,6 +167,7 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
       {modal === "shortcuts" && <ShortcutsModal />}
       {modal === "unsaved" && <UnsavedModal />}
       {modal === "happywan" && <HappyWanShowcase />}
+      {modal === "tutorial" && <TutorialModal />}
       {modal === "reset" && <ResetModal />}
       {modal === "plan" && <WorkflowPlanModal />}
       {modal === "runs" && <WorkflowRunsModal />}

@@ -3,7 +3,7 @@ import { quoteNode, totalQuote } from "../src/lib/quote";
 import { useStore } from "../src/lib/store";
 import * as api from "../src/lib/api";
 import { featurePricing } from "../src/lib/api";
-import { fresh, model, withPrompt } from "./helpers";
+import { fresh, makeNode, model, withPrompt } from "./helpers";
 
 const q = (id: string) => useStore.getState().runtime[id]?.quote;
 
@@ -17,6 +17,14 @@ beforeEach(async () => {
         text2image_a2e_1k: { usd: 0.1, unit: "per_use" },
         text2image_a2e_v3_2k: { usd: 0.25, unit: "per_use" },
         kling40_flash_video_720p_per_second: { usd: 0.5, unit: "per_second" },
+        kling45_video_480p_per_second: { usd: 0.35, unit: "per_second" },
+        kling45_video_1080p_per_second: { usd: 1.25, unit: "per_second" },
+        nano_banana_3_1k: { usd: 0.1, unit: "per_use" },
+        nano_banana_3_4k: { usd: 0.25, unit: "per_use" },
+        actor_swap_per_second_factor: { usd: 0.06, unit: "per_second" },
+        actor_swap_v2_per_second_factor: { usd: 0.1, unit: "per_second" },
+        head_swap: { usd: 0.1, unit: "per_use" },
+        head_swap_video_per_second_factor: { usd: 0.06, unit: "per_second" },
         image2video_base: { usd: 0.02, unit: "per_second" },
         image2video_v2_base: { usd: 0.03, unit: "per_second" },
         wan27_image2video_720p_per_sec: { usd: 0.08, unit: "per_second" },
@@ -64,6 +72,35 @@ describe("USD catalog estimates", () => {
     expect(useStore.getState().runtime[n.id]?.quoteBasis).toContain("$0.50 / second × 5 seconds");
   });
 
+  it("prices Kling 4.5 Preview by the selected 480p/1080p rate", async () => {
+    const draft = withPrompt(model("kling-4.5", { mode: "text-to-video", resolution: "480p", duration: 10 }));
+    await quoteNode(draft.id, { silent: true });
+    expect(q(draft.id)).toBeCloseTo(3.5);
+    expect(useStore.getState().runtime[draft.id]?.quoteBasis).toContain("$0.35 / second × 10 seconds");
+
+    const final = withPrompt(model("kling-4.5", { mode: "text-to-video", resolution: "1080p", duration: 4 }));
+    await quoteNode(final.id, { silent: true });
+    expect(q(final.id)).toBeCloseTo(5);
+    expect(useStore.getState().runtime[final.id]?.quoteBasis).toContain("$1.25 / second × 4 seconds");
+  });
+
+  it("prices a photo Head Swap from the per-use catalog row", async () => {
+    // jsdom cannot probe media metadata, so the target fails the video probe and stays on the
+    // per-use key — exactly what a photo target should cost.
+    const n = model("headSwap", {});
+    const img = makeNode("media", { x: -400, y: 200 }, { media: "image" });
+    img.data.items = [{ id: "head", url: "https://example.test/head.jpg", name: "head.jpg", kind: "image" }];
+    useStore.getState().addNode(img);
+    const tgt = makeNode("media", { x: -400, y: 300 }, { media: "image" });
+    tgt.data.items = [{ id: "body", url: "https://example.test/body.jpg", name: "body.jpg", kind: "image" }];
+    useStore.getState().addNode(tgt);
+    useStore.getState().connect({ source: img.id, target: n.id, targetHandle: "image", sourceHandle: null } as any);
+    useStore.getState().connect({ source: tgt.id, target: n.id, targetHandle: "target", sourceHandle: null } as any);
+    await quoteNode(n.id, { silent: true });
+    expect(q(n.id)).toBeCloseTo(0.1);
+    expect(useStore.getState().runtime[n.id]?.quoteBasis).toContain("$0.10 / use × 1 use");
+  });
+
   it("does not require an API token to read the public USD catalog", async () => {
     useStore.getState().set({ apiKeySet: false });
     const n = withPrompt(model("a2e-image", { model_type: "a2e-v3", resolution: "2K" }));
@@ -73,10 +110,25 @@ describe("USD catalog estimates", () => {
   });
 
   it("shows no estimate rather than falling back to a credit amount when unmatched", async () => {
-    const n = withPrompt(model("grok-image", { resolution: "1K" }));
+    // Google Search grounding is a separate catalog charge with no composite row, so the base
+    // rate must not be borrowed (Grok Imagine Image, by contrast, prices from its observed charge).
+    const n = withPrompt(model("nano-banana", { model: "nano-banana-2", image_size: "2K", google_search: true }));
     await quoteNode(n.id, { silent: true });
     expect(q(n.id)).toBeNull();
     expect(useStore.getState().runtime[n.id]?.quoteError).toMatch(/USD catalog price/i);
+  });
+
+  it("prices Nano Banana layer decomposition per requested layer", async () => {
+    // Mirrors the live run in the app: 3 layers at 1K charged $0.30 = 3 × nano_banana_3_1k.
+    const live = withPrompt(model("nano-banana", { model: "nano-banana-3-layer-decomposition", image_size: "1K", num_layers: "3" }));
+    await quoteNode(live.id, { silent: true });
+    expect(q(live.id)).toBeCloseTo(0.3);
+    expect(useStore.getState().runtime[live.id]?.quoteBasis).toContain("$0.10 / use × 3 uses");
+
+    const bigger = withPrompt(model("nano-banana", { model: "nano-banana-3-layer-decomposition", image_size: "4K", num_layers: "5" }));
+    await quoteNode(bigger.id, { silent: true });
+    expect(q(bigger.id)).toBeCloseTo(1.25);
+    expect(useStore.getState().runtime[bigger.id]?.quoteBasis).toContain("billed per requested layer");
   });
 
   it("adds only matched USD estimates in the workflow total", async () => {

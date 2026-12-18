@@ -9,7 +9,7 @@ Configure Supabase only when the deployment should offer sign-in and account clo
 1. Create a Supabase project.
 2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (or the legacy anon-key name) in the deployment environment.
 3. Run `supabase/schema.sql` in the Supabase SQL editor. The `workflows` table is required for signed-in canvas autosave and account-backed Library saves; without it, canvases stay in the current browser only.
-4. Enable at least one auth provider (Google OAuth and/or email) and allow `{origin}/auth/callback` as a redirect URL.
+4. Enable at least one auth provider (Google OAuth and/or email). Allow `{origin}/auth/callback` in Supabase → Authentication → URL Configuration → Redirect URLs. For Google, also register `https://<PROJECT-REF>.supabase.co/auth/v1/callback` under Google Cloud Console → Credentials → **Authorized redirect URIs** (app origins go under Authorized JavaScript origins, and the Client ID must match the one in Supabase → Authentication → Providers → Google) — otherwise Google sign-in fails with `redirect_uri_mismatch`.
 5. Restart/redeploy. With Supabase configured, verify signed-out visitors are redirected from `/dashboard` to `/login`; without it, verify `/dashboard` opens in local mode. The public `/demo` should load either way.
 
 Do not configure `ADMIN_SECRET` for canvas access. Legacy access-code and referral tables/routes are not part of current product access; existing data can be retained or removed independently after review.

@@ -420,7 +420,7 @@ function applyPose(
 // Shared prop materials (built once; safe to reuse across prop rebuilds).
 const PROP_WHEEL_MAT = new THREE.MeshStandardMaterial({ color: "#111827", roughness: 0.85 });
 const PROP_TRUNK_MAT = new THREE.MeshStandardMaterial({ color: "#78350f", roughness: 0.9 });
-const PROP_GLASS_MAT = new THREE.MeshStandardMaterial({ color: "#bae6fd", roughness: 0.15, metalness: 0.5, emissive: "#0ea5e9", emissiveIntensity: 0.18 });
+const PROP_GLASS_MAT = new THREE.MeshStandardMaterial({ color: "#bae6fd", roughness: 0.15, metalness: 0.5, emissive: "#0ea5e9", emissiveIntensity: 0.18, transparent: true, opacity: 0.55 });
 const PROP_WINDOW_LIT_MAT = new THREE.MeshStandardMaterial({ color: "#fde68a", emissive: "#f59e0b", emissiveIntensity: 0.7, roughness: 0.4 });
 const PROP_WINDOW_DARK_MAT = new THREE.MeshStandardMaterial({ color: "#1e293b", roughness: 0.3 });
 const PROP_CABLE_MAT = new THREE.MeshStandardMaterial({ color: "#334155", roughness: 0.5, metalness: 0.6 });
@@ -617,12 +617,28 @@ function buildPropMesh(prop: PrevizProp): THREE.Group {
     const body = new THREE.Mesh(new THREE.BoxGeometry(1, 0.28, 0.44), bodyMat);
     body.position.y = -0.16;
     g.add(body);
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.42), bodyMat);
-    cabin.position.set(-0.04, 0.07, 0);
-    g.add(cabin);
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.14, 0.44), PROP_GLASS_MAT);
-    glass.position.set(-0.04, 0.08, 0);
-    g.add(glass);
+    // Hollow cabin — roof, corner pillars and translucent window panes so a
+    // seated figure placed inside reads through the glass.
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.045, 0.42), bodyMat);
+    roof.position.set(-0.04, 0.15, 0);
+    g.add(roof);
+    for (const px of [-0.27, 0.19]) {
+      for (const pz of [-0.19, 0.19]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.148, 0.04), bodyMat);
+        pillar.position.set(px, 0.054, pz);
+        g.add(pillar);
+      }
+    }
+    for (const pz of [-0.19, 0.19]) {
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.41, 0.13, 0.015), PROP_GLASS_MAT);
+      pane.position.set(-0.04, 0.06, pz);
+      g.add(pane);
+    }
+    for (const px of [-0.27, 0.19]) {
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.13, 0.34), PROP_GLASS_MAT);
+      pane.position.set(px, 0.06, 0);
+      g.add(pane);
+    }
     for (const x of [0.3, -0.3]) {
       for (const z of [0.24, -0.24]) {
         const w = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.09, 14), PROP_WHEEL_MAT);
@@ -1533,7 +1549,9 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
       eng.shotCam.fov = focalLengthToFov(cam.focalMm, cam.aspect);
       eng.shotCam.position.set(...cam.position);
       eng.shotCam.lookAt(new THREE.Vector3(...cam.target));
-      const rollRad = THREE.MathUtils.degToRad(clampRoll(cam.rollDeg));
+      // Wrap full-turn rolls (barrel end at 348° ≡ -12°) into ±180° before the safety clamp.
+      const wrappedRoll = ((((cam.rollDeg ?? 0) % 360) + 540) % 360) - 180;
+      const rollRad = THREE.MathUtils.degToRad(clampRoll(wrappedRoll));
       if (rollRad !== 0) eng.shotCam.rotateZ(rollRad);
       eng.shotCam.updateProjectionMatrix();
       eng.renderer.render(eng.scene, eng.shotCam);
@@ -1582,7 +1600,8 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
           eng.shotCam.fov = focalLengthToFov(pose.focalMm, cam.aspect);
           eng.shotCam.position.set(...pose.position);
           eng.shotCam.lookAt(new THREE.Vector3(...pose.target));
-          const rollDeg = cam.movePath === "barrelRoll" ? (pose.rollDeg ?? 0) : clampRoll(pose.rollDeg);
+          // Authored pose rolls carry the panel's Dutch base through template swings — never re-clamp.
+          const rollDeg = pose.rollDeg ?? 0;
           const rollRad = THREE.MathUtils.degToRad(rollDeg);
           if (rollRad !== 0) eng.shotCam.rotateZ(rollRad);
           eng.shotCam.updateProjectionMatrix();
@@ -1662,7 +1681,8 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
           eng.shotCam.fov = focalLengthToFov(pose.focalMm, cam.aspect);
           eng.shotCam.position.set(...pose.position);
           eng.shotCam.lookAt(new THREE.Vector3(...pose.target));
-          const rollDeg = cam.movePath === "barrelRoll" ? (pose.rollDeg ?? 0) : clampRoll(pose.rollDeg);
+          // Authored pose rolls carry the panel's Dutch base through template swings — never re-clamp.
+          const rollDeg = pose.rollDeg ?? 0;
           const rollRad = THREE.MathUtils.degToRad(rollDeg);
           if (rollRad !== 0) eng.shotCam.rotateZ(rollRad);
           eng.shotCam.updateProjectionMatrix();

@@ -225,14 +225,25 @@ export function resolveInputs(node: FlowNode, def: ModelDef, preview: boolean): 
   return { inputs, prompt, textContributions, typeMap, trimmed, params };
 }
 
-export function parseExtra(raw: unknown): { ok: boolean; value: Record<string, any> } {
+export function parseExtra(raw: unknown): { ok: boolean; value: Record<string, any>; dropped: string[] } {
   const s = String(raw ?? "").trim();
-  if (!s) return { ok: true, value: {} };
+  if (!s) return { ok: true, value: {}, dropped: [] };
   try {
     const v = JSON.parse(s);
-    return v && typeof v === "object" && !Array.isArray(v) ? { ok: true, value: v } : { ok: false, value: {} };
+    if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, value: {}, dropped: [] };
+    // No documented wire field has whitespace in its name. Legacy exports stored UI labels as
+    // keys ("generation mode", "image url", "video time"), and the imported node carrying them
+    // was rejected by the gateway with a bare "Validation Failed" — drop them so such a node
+    // still runs, and report them so the run log says what was removed.
+    const value: Record<string, any> = {};
+    const dropped: string[] = [];
+    for (const [k, val] of Object.entries(v)) {
+      if (/\s/.test(k)) dropped.push(k);
+      else value[k] = val;
+    }
+    return { ok: true, value, dropped };
   } catch {
-    return { ok: false, value: {} };
+    return { ok: false, value: {}, dropped: [] };
   }
 }
 
@@ -277,7 +288,7 @@ function numericBody(value: any, key?: string, keepDurationString = false): any 
   return value;
 }
 
-export async function buildRequest(id: string, preview: boolean): Promise<{ def: ModelDef; body: any; error?: string; note?: string; over: Over[]; textContributions: TextContribution[] }> {
+export async function buildRequest(id: string, preview: boolean, opts?: { noExtra?: boolean }): Promise<{ def: ModelDef; body: any; error?: string; note?: string; over: Over[]; textContributions: TextContribution[]; extraKeys: string[] }> {
   const node = st().nodes.find((n) => n.id === id);
   const def = getDef(node?.data.modelId);
   if (!node || !def) throw new Error("Unknown node");
@@ -338,7 +349,7 @@ export async function buildRequest(id: string, preview: boolean): Promise<{ def:
   for (const a of directed.applied) notes.push(`${a.field} ${a.value} — from “${a.phrase}”`);
   for (const i of directed.ignored) notes.push(`${i.value} not applied — ${i.reason}`);
   let note = notes.length ? notes.join(" · ") : undefined;
-  const extra = parseExtra(node.data.extra);
+  const extra = parseExtra(opts?.noExtra ? "" : node.data.extra);
   if (!extra.ok) error ??= "Extra JSON override is invalid.";
   const ctx: BuildCtx = {
     prompt, title, preview,
@@ -354,6 +365,11 @@ export async function buildRequest(id: string, preview: boolean): Promise<{ def:
     undefined,
     STRING_DURATION_MODELS.has(def.id),
   ), def.group);
+  // What the override actually put on the wire — named in the run log so a rejection is
+  // diagnosable from the log alone, and handed back so the engine can retry without it.
+  const extraKeys = Object.keys(body ?? {}).filter((k) => Object.prototype.hasOwnProperty.call(extra.value, k));
+  if (extraKeys.length) notes.push(`Extra JSON override sent: ${extraKeys.join(", ")}`);
+  if (extra.dropped.length) notes.push(`Extra JSON override dropped (not a field name): ${extra.dropped.join(", ")}`);
   // Enforce Wan 3.0 / Wan 3.0 Prime reference-video duration rules from the live OpenAPI schema
   // using probed media durations (preview mode substitutes a synthetic 5s duration).
   if (!preview && !error && def.endpoint === "/v1/userWan30/start") {
@@ -395,5 +411,5 @@ export async function buildRequest(id: string, preview: boolean): Promise<{ def:
   // Rebuilt after the length notes: the first join happened before they existed, which would have
   // dropped them from a body that built fine.
   note = notes.length ? notes.join(" · ") : undefined;
-  return { def, body, error, note, over, textContributions };
+  return { def, body, error, note, over, textContributions, extraKeys };
 }

@@ -14,6 +14,7 @@ import {
   EyeOff,
   FileImage,
   Film,
+  Fingerprint,
   Grid3x3,
   Image as ImageIcon,
   Layers,
@@ -25,6 +26,7 @@ import {
   Move,
   Orbit,
   Play,
+  Package,
   Plus,
   Redo2,
   RotateCcw,
@@ -70,6 +72,9 @@ import {
   isLightShape,
   previzId,
   sampleCameraMovePose,
+  setCameraFocalMm,
+  setCameraRollDeg,
+  soulBrief,
   type ActorSpecies,
   type CameraMoveCategory,
   type LightPreset,
@@ -83,13 +88,23 @@ import {
   type Vec3,
 } from "../lib/previz";
 import { PrevizViewport, type GizmoMode, type PrevizViewportHandle, type SelectKind, type ViewAxis } from "./PrevizViewport";
-import { useStore } from "../lib/store";
+import { previzSendTargets, useStore } from "../lib/store";
 import { cx } from "./ui";
 
-type RailTab = "scene" | "actors" | "cams" | "moves" | "props" | "light" | "snaps";
+type RailTab = "scene" | "actors" | "soul" | "cams" | "moves" | "props" | "light" | "snaps";
 
 const COLORS = ["#38bdf8", "#fb7185", "#f59e0b", "#34d399", "#a78bfa", "#f97316", "#475569", "#94a3b8"];
 
+
+/** FileReader → data URL, for packaging a recorded WebM blob into a canvas media node. */
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result));
+    fr.onerror = () => reject(fr.error);
+    fr.readAsDataURL(blob);
+  });
+}
 
 function VecInput({ label, value, onChange, step = 0.1 }: { label: string; value: Vec3; onChange: (v: Vec3) => void; step?: number }) {
   return (
@@ -120,6 +135,13 @@ function VecInput({ label, value, onChange, step = 0.1 }: { label: string; value
 export function PrevizModal() {
   const S = useStore.getState;
   const savedScene = useStore((s) => s.previzScene);
+  const canvasNodes = useStore((s) => s.nodes);
+  const canvasEdges = useStore((s) => s.edges);
+  // Where "Capture → Node" sends the frame: model nodes with a free picture input, kept in sync
+  // with the canvas so a seat that fills up drops its node out of the list immediately.
+  const sendTargets = previzSendTargets(canvasNodes, canvasEdges);
+  const [sendTargetId, setSendTargetId] = useState("");
+  const sendTarget = sendTargets.find((n) => n.id === sendTargetId) ?? sendTargets[0] ?? null;
   const vpRef = useRef<PrevizViewportHandle>(null);
 
   const [scene, setSceneState] = useState<PrevizScene>(() => savedScene ?? createStarterScene("orbital"));
@@ -140,6 +162,7 @@ export function PrevizModal() {
   const [snapEnabled, setSnapEnabled] = useState(false);
   const [prompt, setPrompt] = useState("Three people meet at the airlock. Push in from a wide shot.");
   const [recording, setRecording] = useState<string | null>(null);
+  const [packaging, setPackaging] = useState<string | null>(null);
   const [exportingSheet, setExportingSheet] = useState(false);
   const [moveCategory, setMoveCategory] = useState<CameraMoveCategory>("all");
   const [previewing, setPreviewing] = useState(false);
@@ -187,6 +210,13 @@ export function PrevizModal() {
   const actors = scene.actors.filter((a) => !q || a.label.toLowerCase().includes(q));
   const props = scene.props.filter((p) => !q || p.label.toLowerCase().includes(q));
   const cams = scene.cameras.filter((c) => !q || c.label.toLowerCase().includes(q));
+  // Canvas Character profiles ("souls") — shown in their own rail tab and resolved live
+  // into shot prompts for any actor linked to them.
+  const soulNodes = useMemo(() => canvasNodes.filter((n) => n.type === "character"), [canvasNodes]);
+  const soulTexts = useMemo(
+    () => Object.fromEntries(soulNodes.map((n) => [n.id, String(n.data.description ?? "")])),
+    [soulNodes],
+  );
   const filteredMoves = useMemo(
     () =>
       CAMERA_MOVE_TEMPLATES.filter((m) => {
@@ -204,7 +234,7 @@ export function PrevizModal() {
     const tpl = CAMERA_MOVE_TEMPLATES.find((m) => m.id === templateId);
     commit((s) => ({
       ...s,
-      cameras: s.cameras.map((c) => (c.id === targetCam.id ? applyCameraMoveTemplate(c, templateId, s) : c)),
+      cameras: s.cameras.map((c) => (c.id === targetCam.id ? applyCameraMoveTemplate(c, templateId) : c)),
     }));
     selectItem("camera", targetCam.id);
     if (tpl) S().toast(`Applied ${tpl.code} · ${tpl.label} to ${targetCam.label}`, "ok");
@@ -251,6 +281,27 @@ export function PrevizModal() {
       scale: [1, 1, 1],
       pose: meta.poses[0],
       visible: true,
+    };
+    commit((s) => ({ ...s, actors: [...s.actors, act] }));
+    selectItem("actor", act.id);
+  };
+
+  /** Stage a canvas Character profile as a previz actor carrying its soul link. */
+  const addSoulActor = (profile: { id: string; data: { title?: unknown; description?: unknown } }) => {
+    if (scene.actors.some((a) => a.soulId === profile.id)) return;
+    const idx = scene.actors.length + 1;
+    const title = String(profile.data.title ?? "").trim();
+    const act: PrevizActor = {
+      id: previzId("act"),
+      label: title || "Character",
+      species: "human",
+      color: COLORS[(idx - 1) % 6],
+      position: [((idx % 3) - 1) * 1.3, 0, 0.4],
+      rotationY: 0,
+      scale: [1, 1, 1],
+      pose: SPECIES_META.human.poses[0],
+      visible: true,
+      soulId: profile.id,
     };
     commit((s) => ({ ...s, actors: [...s.actors, act] }));
     selectItem("actor", act.id);
@@ -394,8 +445,22 @@ export function PrevizModal() {
     if (!activeCam || !vpRef.current) return;
     const url = vpRef.current.captureCamera(activeCam, { longSide: 960 });
     if (!url) return;
-    const desc = describeCameraShot(scene, activeCam);
+    const desc = describeCameraShot(scene, activeCam, soulTexts);
     S().capturePrevizToCanvas(url, activeCam.label, desc);
+    commit((s) => ({
+      ...s,
+      snaps: [{ id: previzId("snap"), label: activeCam.label, cameraId: activeCam.id, dataUrl: url, prompt: desc, createdAt: Date.now() }, ...s.snaps.slice(0, 19)],
+    }));
+  };
+
+  /** Capture this camera and land it straight on the chosen node — frame + blocking prompt, wired. */
+  const handleCaptureToNode = () => {
+    if (!activeCam || !vpRef.current || !sendTarget) return;
+    const url = vpRef.current.captureCamera(activeCam, { longSide: 960 });
+    if (!url) return;
+    const desc = describeCameraShot(scene, activeCam, soulTexts);
+    const mediaId = S().sendPrevizCaptureToNode({ dataUrl: url, label: activeCam.label, prompt: desc, targetId: sendTarget.id });
+    if (!mediaId) return;
     commit((s) => ({
       ...s,
       snaps: [{ id: previzId("snap"), label: activeCam.label, cameraId: activeCam.id, dataUrl: url, prompt: desc, createdAt: Date.now() }, ...s.snaps.slice(0, 19)],
@@ -406,7 +471,7 @@ export function PrevizModal() {
     if (!activeCam || !vpRef.current) return;
     const url = vpRef.current.captureCamera(activeCam, { longSide: 720 });
     if (!url) return;
-    const desc = describeCameraShot(scene, activeCam);
+    const desc = describeCameraShot(scene, activeCam, soulTexts);
     commit((s) => ({
       ...s,
       snaps: [{ id: previzId("snap"), label: `${activeCam.label} snap`, cameraId: activeCam.id, dataUrl: url, prompt: desc, createdAt: Date.now() }, ...s.snaps.slice(0, 19)],
@@ -419,7 +484,7 @@ export function PrevizModal() {
     const shots = scene.cameras
       .map((cam) => {
         const dataUrl = vpRef.current!.captureCamera(cam, { longSide: 800 });
-        return dataUrl ? { label: cam.label, dataUrl, prompt: describeCameraShot(scene, cam) } : null;
+        return dataUrl ? { label: cam.label, dataUrl, prompt: describeCameraShot(scene, cam, soulTexts) } : null;
       })
       .filter((x): x is { label: string; dataUrl: string; prompt: string } => !!x);
     if (!shots.length) return;
@@ -447,13 +512,69 @@ export function PrevizModal() {
         a.download = `${cam.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-previz.webm`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(webmUrl), 5000);
-        S().createPrevizABWorkflow(startUrl, endUrl, cam.label, `${describeCameraShot(scene, withPoses)} Move: ${describeCameraMove(withPoses)}.`);
-        S().toast("Exported clean A→B WebM (no other cameras) & wired First/Last-Frame flow", "ok");
+        // describeCameraShot already embeds "Camera move: …" when poses exist — appending the
+        // move again sent the same instruction twice and ate prompt budget.
+        S().createPrevizABWorkflow(startUrl, endUrl, cam.label, describeCameraShot(scene, withPoses, soulTexts));
+        // Persist the WebM itself on the canvas as a video reference node.
+        const webmdata = await new Promise<string>((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result));
+          fr.onerror = () => reject(fr.error);
+          fr.readAsDataURL(blob);
+        });
+        S().createPrevizVideoReference(webmdata, cam.label);
+        S().toast("Exported clean A→B WebM & wired First/Last-Frame flow + Video Reference node", "ok");
       }
     } catch (e: any) {
       S().toast(e?.message ?? "Record A→B failed", "err");
     } finally {
       setRecording(null);
+    }
+  };
+
+  /**
+   * Reference package (frames and reference assets are mode-exclusive on every gateway model):
+   * record the camera move as a WebM, gather the shot's character photos (linked souls first,
+   * else every canvas profile), and wire prompt + refs + move into one A2E Reference-mode node.
+   */
+  const handleRefPackage = async () => {
+    const cam = selCam ?? activeCam;
+    if (!cam || !vpRef.current) return;
+    const poseA = cam.poseA ?? { position: cam.position, target: cam.target, focalMm: cam.focalMm, rollDeg: clampRoll(cam.rollDeg) };
+    const poseB = cam.poseB ?? { position: [cam.position[0] * 0.6, cam.position[1] + 0.15, cam.position[2] - 1.5], target: cam.target, focalMm: Math.min(FOCAL_MAX, cam.focalMm + 7), rollDeg: clampRoll(cam.rollDeg) };
+    const withPoses = { ...cam, poseA, poseB };
+    setPackaging("Recording move…");
+    try {
+      const blob = await vpRef.current.recordABWebm(withPoses, withPoses.moveDurationSec ?? 2.4, (pct) => setPackaging(`Recording WebM ${pct}%…`));
+      setPackaging("Packaging refs…");
+      const webmUrl = await blobToDataUrl(blob);
+      // The shot's cast: actors linked to a soul; fall back to every canvas Character profile.
+      const linked = new Set(scene.actors.flatMap((a) => (a.soulId ? [a.soulId] : [])));
+      const cast = soulNodes.filter((n) => linked.has(n.id));
+      const source = cast.length ? cast : soulNodes;
+      const refs = source
+        .map((n) => {
+          const items: { url?: string; preview?: string }[] = Array.isArray(n.data.items) ? n.data.items : [];
+          const img = items.find((it) => it.url || it.preview);
+          const url = img?.url || img?.preview;
+          const title = String(n.data.title ?? "").trim() || "character";
+          return url ? { url, name: `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-ref.png` } : null;
+        })
+        .filter((x): x is { url: string; name: string } => !!x)
+        .slice(0, 9);
+      // describeCameraShot already embeds the move (see handleRecordAB) — no second copy.
+      const prompt = describeCameraShot(scene, withPoses, soulTexts);
+      S().createPrevizReferencePackage({ label: cam.label, prompt, webmUrl, refs });
+      S().toast(
+        refs.length
+          ? `Reference package: ${refs.length} character ref${refs.length === 1 ? "" : "s"} + move WebM + shot prompt → A2E Reference node`
+          : "Reference package created — add photos to a Character profile to include identity refs",
+        "ok",
+      );
+    } catch (e: any) {
+      S().toast(e?.message ?? "Ref Package failed", "err");
+    } finally {
+      setPackaging(null);
     }
   };
 
@@ -463,7 +584,7 @@ export function PrevizModal() {
     commit(() => next);
     setActiveCamId(next.cameras[0]?.id ?? "");
     selectItem("camera", next.cameras[0]?.id ?? "");
-    S().toast("Built 3D blockout from prompt ($0 local)", "ok");
+    S().toast("Generated scene setting from prompt ($0 local)", "ok");
   };
 
   useEffect(() => {
@@ -485,6 +606,7 @@ export function PrevizModal() {
   const railTabs: [RailTab, typeof Layers, string][] = [
     ["scene", Layers, "Scene"],
     ["actors", Users, "Actors"],
+    ["soul", Fingerprint, "Souls"],
     ["cams", Camera, "Cams"],
     ["moves", Orbit, "Moves"],
     ["props", Box, "Props"],
@@ -549,8 +671,38 @@ export function PrevizModal() {
           <button type="button" onClick={handleSyncAllCams} className="flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel2 px-2.5 text-[11px] font-medium hover:border-accent/50" title="Render every camera angle to a canvas frame grid">
             <Layers size={12} /> Sync All Cams
           </button>
-          <button type="button" onClick={() => void handleRecordAB()} disabled={!!recording} className="flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel2 px-2.5 text-[11px] font-medium hover:border-accent/50 disabled:opacity-50" title="Record A→B WebM animatic and create a wired First/Last-Frame workflow">
+          <button type="button" onClick={() => void handleRecordAB()} disabled={!!recording || !!packaging} className="flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel2 px-2.5 text-[11px] font-medium hover:border-accent/50 disabled:opacity-50" title="Record A→B WebM animatic and create a wired First/Last-Frame workflow">
             {recording ? <Loader2 size={12} className="animate-spin" /> : <Film size={12} />} {recording ?? "Record A→B"}
+          </button>
+          <button type="button" onClick={() => void handleRefPackage()} disabled={!!recording || !!packaging} className="flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel2 px-2.5 text-[11px] font-medium hover:border-accent/50 disabled:opacity-50" title="Record the camera move and wire character photos + move WebM + shot prompt into an A2E Reference-mode workflow (frames and reference assets can't share one request)">
+            {packaging ? <Loader2 size={12} className="animate-spin" /> : <Package size={12} />} {packaging ?? "Ref Package"}
+          </button>
+          <select
+            aria-label="Capture target node"
+            value={sendTarget?.id ?? ""}
+            onChange={(e) => setSendTargetId(e.target.value)}
+            disabled={!sendTargets.length}
+            title={sendTargets.length ? "Send the captured frame straight into this node's picture input" : "No model node has a free picture input"}
+            className="h-7 max-w-[150px] rounded-lg border border-line bg-panel2 px-2 text-[11px] text-ink disabled:opacity-50"
+          >
+            {sendTargets.length ? (
+              sendTargets.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.data.title || n.data.label || "Model node"}
+                </option>
+              ))
+            ) : (
+              <option value="">No target node</option>
+            )}
+          </select>
+          <button
+            type="button"
+            onClick={handleCaptureToNode}
+            disabled={!sendTarget}
+            className="flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel2 px-2.5 text-[11px] font-medium hover:border-accent/50 disabled:opacity-50"
+            title="Capture this camera's frame and wire it — with the shot prompt — into the selected node, ready to generate"
+          >
+            <Camera size={12} /> Capture → Node
           </button>
           <button type="button" onClick={handleCapture} className="flex h-7 items-center gap-1.5 rounded-lg bg-white px-3 text-[11px] font-semibold text-black transition hover:bg-slate-200">
             <Camera size={12} /> Capture → Canvas
@@ -578,11 +730,11 @@ export function PrevizModal() {
         {/* Hierarchy Panel */}
         <aside className="flex w-52 shrink-0 flex-col border-r border-line bg-[#131520] p-2.5 xl:w-60 xl:p-3">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-semibold">{tab === "moves" ? "Camera Moves" : "Scene Hierarchy"}</span>
-            <span className="font-mono text-[10px] text-mute">{tab === "moves" ? filteredMoves.length : totalCount}</span>
+            <span className="text-xs font-semibold">{tab === "moves" ? "Camera Moves" : tab === "soul" ? "Character Souls" : "Scene Hierarchy"}</span>
+            <span className="font-mono text-[10px] text-mute">{tab === "moves" ? filteredMoves.length : tab === "soul" ? soulNodes.length : totalCount}</span>
           </div>
 
-          {tab !== "light" && tab !== "snaps" && (
+          {tab !== "light" && tab !== "snaps" && tab !== "soul" && (
             <div className="relative mb-3">
               <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-mute" />
               <input
@@ -595,6 +747,78 @@ export function PrevizModal() {
           )}
 
           <div className="flex-1 space-y-4 overflow-y-auto pr-0.5">
+            {tab === "soul" && (
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[10px] font-semibold text-mute">
+                  <span>Character Souls ({soulNodes.length})</span>
+                </div>
+                {!soulNodes.length && (
+                  <p className="rounded-lg border border-dashed border-line px-2.5 py-3 text-[10px] leading-relaxed text-mute">
+                    No Character profiles on the canvas yet. Add one from the sidebar — it appears here with its
+                    reference image and a brief description, ready to stage as an actor.
+                  </p>
+                )}
+                <div className="space-y-1">
+                  {soulNodes.map((n) => {
+                    const items: { url?: string; preview?: string }[] = Array.isArray(n.data.items) ? n.data.items : [];
+                    const withImage = items.filter((it) => it.url || it.preview);
+                    const thumb = withImage[0];
+                    const brief = soulBrief(String(n.data.description ?? ""));
+                    const linked = scene.actors.find((a) => a.soulId === n.id);
+                    const title = String(n.data.title ?? "").trim() || "Character profile";
+                    return (
+                      <div key={n.id} className="flex items-start gap-2 rounded-lg border border-line bg-field px-2 py-1.5">
+                        {thumb?.url || thumb?.preview ? (
+                          <img src={thumb.url || thumb.preview} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover" />
+                        ) : (
+                          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-pink-500/10 text-pink-400">
+                            <Fingerprint size={14} />
+                          </span>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate text-[11px] font-medium text-ink">{title}</span>
+                            {linked ? (
+                              <button
+                                type="button"
+                                onClick={() => selectItem("actor", linked.id)}
+                                className="shrink-0 rounded bg-panel2 px-1.5 py-0.5 text-[9px] text-ok hover:text-white"
+                                title="Select the staged actor in the scene"
+                              >
+                                ✓ {linked.label}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => addSoulActor(n)}
+                                className="shrink-0 rounded border border-line bg-panel2 px-1.5 py-0.5 text-[9px] text-mute hover:border-accent hover:text-white"
+                                title="Stage this soul as a previz actor"
+                              >
+                                + Actor
+                              </button>
+                            )}
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-mute">
+                            {brief || "No identity description yet."}
+                          </p>
+                          {withImage.length > 0 && (
+                            <div className="mt-0.5 text-[9px] text-mute/80">
+                              {withImage.length} reference image{withImage.length === 1 ? "" : "s"}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {soulNodes.length > 0 && (
+                  <p className="mt-2 text-[9.5px] leading-snug text-mute/80">
+                    A linked soul stages as an actor with the profile&apos;s name; its brief (≤200 characters) rides
+                    along in every exported shot prompt.
+                  </p>
+                )}
+              </div>
+            )}
             {showActors && (
               <div>
                 <div className="mb-1 flex items-center justify-between text-[10px] font-semibold text-mute">
@@ -627,6 +851,11 @@ export function PrevizModal() {
                     >
                       <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: a.color }} />
                       <span className="flex-1 truncate">{a.label}</span>
+                      {a.soulId && (
+                        <span title="Linked Character soul" className="shrink-0 text-pink-400">
+                          <Fingerprint size={10} />
+                        </span>
+                      )}
                       <button type="button" onClick={(e) => { e.stopPropagation(); commit((s) => ({ ...s, actors: s.actors.map((x) => (x.id === a.id ? { ...x, visible: !x.visible } : x)) })); }} className="hover:text-white">
                         {a.visible ? <Eye size={11} /> : <EyeOff size={11} className="opacity-50" />}
                       </button>
@@ -1002,18 +1231,18 @@ export function PrevizModal() {
             )}
           </div>
 
-          {/* Prompt-to-Blockout Bar */}
+          {/* Scene-Setting Generator Bar */}
           <div className="absolute bottom-3 left-1/2 flex w-[min(560px,92%)] -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-black/75 py-1 pl-3 pr-1 shadow-xl backdrop-blur">
             <Sparkles size={13} className="shrink-0 text-accent" />
             <input
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") handleBuildFromPrompt(); }}
-              placeholder="Describe scene & camera move (e.g. 'Three people meet at the airlock. Push in.')"
+              placeholder="Describe a scene setting & shot (e.g. 'Street full of cars', 'Forest clearing — push in')"
               className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/40"
             />
             <button type="button" onClick={handleBuildFromPrompt} className="shrink-0 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-black hover:bg-slate-200">
-              + Build
+              Generate
             </button>
           </div>
         </main>
@@ -1297,10 +1526,10 @@ export function PrevizModal() {
               </div>
               <div className="space-y-1.5">
                 <div className="flex justify-between text-[10px] text-mute"><span>Focal Length (mm)</span><span className="font-mono text-white">{selCam.focalMm}mm</span></div>
-                <input type="range" min={FOCAL_MIN} max={FOCAL_MAX} step={1} value={selCam.focalMm} onChange={(e) => commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? { ...c, focalMm: Number(e.target.value) } : c)) }))} className="a2e-range w-full" />
+                <input type="range" min={FOCAL_MIN} max={FOCAL_MAX} step={1} value={selCam.focalMm} onChange={(e) => commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? setCameraFocalMm(c, Number(e.target.value)) : c)) }))} className="a2e-range w-full" />
                 <div className="flex flex-wrap gap-1">
                   {LENS_PRESETS.map((mm) => (
-                    <button key={mm} type="button" onClick={() => commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? { ...c, focalMm: mm } : c)) }))} className={cx("rounded border px-1.5 py-0.5 font-mono text-[9px] transition", selCam.focalMm === mm ? "border-accent bg-accent text-white" : "border-line bg-field text-mute hover:text-ink")}>
+                    <button key={mm} type="button" onClick={() => commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? setCameraFocalMm(c, mm) : c)) }))} className={cx("rounded border px-1.5 py-0.5 font-mono text-[9px] transition", selCam.focalMm === mm ? "border-accent bg-accent text-white" : "border-line bg-field text-mute hover:text-ink")}>
                       {mm}
                     </button>
                   ))}
@@ -1312,11 +1541,11 @@ export function PrevizModal() {
                   <div className="flex items-center gap-1.5">
                     <span className="font-mono text-white">{clampRoll(selCam.rollDeg)}°</span>
                     {clampRoll(selCam.rollDeg) !== 0 && (
-                      <button type="button" onClick={() => commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? { ...c, rollDeg: 0 } : c)) }))} className="text-[9px] text-accent hover:underline">Reset</button>
+                      <button type="button" onClick={() => commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? setCameraRollDeg(c, 0) : c)) }))} className="text-[9px] text-accent hover:underline">Reset</button>
                     )}
                   </div>
                 </div>
-                <input type="range" min={ROLL_MIN} max={ROLL_MAX} step={1} value={clampRoll(selCam.rollDeg)} onChange={(e) => commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? { ...c, rollDeg: Number(e.target.value) } : c)) }))} className="a2e-range w-full" />
+                <input type="range" min={ROLL_MIN} max={ROLL_MAX} step={1} value={clampRoll(selCam.rollDeg)} onChange={(e) => commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? setCameraRollDeg(c, Number(e.target.value)) : c)) }))} className="a2e-range w-full" />
               </div>
               <VecInput label="Camera Position" value={selCam.position} onChange={(v) => commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? { ...c, position: v } : c)) }))} />
               <VecInput label="Look Target" value={selCam.target} onChange={(v) => commit((s) => ({ ...s, cameras: s.cameras.map((c) => (c.id === selCam.id ? { ...c, target: v } : c)) }))} />

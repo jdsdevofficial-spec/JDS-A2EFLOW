@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ExternalLink, History, Info, ListOrdered, Loader2, Save, Search, Trash2, X, XCircle } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ExternalLink, History, Info, ListOrdered, Loader2, Save, Search, Sparkles, Trash2, X, XCircle } from "lucide-react";
 import { KIND_COLORS, library, retryCloudSync, saveStatus, subworkflowLibrary, subscribeSaveStatus, useStore } from "../lib/store";
 import { resetSize, resetWorkflow } from "../lib/reset";
 import { acknowledgeApiHost, DEFAULT_BASE, testKey, isTrustedHost, parseHost } from "../lib/api";
@@ -670,6 +670,13 @@ export function ShortcutsModal() {
           Every estimate, cost and request preview is computed locally before anything is sent — press
           <Kbd>Ctrl</Kbd> + <Kbd>K</Kbd> to search the {MODELS.length} models available through Cheap.dev.
         </p>
+        <button
+          type="button"
+          onClick={() => useStore.getState().set({ modal: "tutorial" })}
+          className="mt-2 flex w-full items-center justify-center gap-2 rounded-md border border-line bg-field px-3 py-2 text-xs text-mute transition hover:text-ink"
+        >
+          <Sparkles size={13} /> Replay the welcome tour
+        </button>
       </div>
     </Modal>
   );

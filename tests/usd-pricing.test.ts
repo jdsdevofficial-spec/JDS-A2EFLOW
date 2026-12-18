@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateFromUsdCatalog, formatUsd, gatewayCoinsToUsd } from "../src/lib/usdPricing";
+import { estimateFromUsdCatalog, formatUsd, gatewayCoinsToUsd, usdEstimateBasis } from "../src/lib/usdPricing";
 
 describe("reported gateway charges", () => {
   it("converts legacy coin amounts to the observed USD charge without using them as estimates", () => {
@@ -35,6 +35,30 @@ describe("live USD catalog estimates", () => {
     expect(estimateFromUsdCatalog(prices, units, model, { model_type: "a2e-v2", resolution: "2K", max_images: 2 }))
       .toMatchObject({ key: "text2image_a2e_2k", unitUsd: 0.25, unitCount: 1, unit: "per_use", totalUsd: 0.25 });
     expect(estimateFromUsdCatalog(prices, units, model, { model_type: "a2e-v2", resolution: "", max_images: 1 })).toBeNull();
+  });
+
+  it("prices Actor Swap by version against the per-second factor rows", () => {
+    const prices = { actor_swap_per_second_factor: 0.06, actor_swap_v2_per_second_factor: 0.1 };
+    const units = { actor_swap_per_second_factor: "per_second", actor_swap_v2_per_second_factor: "per_second" };
+    const mdl = { id: "actorSwap", name: "Actor Swap", endpoint: "/v1/actorSwap/start" };
+    const measured = { inputVideoSecondsMeasured: true, inputVideoSeconds: 8 };
+    expect(estimateFromUsdCatalog(prices, units, mdl, { model_version: "v1" }, undefined, measured))
+      .toMatchObject({ key: "actor_swap_per_second_factor", unit: "per_second", unitCount: 8, totalUsd: 0.48 });
+    expect(estimateFromUsdCatalog(prices, units, mdl, { model_version: "v2" }, undefined, measured))
+      .toMatchObject({ key: "actor_swap_v2_per_second_factor", unit: "per_second", unitCount: 8, totalUsd: 0.8 });
+    // Without measured control-video metadata there are no seconds to multiply — no estimate.
+    expect(estimateFromUsdCatalog(prices, units, mdl, { model_version: "v1" })).toBeNull();
+  });
+
+  it("prices Head Swap per use on photos and per second on measured video targets", () => {
+    const prices = { head_swap: 0.1, head_swap_video_per_second_factor: 0.06 };
+    const units = { head_swap: "per_use", head_swap_video_per_second_factor: "per_second" };
+    const mdl = { id: "headSwap", name: "Head Swap", endpoint: "/v1/headSwap/start" };
+    expect(estimateFromUsdCatalog(prices, units, mdl, { image_url: "https://x/h.jpg", target_image_url: "https://x/b.jpg" }))
+      .toMatchObject({ key: "head_swap", unit: "per_use", unitCount: 1, totalUsd: 0.1 });
+    const measured = { inputVideoSecondsMeasured: true, inputVideoSeconds: 12.5 };
+    expect(estimateFromUsdCatalog(prices, units, mdl, { image_url: "https://x/h.jpg", target_image_url: "https://x/s.mp4" }, undefined, measured))
+      .toMatchObject({ key: "head_swap_video_per_second_factor", unit: "per_second", unitCount: 12.5, totalUsd: 0.75 });
   });
 
   it("multiplies per-second USD by requested duration and output count", () => {
@@ -506,14 +530,18 @@ describe("live USD catalog estimates", () => {
     })).toBeNull();
   });
 
-  it("does not borrow a standard Nano Banana price for layer decomposition", () => {
-    const result = estimateFromUsdCatalog(
-      { nano_banana_3_1k: 0.1 },
-      { nano_banana_3_1k: "per_use" },
-      { id: "nano-banana", name: "Nano Banana", endpoint: "/v1/userNanoBanana/start" },
-      { model: "nano-banana-3-layer-decomposition", image_size: "1K", num_layers: 4 },
-    );
-    expect(result).toBeNull();
+  it("prices Nano Banana layer decomposition as the per-image row × requested layers", () => {
+    // Live run evidence: 3 layers at 1K charged $0.30 = 3 × nano_banana_3_1k; the field hint
+    // documents that the requested layer count is what Cheap.dev bills.
+    const prices = { nano_banana_3_1k: 0.1, nano_banana_3_8k: 0.45 };
+    const units = { nano_banana_3_1k: "per_use", nano_banana_3_8k: "per_use" };
+    const mdl = { id: "nano-banana", name: "Nano Banana", endpoint: "/v1/userNanoBanana/start" };
+    expect(estimateFromUsdCatalog(prices, units, mdl, { model: "nano-banana-3-layer-decomposition", image_size: "1K", num_layers: 3 }))
+      .toMatchObject({ key: "nano_banana_3_1k", unit: "per_use", unitCount: 3, totalUsd: 0.3 });
+    expect(estimateFromUsdCatalog(prices, units, mdl, { model: "nano-banana-3-layer-decomposition", image_size: "8K", num_layers: 6 }))
+      .toMatchObject({ key: "nano_banana_3_8k", unitCount: 6, totalUsd: 2.7 });
+    // No layer count → no invented multiplier.
+    expect(estimateFromUsdCatalog(prices, units, mdl, { model: "nano-banana-3-layer-decomposition", image_size: "1K" })).toBeNull();
   });
 
   it("joins Nano Banana 3 to the exact resolution feature key", () => {
@@ -534,16 +562,6 @@ describe("live USD catalog estimates", () => {
       { video_url: "https://example.test/source.mp4", caption: "Rain" },
     );
     expect(result).toMatchObject({ key: "thinksound", unitUsd: 0.1, unit: "per_output", totalUsd: 0.1 });
-  });
-
-  it("does not borrow a standard Nano Banana price for layer decomposition", () => {
-    const result = estimateFromUsdCatalog(
-      { nano_banana_3_1k: 0.1 },
-      { nano_banana_3_1k: "per_use" },
-      { id: "nano-banana", name: "Nano Banana", endpoint: "/v1/userNanoBanana/start" },
-      { model: "nano-banana-3-layer-decomposition", image_size: "1K", num_layers: 4 },
-    );
-    expect(result).toBeNull();
   });
 
   it("does not guess when several catalog prices match equally well", () => {
@@ -691,5 +709,120 @@ describe("live USD catalog estimates", () => {
   it("formats currency without rounding away small USD prices", () => {
     expect(formatUsd(0.0045)).toBe("$0.0045");
     expect(formatUsd(1.2)).toBe("$1.20");
+  });
+
+  it("prices Qwen 3.0 Pro from a resolution tier or from the request's pixel size", () => {
+    const prices = {
+      qwen2_image: 0.02,
+      qwen2_image_pro: 0.04,
+      qwen3_image: 0.03,
+      qwen3_image_pro_1k: 0.05,
+      qwen3_image_pro_2k: 0.09,
+    };
+    const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_use"]));
+    const qwen = { id: "qwen-image", name: "Qwen Image", endpoint: "/v1/userQwen2Image/start" };
+
+    // Catalog estimates built from params carry `resolution`.
+    expect(estimateFromUsdCatalog(prices, units, qwen, { model: "qwen-image-3.0-pro", resolution: "1K" }))
+      .toMatchObject({ key: "qwen3_image_pro_1k", totalUsd: 0.05 });
+    expect(estimateFromUsdCatalog(prices, units, qwen, { model: "qwen-image-3.0-pro", resolution: "2K" }))
+      .toMatchObject({ key: "qwen3_image_pro_2k", totalUsd: 0.09 });
+    // The live request body carries the pixel size instead.
+    expect(estimateFromUsdCatalog(prices, units, qwen, { model: "qwen-image-3.0-pro", size: "2048*1152" }))
+      .toMatchObject({ key: "qwen3_image_pro_2k" });
+    expect(estimateFromUsdCatalog(prices, units, qwen, { model: "qwen-image-3.0-pro", size: "1328*880" }))
+      .toMatchObject({ key: "qwen3_image_pro_1k" });
+    // Flat rows ignore the tier, and an unknown size never matches a tier row.
+    expect(estimateFromUsdCatalog(prices, units, qwen, { model: "qwen-image-3.0", size: "2048*2048" }))
+      .toMatchObject({ key: "qwen3_image" });
+    expect(estimateFromUsdCatalog(prices, units, qwen, { model: "qwen-image-2.0-pro" }))
+      .toMatchObject({ key: "qwen2_image_pro" });
+    expect(estimateFromUsdCatalog(prices, units, qwen, { model: "qwen-image-3.0-pro", size: "9999*9999" })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, qwen, { model: "qwen-image-3.0-pro" })).toBeNull();
+  });
+
+  it("maps Seedream 4.5 / 5.0 to the published base row and keeps the Pro tiers exact", () => {
+    const prices = {
+      text2image_seedream: 0.05,
+      text2image_seedream_5_5_standard: 0.1,
+      text2image_seedream_5_5_2k: 0.18,
+      text2image_seedream_5_pro_1k: 0.06,
+      text2image_seedream_5_pro_2k: 0.11,
+    };
+    const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_use"]));
+    const seedream = { id: "seedream", name: "Seedream", endpoint: "/v1/userText2Image/start" };
+
+    expect(estimateFromUsdCatalog(prices, units, seedream, { model_type: "seedream", model_version: "4.5", resolution: "auto" }))
+      .toMatchObject({ key: "text2image_seedream", totalUsd: 0.05 });
+    expect(estimateFromUsdCatalog(prices, units, seedream, { model_type: "seedream", model_version: "5.0", resolution: "4K" }))
+      .toMatchObject({ key: "text2image_seedream" });
+    expect(estimateFromUsdCatalog(prices, units, seedream, { model_type: "seedream", model_version: "5.0-pro", resolution: "1K" }))
+      .toMatchObject({ key: "text2image_seedream_5_pro_1k", totalUsd: 0.06 });
+    expect(estimateFromUsdCatalog(prices, units, seedream, { model_type: "seedream", model_version: "5.0-pro", resolution: "2K" }))
+      .toMatchObject({ key: "text2image_seedream_5_pro_2k" });
+    expect(estimateFromUsdCatalog(prices, units, seedream, { model_type: "seedream", model_version: "5.5", resolution: "1.5K" }))
+      .toMatchObject({ key: "text2image_seedream_5_5_standard" });
+    // No published row exists outside those tiers, so they stay unpriced instead of borrowing one.
+    expect(estimateFromUsdCatalog(prices, units, seedream, { model_type: "seedream", model_version: "5.0-pro", resolution: "4K" })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, seedream, { model_type: "seedream", model_version: "5.5", resolution: "4K" })).toBeNull();
+  });
+
+  it("prices only the published GPT Economy and Flux rows", () => {
+    const prices = {
+      gpt_image_2_6_economy_1k: 0.15,
+      gpt_image_2_6_sunburst_1k: 0.2,
+      gpt_image_2_6_sunburst_2k: 0.4,
+      flux2_1k: 0.03,
+      flux2_2k: 0.04,
+    };
+    const units = Object.fromEntries(Object.keys(prices).map((k) => [k, "per_use"]));
+    const gpt = { id: "gpt-image", name: "GPT Image", endpoint: "/v1/userGptImage/start" };
+    const flux = { id: "flux", name: "Flux", endpoint: "/v1/userFlux2/start" };
+
+    expect(estimateFromUsdCatalog(prices, units, gpt, { model: "gpt-image-2.6-economy", resolution: "1K" }))
+      .toMatchObject({ key: "gpt_image_2_6_economy_1k", totalUsd: 0.15 });
+    expect(estimateFromUsdCatalog(prices, units, gpt, { model: "gpt-image-2.6-sunburst", resolution: "2K" }))
+      .toMatchObject({ key: "gpt_image_2_6_sunburst_2k" });
+    // Economy has no 2K / 4K row in the catalog, and Klein has no row at all.
+    expect(estimateFromUsdCatalog(prices, units, gpt, { model: "gpt-image-2.6-economy", resolution: "2K" })).toBeNull();
+    expect(estimateFromUsdCatalog(prices, units, flux, { model: "flux-2-pro", resolution: "1K" }))
+      .toMatchObject({ key: "flux2_1k", totalUsd: 0.03 });
+    expect(estimateFromUsdCatalog(prices, units, flux, { model: "flux-2-pro", resolution: "2K" }))
+      .toMatchObject({ key: "flux2_2k" });
+    expect(estimateFromUsdCatalog(prices, units, flux, { model: "flux-2-pro", resolution: "4K" })).toBeNull();
+    // Flux 3 Klein has no published row — it prices through the observed-charge table below,
+    // not through flux2_* keys.
+    expect(estimateFromUsdCatalog(prices, units, flux, { model: "flux-3-klein", resolution: "1K" }))
+      .toMatchObject({ key: "flux3_klein_1k", totalUsd: 0.06, source: "observed" });
+  });
+
+  it("prices Grok Imagine Image and Flux 3 Klein from their observed gateway charges", () => {
+    const grok = { id: "grok-image", name: "Grok Imagine Image", endpoint: "/v1/userGrokImage/start" };
+    const flux = { id: "flux", name: "Flux", endpoint: "/v1/userFlux2/start" };
+
+    // Both models are absent from the live catalog export entirely — an empty table still
+    // yields the $0.06 per-image charge recorded from completed runs.
+    const g = estimateFromUsdCatalog({}, {}, grok, { input_images: [], aspect_ratio: "1:1" });
+    expect(g).toMatchObject({ key: "grok_imagine_image", totalUsd: 0.06, unit: "per_use", unitCount: 1, source: "observed" });
+    expect(usdEstimateBasis(g!)).toBe("$0.06 / use × 1 use · observed gateway charge");
+
+    for (const res of ["1K", "2K", "4K"]) {
+      expect(estimateFromUsdCatalog({}, {}, flux, { model: "flux-3-klein", resolution: res }))
+        .toMatchObject({ key: `flux3_klein_${res.toLowerCase()}`, totalUsd: 0.06, source: "observed" });
+    }
+
+    // A published catalog row always wins over the observed charge.
+    const published = estimateFromUsdCatalog(
+      { flux3_klein_1k: 0.09 },
+      { flux3_klein_1k: "per_use" },
+      flux,
+      { model: "flux-3-klein", resolution: "1K" },
+    );
+    expect(published).toMatchObject({ totalUsd: 0.09 });
+    expect(published?.source).toBeUndefined();
+    expect(usdEstimateBasis(published!)).toMatch(/· live catalog$/);
+
+    // The observed table never leaks into other models: Flux 2 Pro without its rows stays unpriced.
+    expect(estimateFromUsdCatalog({}, {}, flux, { model: "flux-2-pro", resolution: "1K" })).toBeNull();
   });
 });

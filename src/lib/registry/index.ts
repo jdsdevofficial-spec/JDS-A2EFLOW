@@ -10,18 +10,20 @@ const RAW_MODELS: ModelDef[] = [...VIDEO_MODELS, ...IMAGE_MODELS, ...AUDIO_MODEL
 const ALL_MODELS: ModelDef[] = RAW_MODELS;
 
 /**
- * The gate is on in every build (temporary, 2026-12-05 — Paddle AUP).
+ * Likeness-swap surface — owner override 2026-12-16 of the 2026-12-05 Paddle AUP removal.
  *
  * Paddle's website review rejected the product for "allowing face-swapping" and "allowing the
- * generation of images, videos or audio impersonating celebrities or other real people", so the
- * likeness nodes (face / head / actor swap, virtual try-on) are removed from the product surface:
- * palette, quotes, templates and request building all read this list, and `getDef` resolves from
- * it, so a stored workflow carrying one fails closed instead of running. Restore the features by
- * reverting the commit that introduced this note.
+ * generation of images, videos or audio impersonating celebrities or other real people", which
+ * deleted the four likeness nodes (face / head / actor swap, virtual try-on) from the registry.
+ * The owner has since restored **actor swap and head swap** to the product surface — palette,
+ * quotes, templates and request building all read this list, and `getDef` resolves from it.
+ * Face swap and virtual try-on remain deleted.
  *
- * The sale's gated deliverable keeps its extra property — the bundle names none of them — via
- * `NEXT_PUBLIC_SAFE_GATE=1` plus the source-stripping loader; the block list folds to `[]` there
- * (see src/lib/safety.ts), which is why `gateModels` below is unconditional but not redundant.
+ * The sale's gated deliverable keeps its guarantee — the bundle a payment processor reviews names
+ * none of the four — via `NEXT_PUBLIC_SAFE_GATE=1` plus the source-scanning loader, which throws
+ * if any likeness id appears in the registry source (see src/lib/safety.ts and
+ * scripts/safe-gate-loader.cjs); the block list folds to `[]` there, which is why `gateModels`
+ * below is unconditional but not redundant.
  */
 export const MODELS: ModelDef[] = gateModels(ALL_MODELS);
 

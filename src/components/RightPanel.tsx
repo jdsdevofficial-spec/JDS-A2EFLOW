@@ -46,7 +46,6 @@ import { previewSound } from "../lib/sound";
 import { captureFrameMembers } from "../lib/layout";
 import { compatibleModels } from "../lib/modelSwitch";
 import { LOCALES } from "../lib/localize";
-import { PROVIDERS, type ProviderId } from "../lib/providers";
 import { formatUsd } from "../lib/usdPricing";
 import { exactModelName } from "../lib/modelName";
 
@@ -171,40 +170,6 @@ function CanvasSettings() {
         <Row label="Show port hints"><Switch on={s.showHints} onChange={(v) => set({ showHints: v })} /></Row>
         <Row label="Poster-first video nodes (perf)"><Switch on={s.deferCanvasVideo ?? true} onChange={(v) => set({ deferCanvasVideo: v })} /></Row>
         <Row label="Notification sounds"><Switch on={!!s.sound} onChange={(v) => set({ sound: v })} /></Row>
-        <div className="space-y-1.5 rounded-lg border border-line bg-field px-2.5 py-2">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-mute">Provider &amp; MCP</div>
-          <Row label="Provider">
-            <select
-              className="a2e-field !h-7 !w-auto max-w-[155px] text-[10px]"
-              value={s.providerId ?? "cheapdev"}
-              onChange={(e) => set({ providerId: e.target.value as ProviderId })}
-            >
-              {PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-            </select>
-          </Row>
-          <Row label="Budget cap ($)">
-            <input
-              type="number"
-              min={0}
-              step={0.1}
-              placeholder="Off"
-              value={s.maxRunBudgetUsd ?? ""}
-              onChange={(e) => set({ maxRunBudgetUsd: Number(e.target.value) > 0 ? Number(e.target.value) : undefined })}
-              className="a2e-field !h-7 !w-20 font-mono text-[10px]"
-            />
-          </Row>
-          <button
-            type="button"
-            onClick={() => {
-              const url = `${typeof window !== "undefined" ? window.location.origin : ""}/api/mcp`;
-              navigator.clipboard?.writeText(url);
-              useStore.getState().toast("Copied MCP endpoint URL", "ok");
-            }}
-            className="flex w-full items-center justify-center gap-1 rounded-md border border-line px-2 py-1 text-[10px] text-mute transition hover:text-ink"
-          >
-            <Copy size={10} /> Copy /api/mcp endpoint
-          </button>
-        </div>
         {s.sound && (
           <div className="space-y-1.5 rounded-lg border border-line bg-field px-2.5 py-2">
             <Row label="Sound">

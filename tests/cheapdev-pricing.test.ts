@@ -15,6 +15,7 @@ describe("Cheap.dev public USD price catalog", () => {
           a2e_v3_2k: { usd: 0.12, credits: 25, unit: "per_image" },
           seedance_per_second: { usd: "0.08", coins: 4, unit: "per_second" },
           kling_multiplier: { usd: 0.05, multiplier: 1.5, unit: "multiplier" },
+          wan26_flash_audio_multiplier: { usd: null, credits: 2, unit: "multiplier" },
         },
       },
     }), { status: 200, headers: { "cache-control": "max-age=60" } }));
@@ -26,7 +27,13 @@ describe("Cheap.dev public USD price catalog", () => {
       headers: { Accept: "application/json" },
     }));
     expect(table.usdPrices).toEqual({ a2e_v3_2k: 0.12, seedance_per_second: 0.08 });
-    expect(table.units).toEqual({ a2e_v3_2k: "per_image", seedance_per_second: "per_second", kling_multiplier: "multiplier" });
+    expect(table.units).toEqual({
+      a2e_v3_2k: "per_image",
+      seedance_per_second: "per_second",
+      kling_multiplier: "multiplier",
+      wan26_flash_audio_multiplier: "multiplier",
+    });
+    expect(table.multipliers).toEqual({ kling_multiplier: 1.5, wan26_flash_audio_multiplier: 2 });
     expect("prices" in table).toBe(false);
   });
 

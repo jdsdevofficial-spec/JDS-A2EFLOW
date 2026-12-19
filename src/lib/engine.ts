@@ -124,7 +124,8 @@ export { quoteNode, quoteAll, totalQuote, pool, RUN_SLOTS } from "./quote";
 const VIDEO_KEYS = ["result_url", "result_video_url", "video_url", "hd_video_url", "result_video"];
 const IMAGE_KEYS = ["result_image_urls", "result_image_url", "result_images", "image_urls", "image_url", "result_url"];
 const AUDIO_KEYS = ["result_url", "audio_url", "result_audio_url"];
-const SKIP_KEY = /(cover|thumb|input|reference|first_frame|last_frame|source|face_url|starting|edit_video|target)/i;
+// `voice_url` is a training sample echoed back on the record — the input, never a result.
+const SKIP_KEY = /(cover|thumb|input|reference|first_frame|last_frame|source|face_url|starting|edit_video|target|voice_url)/i;
 
 function typeFor(def: ModelDef, url: string): Media {
   if (def.out.length === 1) return def.out[0];
@@ -184,7 +185,9 @@ async function poll(def: ModelDef, id: string, signal: AbortSignal, onTick: (s: 
       const r = await a2e(def.detail!(id), { signal });
       errs = 0;
       wait = def.pollMs ?? (def.kind === "image" ? 3000 : 5000);
-      const d = Array.isArray(r.data) ? r.data[0] : r.data ?? r;
+      const d = def.pick
+        ? def.pick(Array.isArray(r.data) ? r.data : r.data ?? r, id)
+        : Array.isArray(r.data) ? r.data[0] : r.data ?? r;
       const s = String(d?.current_status ?? d?.status ?? "").toLowerCase();
       onTick(s);
       if (["completed", "succeed", "success", "succeeded"].includes(s)) return d;

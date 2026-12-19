@@ -431,7 +431,7 @@ describe("Hailuo 2.3 (/v1/hailuoVideo/start) wire payload", () => {
 describe("numeric fields are sent as numbers", () => {
   const NUMERIC =
     /^(duration|duration_s|duration_sel|video_time|video_time_sel|video_time_ext|number_of_images|max_images|n|num_images|num_outputs|count|width|height|seed|fps|frame_rate|num_frames)$/;
-  const STRING_DURATION_MODELS = new Set(["grok-video", "hailuo-2.3", "wan-2.6-r2v", "wan-2.5", "wan-2.6", "wan-2.7"]);
+  const STRING_DURATION_MODELS = new Set(["grok-video", "hailuo-2.3", "wan-2.6-r2v", "wan-2.5", "wan-2.6", "wan-2.7", "seedance-1.5"]);
 
   it("no model sends a numeric field as a string, except schema-declared duration string enums", async () => {
     const offenders: string[] = [];

@@ -222,6 +222,16 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
         quoteBody = { ...quoteBody, input_video_seconds: round2(probed) };
         estimateOpts = { inputVideoSecondsMeasured: true, inputVideoSeconds: round2(probed) };
       }
+    } else if (def.endpoint === "/v1/userUpscale/start" && typeof quoteBody.source_url === "string") {
+      // V1/V2 video rates are per second of the source; a real probe separates video (seconds)
+      // from image (per use). A probe that cannot measure leaves V1 on the per-use image row and
+      // forces V2 to unpriced instead of guessing.
+      const probed = await cachedProbeDuration(quoteBody.source_url);
+      if (isStale()) return;
+      if (probed > 0) {
+        quoteBody = { ...quoteBody, input_video_seconds: round2(probed) };
+        estimateOpts = { inputVideoSecondsMeasured: true, inputVideoSeconds: round2(probed) };
+      }
     }
 
     const table = await featurePricing();

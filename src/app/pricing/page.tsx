@@ -1,6 +1,11 @@
-import { redirect } from "next/navigation";
+import type { Metadata } from "next";
+import { LivePricingPage } from "@/components/LivePricingPage";
 
-/** Legacy product-pricing URL; the canvas no longer has a paid access tier. */
-export default function LegacyPricingPage() {
-  redirect("/dashboard");
+export const metadata: Metadata = {
+  title: "Live Cheap.dev API Pricing — A2E Flow",
+  description: "Browse current Cheap.dev USD model rates and billing units. The public catalog refreshes automatically every five minutes.",
+};
+
+export default function PricingPage() {
+  return <LivePricingPage />;
 }

@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Canvas access — A2E Flow",
-  description: "A2E Flow has no product purchase or paid access tier. Cheap.dev API usage remains separately billed.",
+  title: "Live Cheap.dev API Pricing — A2E Flow",
+  description: "Current USD model rates and billing units from Cheap.dev's public catalog, refreshed automatically.",
 };
 
-export default function LegacyPricingLayout({ children }: { children: React.ReactNode }) {
+export default function PricingLayout({ children }: { children: React.ReactNode }) {
   return children;
 }

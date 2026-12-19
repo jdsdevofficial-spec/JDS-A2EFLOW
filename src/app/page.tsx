@@ -5,8 +5,9 @@ import type { Metadata } from "next";
 import { MODELS, modelCounts } from "@/lib/registry";
 import { TEMPLATES as CANVAS_TEMPLATES } from "@/lib/templates";
 import Showcase3D, { Aurora } from "@/components/Landing/Showcase3D";
-import Stats from "@/components/Landing/Stats";
 import Storyboard from "@/components/Landing/Storyboard";
+import { WorkflowShowcase } from "@/components/Landing/WorkflowShowcase";
+import { WorkflowTutorial } from "@/components/Landing/WorkflowTutorial";
 import { HowItWorks } from "@/components/Landing/HowItWorks";
 import { LandingHeader } from "@/components/Landing/Header";
 import { HeroShot } from "@/components/HeroShot";
@@ -16,15 +17,16 @@ import { ModelDirectory } from "@/components/ModelDirectory";
 import { Testimonials } from "@/components/Testimonials";
 import { LegalFooter } from "@/components/LegalFooter";
 import { supabaseConfigured } from "@/lib/supabase/env";
+import { Check } from "lucide-react";
 
 export const metadata: Metadata = {
-  title: "A2E Flow: node canvas for AI video, image and audio workflows",
+  title: "A2E Flow — Build connected AI media workflows",
   description:
-    "A free visual canvas for video, image and audio workflows through Cheap.dev. Generation usage is billed separately by Cheap.dev.",
+    "Create video, image and audio workflows in one visual studio. Compare models, preview live USD estimates and keep every result together.",
   openGraph: {
-    title: "A2E Flow: node canvas for AI video, image and audio workflows",
+    title: "A2E Flow — Build connected AI media workflows",
     description:
-      "Chain models like LEGO. See pre-run estimates and live Cheap.dev pricing. The canvas is free; API usage is billed separately.",
+      "One visual studio for AI video, image and audio. Connect models, compare outputs and check current Cheap.dev USD rates before running.",
     url: "https://a2eflow-jdsdev.vercel.app",
     siteName: "A2E Flow",
     images: [{ url: "/og.png", width: 1200, height: 630 }],
@@ -186,7 +188,7 @@ export default async function Home() {
   const authEnabled = supabaseConfigured();
 
   return (
-    <main className="a2e-public-shell a2e-landing relative flex w-full flex-col items-center gap-12 px-5 pb-16 pt-20 sm:gap-16 sm:px-6 sm:pt-24">
+    <main className="a2e-public-shell a2e-landing relative flex w-full flex-col items-center gap-14 px-4 pb-16 pt-20 sm:gap-20 sm:px-6 sm:pt-24">
       {/* The showcase IS the background: a 3D reel behind the whole page */}
       <Showcase3D
         models={MODELS.map((m) => ({
@@ -199,50 +201,47 @@ export default async function Home() {
       <LandingHeader authEnabled={authEnabled} />
 
       {/* ── Hero ─────────────────────────────────────────────── */}
-      <section className="relative z-10 flex w-full max-w-4xl flex-col items-center gap-5 text-center">
-        <Aurora />
-        <div className="relative z-10 flex w-full flex-col items-center gap-5">
-          <HappyWanBanner />
-          <span className="flex items-center gap-2 rounded-full border border-accent/40 bg-accent/10 px-3.5 py-1 text-[11px] font-medium text-ink">
-            <i className="h-1.5 w-1.5 rounded-full bg-accent" />
-            {counts.total} models · one canvas · your own API key
-          </span>
+      <section className="relative z-10 grid w-full max-w-6xl items-center gap-9 pt-4 lg:grid-cols-[.78fr_1.22fr] lg:gap-10 lg:pt-8">
+        <div className="relative flex flex-col items-start gap-5 text-left">
+          <Aurora />
+          <div className="relative z-10 flex flex-col items-start gap-5">
+            <HappyWanBanner />
+            <span className="inline-flex items-center gap-2 rounded-full border border-accent/35 bg-accent/10 px-3 py-1.5 text-[9px] font-semibold uppercase tracking-[.13em] text-ink sm:text-[10px]">
+              <i className="h-1.5 w-1.5 rounded-full bg-accent shadow-[0_0_12px_var(--c-accent)]" />
+              {counts.total} models · one visual studio
+            </span>
 
-          <h1 className="text-4xl font-bold leading-[1.08] tracking-tight sm:text-[3.4rem]">
-            Compare three video models from one frame.
-            <br />
-            <span className="text-accent">See the USD estimate before running.</span>
-          </h1>
+            <h1 className="max-w-[14ch] text-[2.6rem] font-semibold leading-[.99] tracking-[-.065em] text-ink sm:text-6xl xl:text-[4.35rem]">
+              Make your next idea <span className="bg-gradient-to-r from-violet-300 via-fuchsia-300 to-cyan-200 bg-clip-text text-transparent">move.</span>
+            </h1>
+            <p className="max-w-[46ch] text-[13px] leading-6 text-mute sm:text-sm sm:leading-7">
+              Build AI video, image and audio workflows in one connected canvas. Compare models, see live USD estimates before you run, and keep every result together.
+            </p>
 
-          <p className="max-w-[60ch] text-pretty leading-relaxed text-mute">
-            A visual node canvas for video, image and audio models through Cheap.dev.
-            Wire outputs into inputs, estimate USD per node, and resume runs
-            after a refresh.
-          </p>
+            <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
+              <Link href="/demo?setup=compare-samples" className="group inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-[11px] font-semibold text-white shadow-[0_12px_34px_-12px_var(--c-accent)] transition hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0 sm:px-5 sm:text-xs">
+                Try the interactive demo <span className="transition-transform group-hover:translate-x-0.5">→</span>
+              </Link>
+              <Link href="/dashboard" className="inline-flex items-center justify-center rounded-xl border border-line bg-panel/80 px-5 py-3 text-[11px] font-semibold text-ink transition hover:border-accent/35 hover:bg-panel2 sm:text-xs">
+                {authEnabled ? "Open your studio" : "Start creating"}
+              </Link>
+            </div>
 
-          <Stats counts={counts} />
-
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <Link
-              href="/demo?setup=compare-samples"
-              className="rounded-xl bg-accent px-7 py-3 text-sm font-semibold text-white shadow-[0_10px_36px_-8px_var(--c-accent)] transition hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0"
-            >
-              Open the compare setup →
-            </Link>
-            <Link
-              href="/dashboard"
-              className="rounded-xl border border-line bg-panel px-7 py-3 text-sm font-semibold text-ink transition hover:-translate-y-0.5 hover:bg-panel2 active:translate-y-0"
-            >
-              {authEnabled ? "Sign in to dashboard" : "Open dashboard"}
-            </Link>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-[9px] text-mute sm:text-[10px]">
+              <span className="inline-flex items-center gap-1.5"><Check className="text-emerald-300" size={12} />Free canvas access</span>
+              <span className="hidden h-3 w-px bg-line sm:block" />
+              <span className="inline-flex items-center gap-1.5"><Check className="text-emerald-300" size={12} />Your Cheap.dev key stays in your browser</span>
+              <span className="hidden h-3 w-px bg-line sm:block" />
+              <span className="inline-flex items-center gap-1.5"><Check className="text-emerald-300" size={12} />No A2E subscription</span>
+            </div>
+            <p className="max-w-[52ch] text-[9px] leading-4 text-mute/80">Explore without signing in. Real generations use your Cheap.dev balance; see the current provider rates before you run.</p>
           </div>
-
-          <p className="text-xs text-mute">
-            Bring your own Cheap.dev API token — it stays in your browser.{" "}
-            <strong className="font-medium text-ink">{authEnabled ? "The hosted build uses Supabase sign-in to sync your saves." : "Self-hosted mode needs no Supabase; saves stay in this browser."}</strong> Real generations are billed separately by Cheap.dev.
-          </p>
         </div>
+
+        <WorkflowShowcase />
       </section>
+
+      <WorkflowTutorial />
 
       {/* ── Demo ─────────────────────────────────────────────── */}
       <section id="demo" className="relative z-10 flex w-full max-w-4xl scroll-mt-20 flex-col items-center gap-6">
@@ -336,11 +335,12 @@ export default async function Home() {
             <strong className="font-medium text-ink">A free account</strong> saves your work and runs
             real generations — no product purchase, subscription, or access code.{" "}
             <strong className="font-medium text-ink">API usage is billed separately</strong> by
-            Cheap.dev against your prepaid USD balance. Estimates are shown before runs; check
-            Cheap.dev for current prices.
+            Cheap.dev against your prepaid USD balance. Current rates and billing units are pulled
+            from Cheap.dev&apos;s live catalog and refreshed automatically on the pricing page.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
-            <a href="https://cheap.dev/pricing" target="_blank" rel="noreferrer" className="rounded-xl border border-line px-5 py-2.5 text-sm font-medium text-ink transition hover:bg-panel2">Cheap.dev API pricing ↗</a>
+            <Link href="/pricing" className="rounded-xl border border-accent/40 bg-accent/10 px-5 py-2.5 text-sm font-semibold text-ink transition hover:bg-accent/15">View live USD rates →</Link>
+            <a href="https://cheap.dev/pricing" target="_blank" rel="noreferrer" className="rounded-xl border border-line px-5 py-2.5 text-sm font-medium text-ink transition hover:bg-panel2">Manage Cheap.dev balance ↗</a>
             <Link href="/dashboard" className="rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-white">{authEnabled ? "Sign in to dashboard" : "Open dashboard"}</Link>
           </div>
         </div>

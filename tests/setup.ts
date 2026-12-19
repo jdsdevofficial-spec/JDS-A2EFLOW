@@ -32,6 +32,20 @@ export const setQuota = (bytes: number) => { quota = bytes; };
   get length() { return mem.size; },
 };
 
+/**
+ * Session storage, same simulation. The token's temporary-storage option
+ * (credential protection) reads and writes this instead of localStorage.
+ */
+const sessionMem = new Map<string, string>();
+(globalThis as any).sessionStorage = {
+  getItem: (k: string) => sessionMem.get(k) ?? null,
+  setItem: (k: string, v: string) => void sessionMem.set(k, String(v)),
+  removeItem: (k: string) => void sessionMem.delete(k),
+  clear: () => sessionMem.clear(),
+  key: (i: number) => [...sessionMem.keys()][i] ?? null,
+  get length() { return sessionMem.size; },
+};
+
 /** No test may reach the network — a missing mock should be a loud error, not a slow test. */
 (globalThis as any).fetch = async (url: any) => {
   throw new Error(`network disabled in tests: ${url}`);

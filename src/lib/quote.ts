@@ -323,7 +323,8 @@ export async function pool<T>(items: T[], limit: number, fn: (item: T) => Promis
   await Promise.all(workers);
 }
 
-export async function quoteAll() {
+export async function quoteAll(opts: { silent?: boolean } = {}) {
+  const silent = !!opts.silent;
   const ids = st().nodes.filter((n) => n.type === "model").map((n) => n.id);
   if (!ids.length) return;
   // All nodes share the public catalog's short-lived cache; no per-node quote requests are sent.
@@ -331,7 +332,7 @@ export async function quoteAll() {
   const priced = ids.filter((i) => st().runtime[i]?.quote != null);
   const total = ids.reduce((a, i) => a + (st().runtime[i]?.quote ?? 0), 0);
   const missing = ids.length - priced.length;
-  st().toast(
+  if (!silent) st().toast(
     !priced.length
       ? "No live USD estimates available — check the price catalog and billing units"
       : `Estimated total: ≈ ${formatUsd(total)}${missing ? ` · ${missing} node${missing > 1 ? "s" : ""} unpriced` : ""}`,

@@ -5,6 +5,7 @@ import {
 import { Box, DollarSign, Copy, ClipboardPaste, Frame, Grid3x3, Group, Hand, LayoutGrid, Magnet, Map as MapIcon, Maximize, Maximize2, MousePointer2, Play, Plus, StickyNote, Trash2, ChevronsUpDown, CopyPlus, Square, Scissors, Workflow } from "lucide-react";
 import type { FlowNode } from "../lib/types";
 import { MEDIA_COLORS, KIND_COLORS, canConnect, makeNode, outTypes, useStore } from "../lib/store";
+import { buildLibraryNode } from "../lib/libraryAdd";
 import { getDef } from "../lib/registry";
 import { quoteNode, runNode, runNodes, stopNode } from "../lib/engine";
 import { addFilesAsNodes, addUrls, readDroppedUrl } from "../lib/media";
@@ -47,7 +48,9 @@ export function useAddNode() {
       for (let i = 0; i < 24 && hit(x); i++) x += w + 60;
       pos = { x, y };
     }
-    const node = makeNode(spec.type, pos, { modelId: (spec as any).modelId, media: (spec as any).media, width: S.settings.nodeWidth });
+    // Library additions go through buildLibraryNode: model nodes land compact,
+    // with their settings in the side inspector (see src/lib/libraryAdd.ts).
+    const node = buildLibraryNode(spec as { type: string; modelId?: string; media?: string }, pos, S.settings.nodeWidth);
     S.addNode(node);
     return node;
   }, [rf]);

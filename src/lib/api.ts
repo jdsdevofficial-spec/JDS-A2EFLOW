@@ -66,6 +66,33 @@ const lsGet = (k: string, fallback = "") => {
   try { return localStorage.getItem(k) || fallback; } catch { return fallback; }
 };
 
+/** Session-only home of the token — the temporary-storage option (see setAuth). */
+const SS_KEY = "a2e-flow:key-session";
+
+const ssGet = (k: string, fallback = "") => {
+  try { return sessionStorage.getItem(k) || fallback; } catch { return fallback; }
+};
+
+/**
+ * Where the browser currently keeps the token: "device" (localStorage),
+ * "session" (sessionStorage — temporary storage, gone when the browser
+ * session ends), or null when there is no stored token. The key itself never
+ * leaves the browser except to the configured API host; this only says which
+ * of the two local stores holds it.
+ */
+export function keyStorageMode(): "device" | "session" | null {
+  try {
+    if (sessionStorage.getItem(SS_KEY)) return "session";
+    if (localStorage.getItem("a2e-flow:key")) return "device";
+  } catch { /* storage unavailable */ }
+  return null;
+}
+
+/** The stored token, from whichever local store holds it. Never leaves this module's callers' control. */
+export function readStoredKey(): string {
+  return ssGet(SS_KEY) || lsGet("a2e-flow:key");
+}
+
 export function clearAccountBalanceCache() {
   try { localStorage.removeItem(LS_ACCOUNT_BALANCE); } catch { /* storage may be unavailable */ }
 }
@@ -93,7 +120,7 @@ try {
 } catch { /* storage may be unavailable */ }
 
 const initialBaseUrl = isLegacyA2EBase ? DEFAULT_BASE : savedBase || DEFAULT_BASE;
-const storedKey = isLegacyA2EBase ? "" : lsGet("a2e-flow:key");
+const storedKey = isLegacyA2EBase ? "" : readStoredKey();
 // Never start making authenticated calls to a previously saved custom host until the user
 // explicitly acknowledges it under this host-guard policy. Keep the key in localStorage so
 // the settings dialog can show it for re-confirmation, but keep it out of the live client.
@@ -102,14 +129,35 @@ export const auth = {
   baseUrl: initialBaseUrl,
 };
 
-export function setAuth(apiKey: string, baseUrl: string) {
+/**
+ * Store the token for this browser.
+ *
+ * `persist: false` is the temporary-storage option: the key lives in
+ * sessionStorage only — it survives a refresh within the tab, is gone when
+ * the browser session ends, and never touches localStorage. The default
+ * (persist) keeps today's behavior: saved on the device until forgotten.
+ * Either way the key is sent only to the configured API host, and an empty
+ * key forgets it from both stores.
+ */
+export function setAuth(apiKey: string, baseUrl: string, opts?: { persist?: boolean }) {
   const nextKey = apiKey.trim();
   const nextBase = (baseUrl || DEFAULT_BASE).trim().replace(/\/+$/, "");
   if (auth.apiKey !== nextKey || auth.baseUrl !== nextBase) clearAccountBalanceCache();
   auth.apiKey = nextKey;
   auth.baseUrl = nextBase;
-  localStorage.setItem("a2e-flow:key", auth.apiKey);
-  localStorage.setItem("a2e-flow:base", auth.baseUrl);
+  try {
+    if (!nextKey) {
+      localStorage.removeItem("a2e-flow:key");
+      sessionStorage.removeItem(SS_KEY);
+    } else if (opts?.persist === false) {
+      sessionStorage.setItem(SS_KEY, nextKey);
+      localStorage.removeItem("a2e-flow:key");
+    } else {
+      localStorage.setItem("a2e-flow:key", nextKey);
+      sessionStorage.removeItem(SS_KEY);
+    }
+    localStorage.setItem("a2e-flow:base", auth.baseUrl);
+  } catch { /* storage may be unavailable — auth still holds the key for this session */ }
 }
 
 /**
@@ -122,6 +170,9 @@ export function wipeLocalWorkspace() {
   for (const k of ["a2e-flow:key", "a2e-flow:base", LS_TRUSTED_API_ORIGIN, "a2e-flow:prices", "a2e-flow:rates", "a2e-flow:preferCard", LS_ACCOUNT_BALANCE, "a2e-flow:workflow", "a2e-flow:workflow-at", "a2e-flow:library"]) {
     localStorage.removeItem(k);
   }
+  // A session-stored token belongs to the same workspace — one account can
+  // never inherit another's key any more than its canvas.
+  try { sessionStorage.removeItem(SS_KEY); } catch { /* storage may be unavailable */ }
   auth.apiKey = "";
 }
 

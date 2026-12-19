@@ -39,7 +39,7 @@ export function LandingHeader({ authEnabled }: { authEnabled: boolean }) {
           href="/dashboard"
           className="rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-white shadow-[0_6px_24px_-6px_var(--c-accent)] transition hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0"
         >
-          {authEnabled ? "Sign in to canvas" : "Open canvas"}
+          {authEnabled ? "Sign in to dashboard" : "Open dashboard"}
         </Link>
         <ContactLinks className="hidden items-center whitespace-nowrap text-[11px] md:flex" />
       </div>

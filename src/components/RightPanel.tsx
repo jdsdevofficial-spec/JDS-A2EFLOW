@@ -12,6 +12,7 @@ import {
   ArrowRight,
   ArrowLeftRight,
   ChevronsRight,
+  ChevronDown,
   Clapperboard,
   Columns3,
   Copy,
@@ -33,9 +34,10 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { ContactLinks } from "./ContactLinks";
 import { defaultSettings, feedsPreview, imageSeat, imageSeatWhy, inPorts, nodeGroup, nodeLabel, outTypes, portMaxFor, useStore } from "../lib/store";
-import { getDef, normalizeParams, portMin } from "../lib/registry";
+import { getDef, normalizeParams, portMin, visibleFields } from "../lib/registry";
 import { rv } from "../lib/registry/helpers";
-import { auth, buildApiCurl } from "../lib/api";
+import { FieldInput } from "./fields";
+import { auth, buildApiCurl, keyStorageMode } from "../lib/api";
 import { buildRequest, decideApproval, rerunFrom, rerunNode, runNodes } from "../lib/engine";
 import type { TextContribution } from "../lib/build";
 import { Btn, IconBtn, Kbd, Label, Switch, Swatches, cx } from "./ui";
@@ -103,8 +105,11 @@ function Seg<T extends string>({ value, options, onChange }: { value: T; options
 /**
  * Cheap.dev's wallet overview. The app does not infer account entitlements or plans.
  */
-function AccountNotes() {
+export function AccountNotes() {
   const [acct, setAcct] = useState<{ busy: boolean; balanceUsd?: number; note?: string }>({ busy: false });
+  // Reactive: forgetting the key must update this row immediately, not on the
+  // next unrelated re-render.
+  const hasKey = useStore((s) => s.apiKeySet);
   const checkAccount = async () => {
     setAcct({ busy: true });
     const requestedKey = auth.apiKey;
@@ -125,6 +130,28 @@ function AccountNotes() {
   };
   return (
     <section>
+      {hasKey && (
+        <div className="mb-3 flex items-center gap-1.5 rounded-md border border-line bg-field px-2 py-1.5">
+          <Lock size={11} className="shrink-0 text-mute" />
+          <span
+            className="min-w-0 flex-1 truncate text-[10px] text-mute"
+            title="Kept in this browser only — never in logs, exports, or synced data — and sent only to your API host."
+          >
+            API token · {keyStorageMode() === "session" ? "this session only" : "saved on this device"}
+          </span>
+          <button
+            type="button"
+            className="shrink-0 rounded border border-red-500/40 px-1.5 py-0.5 text-[10px] text-red-400 transition hover:bg-red-500/10"
+            title="Remove the token from this browser. Rotate or revoke it at cheap.dev/account/token if it may be exposed."
+            onClick={() => {
+              useStore.getState().setApi("", auth.baseUrl);
+              useStore.getState().toast("API token forgotten on this browser", "ok");
+            }}
+          >
+            Forget key
+          </button>
+        </div>
+      )}
       <Label>Your Cheap.dev balance</Label>
       <p className="mt-1 text-[9px] leading-snug text-mute">Generation is billed from your Cheap.dev prepaid USD balance.</p>
       <div className="mt-1 flex items-center gap-1.5">
@@ -169,6 +196,23 @@ function CanvasSettings() {
         <Row label="Compact nodes (hide hints)"><Switch on={s.compact} onChange={(v) => set({ compact: v })} /></Row>
         <Row label="Show port hints"><Switch on={s.showHints} onChange={(v) => set({ showHints: v })} /></Row>
         <Row label="Poster-first video nodes (perf)"><Switch on={s.deferCanvasVideo ?? true} onChange={(v) => set({ deferCanvasVideo: v })} /></Row>
+        <section className="pt-1">
+          <Label>Spend ceiling per run (USD)</Label>
+          <input
+            type="number"
+            min={0}
+            step={0.5}
+            inputMode="decimal"
+            aria-label="Spend ceiling per run in USD"
+            value={s.maxRunBudgetUsd ?? 0}
+            onChange={(e) => set({ maxRunBudgetUsd: Math.max(0, Number(e.target.value) || 0) })}
+            className="mt-1 w-28 rounded-md border border-line bg-field px-2 py-1 text-right font-mono text-xs tabular-nums text-ink"
+          />
+          <p className="mt-1 text-[10px] leading-relaxed text-mute">
+            A run whose known estimate is above this is blocked before anything is sent. Nodes with no
+            live rate are never covered by a ceiling — they ask for confirmation instead. 0 = off.
+          </p>
+        </section>
         <Row label="Notification sounds"><Switch on={!!s.sound} onChange={(v) => set({ sound: v })} /></Row>
         {s.sound && (
           <div className="space-y-1.5 rounded-lg border border-line bg-field px-2.5 py-2">
@@ -840,6 +884,58 @@ function LinkList({ id }: { id: string }) {
   );
 }
 
+/**
+ * The model's settings, edited from the side inspector — the same fields the
+ * expanded node renders inline, so a compact (collapsed) node never has to be
+ * unrolled on the canvas just to change a resolution. Provenance marks from
+ * the prompt specs are inline-only; everything else is the same control.
+ */
+export function ParamFields({ id }: { id: string }) {
+  const node = useStore((s) => s.nodes.find((n) => n.id === id));
+  const [advOpen, setAdvOpen] = useState(false);
+  if (!node || node.type !== "model") return null;
+  const def = getDef(node.data.modelId);
+  if (!def) return null;
+  const params = normalizeParams(def, (node.data.params ?? {}) as Record<string, unknown>);
+  const fields = visibleFields(def, params);
+  const main = fields.filter((f) => !f.adv);
+  const adv = fields.filter((f) => f.adv);
+  if (!main.length && !adv.length) return null;
+  return (
+    <section className="space-y-2">
+      <div className="flex items-baseline justify-between">
+        <Label>Settings</Label>
+        <span className="text-[9px] text-mute">same fields as the node</span>
+      </div>
+      {main.length > 0 && (
+        <div className="grid grid-cols-2 gap-x-2 gap-y-1.5">
+          {main.map((f) => (
+            <FieldInput key={f.key} field={f} params={params} onChange={(patch) => useStore.getState().updateParams(id, patch)} />
+          ))}
+        </div>
+      )}
+      {adv.length > 0 && (
+        <div>
+          <button
+            type="button"
+            className="nodrag flex w-full items-center gap-1 rounded-md border border-line px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-mute hover:text-ink"
+            onClick={() => setAdvOpen(!advOpen)}
+          >
+            <ChevronDown size={12} className={cx("transition", !advOpen && "-rotate-90")} /> Advanced ({adv.length})
+          </button>
+          {advOpen && (
+            <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1.5">
+              {adv.map((f) => (
+                <FieldInput key={f.key} field={f} params={params} onChange={(patch) => useStore.getState().updateParams(id, patch)} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function NodeInspector({ id }: { id: string }) {
   const node = useStore((s) => s.nodes.find((n) => n.id === id));
   const rt = useStore((s) => s.runtime[id]);
@@ -884,6 +980,9 @@ function NodeInspector({ id }: { id: string }) {
         </div>
         <Btn variant="subtle" className="w-full" onClick={() => S().set({ modal: "save-subflow" })}>Save selection as reusable subworkflow</Btn>
       </section>
+      {/* Settings live here too: a compact node's fields are edited from the panel,
+          so the canvas never has to be unrolled just to change a resolution. */}
+      {def && <ParamFields id={id} />}
       {node.type === "frame" && <FrameLayoutPanel id={id} />}
       {node.type === "model" && <SwitchModelPanel node={node} />}
       {node.type === "character" && <EntityVaultPanel node={node} />}

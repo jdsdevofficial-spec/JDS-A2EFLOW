@@ -883,6 +883,32 @@ export function soulBrief(text: string): string {
 }
 
 /**
+ * Observable light-response cue per preset — the material-light skill in one line: state the
+ * light the scene already has and one response it produces on surfaces. Never invent a lamp or
+ * prop just to explain the light; real practicals are reported from `scene.props` instead.
+ */
+const LIGHT_CUES: Record<LightPreset, string> = {
+  orbital: "cool overhead key with blue edge separation",
+  studio: "soft neutral key, even falloff across fabric",
+  golden: "warm side key, long soft falloff",
+  neon: "cyan-magenta rims with colored reflections on surfaces",
+};
+
+/** Shot size for a camera→subject distance, shared by the current pose and a move's landing pose. */
+const shotSizeFor = (dist: number): "close-up" | "medium shot" | "wide shot" =>
+  dist < 2.2 ? "close-up" : dist < 4.5 ? "medium shot" : "wide shot";
+
+/**
+ * Where a camera move lands, framed like the current pose (camera-continuity skill: a move
+ * prompt states one movement *and where it ends*). Empty when there is no landing pose.
+ */
+function endFraming(cam: PrevizCamera): string {
+  if (!cam.poseB) return "";
+  const d = Math.hypot(cam.poseB.position[0] - cam.poseB.target[0], cam.poseB.position[2] - cam.poseB.target[2]);
+  return `, ending on a ${shotSizeFor(d)}`;
+}
+
+/**
  * Generate a grounded, camera-blocking prompt describing what `cam` sees in `scene`.
  * `soulId → description` resolves linked Character profiles so a soul's identity brief
  * (≤ {@link SOUL_BRIEF_MAX} chars) travels with its actor into every exported prompt.
@@ -898,7 +924,7 @@ export function describeCameraShot(scene: PrevizScene, cam: PrevizCamera, souls?
   const visibleActors = scene.actors.filter((a) => a.visible);
   const angle = cam.position[1] < 0.9 ? "Low-angle" : cam.position[1] > 2.8 ? "High-angle" : "Eye-level";
   const dist = Math.hypot(cam.position[0] - cam.target[0], cam.position[2] - cam.target[2]);
-  const shot = dist < 2.2 ? "close-up" : dist < 4.5 ? "medium shot" : "wide shot";
+  const shot = shotSizeFor(dist);
   const castDesc = visibleActors.length
     ? visibleActors
         .sort((a, b) => a.position[0] - b.position[0])
@@ -912,13 +938,18 @@ export function describeCameraShot(scene: PrevizScene, cam: PrevizCamera, souls?
   const move = cam.poseA && cam.poseB ? ` Camera move: ${describeCameraMove(cam)}.` : "";
   const roll = clampRoll(cam.rollDeg);
   const dutch = Math.abs(roll) >= 3 ? ` Dutch angle ${roll > 0 ? "+" : ""}${roll}°.` : "";
-  const text = `${angle} ${cam.focalMm}mm ${shot} (${cam.aspect}), ${scene.name} set with ${LIGHT_PRESETS[scene.lightPreset].label.toLowerCase()} lighting.${dutch} Blocking: ${castDesc}.${move}`;
+  const practical = (scene.props ?? []).find((p) => p.visible && p.light);
+  const lightDesc = `${LIGHT_PRESETS[scene.lightPreset].label.toLowerCase()} lighting — ${LIGHT_CUES[scene.lightPreset]}${practical ? `; practical glow from the ${practical.label.toLowerCase()}` : ""}`;
+  // The move rides ahead of the cast so the silent 2,000-char cap trims identity briefs, never
+  // the camera instruction — video composers must see "Camera move:" stated exactly once.
+  const text = `${angle} ${cam.focalMm}mm ${shot} (${cam.aspect}), ${scene.name} set with ${lightDesc}.${dutch}${move} Blocking: ${castDesc}.`;
   return text.length > SHOT_PROMPT_MAX ? text.slice(0, SHOT_PROMPT_MAX).trimEnd() : text;
 }
 
 export function describeCameraMove(cam: PrevizCamera): string {
   const tpl = cam.moveTemplateId ? CAMERA_MOVE_TEMPLATES.find((m) => m.id === cam.moveTemplateId) : undefined;
-  if (tpl) return `${tpl.label} — ${tpl.promptHint}`;
+  const end = endFraming(cam);
+  if (tpl) return `${tpl.label} — ${tpl.promptHint}${end}`;
   if (!cam.poseA || !cam.poseB) return "static locked-off camera";
   const dz = cam.poseB.position[2] - cam.poseA.position[2];
   const dx = cam.poseB.position[0] - cam.poseA.position[0];
@@ -934,7 +965,7 @@ export function describeCameraMove(cam: PrevizCamera): string {
   if (cam.poseB.focalMm > cam.poseA.focalMm + 4) parts.push("subtle lens zoom-in");
   else if (cam.poseB.focalMm < cam.poseA.focalMm - 4) parts.push("subtle lens zoom-out");
   if (Math.abs(droll) >= 3) parts.push(droll > 0 ? "clockwise Dutch roll" : "counter-clockwise Dutch roll");
-  return parts.length ? parts.join(", ") : "subtle handheld drift";
+  return (parts.length ? parts.join(", ") : "subtle handheld drift") + end;
 }
 
 export const CAMERA_MOVE_CATEGORIES: { id: CameraMoveCategory; label: string }[] = [

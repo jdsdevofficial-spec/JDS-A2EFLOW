@@ -1,10 +1,15 @@
 import Link from "next/link";
+import { TEMPLATES } from "@/lib/templates";
 
 /**
  * The detailed instruction module for people new to node workflows — plain-language
  * primer, step-by-step instructions, vocabulary, and the "why won't it run" checklist.
- * Every claim here is checked against the real UI.
+ * Every claim here is checked against the real UI, and the template count is the
+ * catalog's own — never a hardcoded number that can drift from it.
  */
+
+/** Non-blank starter graphs in the catalog — the count the guide states. */
+const STARTER_COUNT = TEMPLATES.filter((t) => t.id !== "blank").length;
 
 const PRIMER = [
   {
@@ -28,12 +33,13 @@ const STEPS: { n: number; title: string; do: string; happens: string; detail: st
     do: "Create or sign in to your Cheap.dev account at cheap.dev/account/token, create a token, then click “Add API token” in the app and paste it.",
     happens: "The token is stored in your browser only and sent only to Cheap.dev's official API host. We never see it. Signing out wipes it.",
     detail:
-      "Generation uses your prepaid USD balance at Cheap.dev. Estimates come from the live USD catalog and its billing units; completed-task logs show the API-reported charge in USD.",
+      "Generation uses your prepaid USD balance at Cheap.dev. Estimates come from the live USD catalog and its billing units; completed-task logs show the API-reported charge in USD. " +
+      "The token can be rotated or revoked any time at cheap.dev/account/token — revoke it there and this browser's copy stops working immediately; Forget key in the app drops it from this browser.",
   },
   {
     n: 2,
     title: "Open a template — or start empty",
-    do: "Click “Templates” in the top bar. Five starter graphs cover the common jobs: image → video, text → image → video, multi-reference video, comparing video models, and a talking presenter.",
+    do: `Click “Templates” in the top bar. ${STARTER_COUNT} starter graphs cover the common jobs: image → video, text → image → video, multi-reference video, comparing video models, and a talking presenter.`,
     happens: "The graph loads with prompts already written and sensible settings — every part of it is yours to change. Or pick “Empty canvas” and build from scratch.",
     detail:
       "Templates are ordinary workflows: nothing is locked. Change models, rewire, delete anything. The demo canvas at /demo loads them with sample media attached so you can explore before signing up.",
@@ -68,7 +74,7 @@ const STEPS: { n: number; title: string; do: string; happens: string; detail: st
     do: "Look at the USD estimate and billing unit on each node, and at the USD total for a frame or the whole workflow.",
     happens: "The estimate uses Cheap.dev's live USD catalog and recalculates from the selected model, duration, resolution or output count when there is a unique matching price.",
     detail:
-      "If the live catalog does not identify an unambiguous USD price and unit for a request, the node stays unpriced. No credit-based fallback or conversion is shown."
+      "If the live catalog does not identify an unambiguous USD price and unit for a request, the node is marked unpriced and the run panel counts it separately — it never hides inside the total. No credit-based fallback or conversion is shown."
   },
   {
     n: 7,

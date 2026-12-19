@@ -94,4 +94,16 @@ export const DEMO_PRESETS: DemoPreset[] = [
   },
 ];
 
+/**
+ * Resolve a `?setup=<id>` deep link — the landing's "open this setup" CTAs
+ * (e.g. /demo?setup=compare-samples) — to its preset. Unknown or missing ids
+ * resolve to null so a stale link falls back to the default canvas instead of
+ * failing the visit.
+ */
+export const presetFromSearch = (search: string): DemoPreset | null => {
+  const id = new URLSearchParams(search).get("setup");
+  if (!id) return null;
+  return DEMO_PRESETS.find((p) => p.id === id) ?? null;
+};
+
 export const emptyWorkflow = (): Workflow => ({ name: "Empty canvas", nodes: [], edges: [] });

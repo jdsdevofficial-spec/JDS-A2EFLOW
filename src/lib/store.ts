@@ -5,6 +5,7 @@ import { defaultParams, getDef, normalizeParams, portMax, visiblePorts } from ".
 import { exactModelName } from "./modelName";
 import { parsePrompts } from "./prompts";
 import { auth, setAuth } from "./api";
+import { grabVideoFrame } from "./frameGrab";
 import { clearHistoryCache } from "./historyCache";
 import { pushWorkflow as syncPush, pushSettings as syncPushSettings, syncClientGeneration, CURRENT_KEY, lastCloudError, pullLibrary, deleteWorkflow } from "./sync";
 import { isDemoRoute, isLockedNode } from "./demoMode";
@@ -30,6 +31,10 @@ import type { PrevizScene } from "./previz";
 
 export const MEDIA_COLORS: Record<Media, string> = { text: "#94a3b8", image: "#34d399", video: "#a78bfa", audio: "#f472b6" };
 export const KIND_COLORS: Record<string, string> = { video: "#8b5cf6", image: "#10b981", audio: "#ec4899", tool: "#f59e0b", input: "#38bdf8" };
+
+/** Default blocking for a bridge clip: continue the same space in one smooth move (ViMax transitions). */
+const BRIDGE_PROMPT =
+  "Seamless continuation of the same scene, set, characters and lighting; the camera glides smoothly into the next position in one continuous move.";
 export const uid = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
@@ -60,7 +65,10 @@ export function migrateSettings<T extends Settings & { _rev?: number }>(saved: T
 
 export const defaultSettings: Settings = {
   theme: "dark", background: "dots", gridSize: 24, snap: false, edgeType: "default", edgeWidth: 2, edgeAnimated: false,
-  edgeColorByType: true, edgeColorByGroup: true, minimap: true, controls: true, nodeWidth: 340, showHints: true, compact: false, accent: "#8b5cf6",
+  edgeColorByType: true, edgeColorByGroup: true, minimap: true, controls: true, nodeWidth: 340, showHints: true,
+  // Compact by default: hint lines are the first thing to go when the canvas gets dense.
+  // Settings still render on the node when it is expanded — this only drops the hints.
+  compact: true, accent: "#8b5cf6",
 };
 
 export interface Workflow {
@@ -474,6 +482,20 @@ export function imageSeatWhy(n: FlowNode, edges: Edge[]): SeatRefusal {
 }
 
 /**
+ * Where a previz capture can land: every model node whose picture input still has a free seat.
+ *
+ * The panel's candidate list and the send action share this so the dropdown can never offer a
+ * target the action would then refuse — a node whose ports are hidden by its current params
+ * (Wan in text-to-video mode), already full, or filled by a pasted link is simply not a target.
+ */
+export function imageSeatTargets(nodes: FlowNode[], edges: Edge[]): FlowNode[] {
+  return nodes.filter((n) => n.type === "model" && imageSeat(n, edges) !== null);
+}
+
+/** The previz send panel and every "frame → node" action share this one list. */
+export const previzSendTargets = imageSeatTargets;
+
+/**
  * What to call a node in a list: its own title, else its exact model, else its type.
  *
  * A Preview has no model, and a row reading "preview" next to three previews is worse than useless.
@@ -581,6 +603,20 @@ interface State {
   localizeNode: (sourceId: string, langCodes: string[]) => string | null;
   setPrevizScene: (scene: PrevizScene) => void;
   capturePrevizToCanvas: (dataUrl: string, label: string, prompt: string) => string;
+  /**
+   * Capture this camera frame and land it directly on a target node: the frame becomes a media
+   * node wired into the target's free picture input, and the blocking description becomes a
+   * Prompt node wired into its prompt port — one click from previz to "ready to generate",
+   * without the manual wiring `capturePrevizToCanvas` leaves behind.
+   *
+   * Returns the media node's id, or null when nothing could be wired (the action says why).
+   */
+  sendPrevizCaptureToNode: (opts: { dataUrl: string; label: string; prompt: string; targetId: string }) => string | null;
+  sendVideoLastFrameToNode: (opts: { sourceId: string; targetId: string }) => Promise<string | null>;
+  createVideoBridge: (opts: { sourceId: string; targetId?: string; prompt?: string }) => Promise<string | null>;
+  suggestRefs: (opts: { targetId: string; portId: string }) => number;
+  twinNode: (id: string) => string | null;
+  createCharacterPortraits: (characterId: string) => string | null;
   syncPrevizCamsToCanvas: (shots: { label: string; dataUrl: string; prompt: string }[], title: string) => string;
   exportPrevizSnapsToStoryboard: (snaps: { label: string; dataUrl: string; prompt: string; durationSec?: number }[], title: string) => string;
   createPrevizABWorkflow: (startUrl: string, endUrl: string, label: string, prompt: string) => string;
@@ -590,7 +626,8 @@ interface State {
   addLog: (node: string, level: LogEntry["level"], msg: string) => void;
   toast: (msg: string, kind?: Toast["kind"]) => void;
   setSettings: (p: Partial<Settings>) => void;
-  setApi: (key: string, base: string) => void;
+  /** `persist: false` stores the token for this session only (temporary storage). */
+  setApi: (key: string, base: string, persist?: boolean) => void;
   setPanel: (p: Partial<State["panel"]>) => void;
   set: (p: Partial<State>) => void;
   load: (wf: Workflow, opts?: { force?: boolean }) => void;
@@ -662,6 +699,100 @@ function upgradePrevizDataUrl(nodeId: string, itemId: string, dataUrl: string, f
       /* keep local data URL preview offline or if upload fails */
     }
   })();
+}
+
+/** The video a node can be bridged from: its active result, else a video media item. */
+function videoResultUrl(id: string): string | undefined {
+  const s = useStore.getState();
+  const fromResults = (s.runtime[id]?.results ?? []).find((r) => r.type === "video" && r.url)?.url;
+  if (fromResults) return fromResults;
+  const n = s.nodes.find((x) => x.id === id);
+  if (n?.type === "media" && n.data.media === "video") {
+    return ((n.data.items as { url?: string }[]) ?? []).find((i) => i.url)?.url;
+  }
+  return undefined;
+}
+
+/**
+ * ViMax continuity, automatic form: when a node created by "Bridge → …" finishes, its final
+ * frame is wired into the stashed `bridgeTo` target so the next shot starts exactly where this
+ * one ended. The engine calls this right after a done status; a frame-grab failure throws so the
+ * caller can log it — the render itself has already succeeded and must not be failed.
+ */
+export async function continueBridgeAfterRun(sourceId: string, videoUrl: string): Promise<boolean> {
+  const s = useStore.getState();
+  const source = s.nodes.find((n) => n.id === sourceId);
+  const targetId = String(source?.data?.bridgeTo ?? "");
+  if (!source || !targetId) return false;
+  const label = String(source.data.title || source.data.label || "Bridge");
+  const target = s.nodes.find((n) => n.id === targetId);
+  if (!target) {
+    s.addLog(label, "info", "Bridge target is gone — the last frame was not sent");
+    return false;
+  }
+  if (!imageSeat(target, s.edges)) {
+    s.toast(`Bridge target has no free picture input`, "info");
+    return false;
+  }
+  const dataUrl = await grabVideoFrame(videoUrl, "end"); // may throw — the engine logs it
+  // Re-read after the await: the canvas may have moved while the frame was grabbed.
+  const s2 = useStore.getState();
+  const source2 = s2.nodes.find((n) => n.id === sourceId);
+  const target2 = s2.nodes.find((n) => n.id === targetId);
+  if (!source2 || !target2) return false;
+  const seat = imageSeat(target2, s2.edges);
+  if (!seat) return false;
+  const srcLabel = String(source2.data.title || source2.data.label || "Bridge");
+  const baseX = s2.nodes.length ? Math.max(...s2.nodes.map((n) => n.position.x)) + 420 : 80;
+  const mediaNode = makeNode("media", { x: baseX, y: 120 }, { media: "image" });
+  const itemId = uid();
+  const fileName = `${srcLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "bridge"}-last.jpg`;
+  mediaNode.data = {
+    ...mediaNode.data,
+    label: `Last frame · ${srcLabel}`,
+    items: [{ id: itemId, url: dataUrl, name: fileName, preview: dataUrl }],
+  };
+  const staged = [...s2.nodes, mediaNode];
+  const mediaEdge = { source: mediaNode.id, sourceHandle: "out", target: target2.id, targetHandle: seat.id };
+  if (!canConnect(staged, s2.edges, mediaEdge)) return false;
+  s2.snapshot("bridge-handoff");
+  useStore.setState({ nodes: staged, edges: [...s2.edges, { id: `e-${uid()}`, ...mediaEdge }] });
+  upgradePrevizDataUrl(mediaNode.id, itemId, dataUrl, fileName);
+  requoteSoon(target2.id);
+  const targetLabel = String(target2.data.title || target2.data.label || "node");
+  s2.addLog(srcLabel, "ok", `Bridge hand-off → last frame wired into ${targetLabel}`);
+  s2.toast(`Bridge → last frame wired into ${targetLabel}`, "ok");
+  return true;
+}
+
+/**
+ * Land generated portraits on their Character profile: every new image URL becomes a reference
+ * item on the node, so `suggestRefs` and every compatible image input can reuse them as identity
+ * anchors. Called by the engine after a run whose node carries `collectInto`.
+ */
+export function collectPortraitsInto(characterId: string, urls: string[]): boolean {
+  const s = useStore.getState();
+  const ch = s.nodes.find((n) => n.id === characterId);
+  if (!ch || ch.type !== "character" || !urls.length) return false;
+  const items = ((ch.data.items as { id: string; url: string; name?: string; preview?: string }[]) ?? []).slice();
+  const existing = new Set(items.map((i) => i.url));
+  const label = String(ch.data.title || ch.data.name || "Character");
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "portrait";
+  let added = 0;
+  for (const url of urls) {
+    if (existing.has(url)) continue;
+    existing.add(url);
+    items.push({ id: uid(), url, name: `${slug}-portrait-${items.length + 1}.jpg`, preview: url });
+    added++;
+  }
+  if (!added) return false;
+  s.snapshot("character-portraits");
+  useStore.setState({
+    nodes: s.nodes.map((n) => (n.id === characterId ? { ...n, data: { ...n.data, items } } : n)),
+  });
+  s.addLog(label, "ok", `Added ${added} portrait${added > 1 ? "s" : ""} to the Character profile`);
+  s.toast(`Portrait${added > 1 ? "s" : ""} added to ${label}`, "ok");
+  return true;
 }
 
 /**
@@ -839,6 +970,7 @@ export const useStore = create<State>((set, get) => ({
   addNode: (n) => {
     get().snapshot();
     set((s) => ({ nodes: [...s.nodes.map((x) => (x.selected ? { ...x, selected: false } : x)), { ...n, selected: true }] }));
+    if (n.type === "model" && !isDemoRoute()) requoteSoon(n.id);
   },
 
   updateData: (id, patch, tag) => {
@@ -1366,6 +1498,318 @@ export const useStore = create<State>((set, get) => ({
     return mediaNode.id;
   },
 
+  sendPrevizCaptureToNode: ({ dataUrl, label, prompt, targetId }) => {
+    const s = get();
+    const target = s.nodes.find((n) => n.id === targetId);
+    if (!target) return null;
+    const seat = imageSeat(target, s.edges);
+    if (!seat) {
+      const why = imageSeatWhy(target, s.edges);
+      s.toast(why === "pasted" ? "That node's picture input is filled by a pasted link" : "That node has no free picture input", "info");
+      return null;
+    }
+    const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 420 : 80;
+    const baseY = 120;
+    const mediaNode = makeNode("media", { x: baseX, y: baseY }, { media: "image" });
+    const itemId = uid();
+    const fileName = `${label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "previz"}.jpg`;
+    mediaNode.data = { ...mediaNode.data, label: `Previz · ${label}`, items: [{ id: itemId, url: dataUrl, name: fileName, preview: dataUrl }] };
+    // Stage the new node into the list before validating: canConnect looks its source up, and a
+    // node that isn't in the list yet would read as "no such source" and refuse everything.
+    const staged = [...s.nodes, mediaNode];
+    const mediaEdge = { source: mediaNode.id, sourceHandle: "out", target: target.id, targetHandle: seat.id };
+    if (!canConnect(staged, s.edges, mediaEdge)) return null;
+    // The blocking description rides along as a Prompt node — but a prompt input holds one
+    // connected source, so when the target already has one, the user's prompt stays put and
+    // only the frame is sent. The toast says which happened.
+    const promptPort = prompt.trim()
+      ? inPorts(target).find((p) => p.id === "prompt" && (Array.isArray(p.type) ? p.type.includes("text") : p.type === "text"))
+      : undefined;
+    const promptNode = makeNode("prompt", { x: baseX, y: baseY + 330 });
+    promptNode.data = { ...promptNode.data, label: `Blocking · ${label}`, text: prompt };
+    const hasPromptWire = !!promptPort && s.edges.some((e) => e.target === target.id && e.targetHandle === promptPort.id);
+    const wirePrompt = !!promptPort && !hasPromptWire;
+    const promptEdge = wirePrompt && promptPort
+      ? { source: promptNode.id, sourceHandle: "out", target: target.id, targetHandle: promptPort.id }
+      : null;
+    s.snapshot("previz-send-to-node");
+    set({
+      nodes: [...staged, ...(wirePrompt ? [promptNode] : [])],
+      edges: [...s.edges, { id: `e-${uid()}`, ...mediaEdge }, ...(promptEdge ? [{ id: `e-${uid()}`, ...promptEdge }] : [])],
+    });
+    upgradePrevizDataUrl(mediaNode.id, itemId, dataUrl, fileName);
+    requoteSoon(target.id);
+    const targetLabel = target.data.title || target.data.label || "node";
+    if (!get().apiKeySet) {
+      s.toast("Capture wired locally — add an API key so it can upload and generate", "info");
+    } else {
+      const suffix = wirePrompt || !promptPort ? "" : " (kept existing prompt)";
+      s.toast(`Sent "${label}" → ${targetLabel}${suffix}`, "ok");
+    }
+    return mediaNode.id;
+  },
+
+  /**
+   * ViMax continuity, direct form: grab the last frame of a rendered video (or a video media
+   * node) and wire it into another node's free picture input. Image only — the target's own
+   * prompt is never touched.
+   */
+  sendVideoLastFrameToNode: async ({ sourceId, targetId }) => {
+    const videoUrl = videoResultUrl(sourceId);
+    if (!videoUrl) {
+      get().toast("That node has no rendered video to grab a frame from", "info");
+      return null;
+    }
+    let dataUrl: string;
+    try {
+      dataUrl = await grabVideoFrame(videoUrl, "end");
+    } catch (e: any) {
+      get().toast(e?.message ?? "Couldn't grab the video's last frame", "err");
+      return null;
+    }
+    // Re-read the graph: the grab took time and the canvas may have moved on.
+    const s = get();
+    const source = s.nodes.find((n) => n.id === sourceId);
+    const target = s.nodes.find((n) => n.id === targetId);
+    if (!source || !target) return null;
+    const seat = imageSeat(target, s.edges);
+    if (!seat) {
+      const why = imageSeatWhy(target, s.edges);
+      s.toast(why === "pasted" ? "That node's picture input is filled by a pasted link" : "That node has no free picture input", "info");
+      return null;
+    }
+    const label = String(source.data.title || source.data.label || "video");
+    const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 420 : 80;
+    const mediaNode = makeNode("media", { x: baseX, y: 120 }, { media: "image" });
+    const itemId = uid();
+    const fileName = `${label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "frame"}-last.jpg`;
+    mediaNode.data = { ...mediaNode.data, label: `Last frame · ${label}`, items: [{ id: itemId, url: dataUrl, name: fileName, preview: dataUrl }] };
+    const staged = [...s.nodes, mediaNode];
+    const mediaEdge = { source: mediaNode.id, sourceHandle: "out", target: target.id, targetHandle: seat.id };
+    if (!canConnect(staged, s.edges, mediaEdge)) return null;
+    s.snapshot("video-last-frame-to-node");
+    set({ nodes: staged, edges: [...s.edges, { id: `e-${uid()}`, ...mediaEdge }] });
+    upgradePrevizDataUrl(mediaNode.id, itemId, dataUrl, fileName);
+    requoteSoon(target.id);
+    const targetLabel = String(target.data.title || target.data.label || "node");
+    if (!get().apiKeySet) {
+      s.toast("Frame wired locally — add an API key so it can upload and generate", "info");
+    } else {
+      s.toast(`Last frame of "${label}" → ${targetLabel}`, "ok");
+    }
+    return mediaNode.id;
+  },
+
+  /**
+   * ViMax continuity, bridge form: the clip that carries the cut. Grabs the source's last frame,
+   * builds a short Wan 3.0 first-frame clip (the bridge prompt is editable), and — when a target
+   * is chosen — stashes it as `bridgeTo` so the engine wires the bridge's own last frame into
+   * that target the moment it renders (see `continueBridgeAfterRun`).
+   */
+  createVideoBridge: async ({ sourceId, targetId, prompt }) => {
+    const s0 = get();
+    const source0 = s0.nodes.find((n) => n.id === sourceId);
+    if (!source0) return null;
+    const videoUrl = videoResultUrl(sourceId);
+    if (!videoUrl) {
+      s0.toast("That node has no rendered video to bridge from", "info");
+      return null;
+    }
+    // Validate the stashed target before spending a frame grab on it.
+    let targetLabel = "";
+    if (targetId) {
+      const t = s0.nodes.find((n) => n.id === targetId);
+      const seat = t ? imageSeat(t, s0.edges) : null;
+      if (!t || !seat) {
+        const why = t ? imageSeatWhy(t, s0.edges) : null;
+        s0.toast(
+          !t ? "The bridge target no longer exists" : why === "pasted" ? "That node's picture input is filled by a pasted link" : "That node has no free picture input",
+          "info"
+        );
+        return null;
+      }
+      targetLabel = String(t.data.title || t.data.label || "node");
+    }
+    let dataUrl: string;
+    try {
+      dataUrl = await grabVideoFrame(videoUrl, "end");
+    } catch (e: any) {
+      get().toast(e?.message ?? "Couldn't grab the video's last frame", "err");
+      return null;
+    }
+    const s = get();
+    const source = s.nodes.find((n) => n.id === sourceId);
+    if (!source) return null;
+    const label = String(source.data.title || source.data.label || "video");
+    const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 420 : 80;
+    const frameNode = makeNode("media", { x: baseX, y: 120 }, { media: "image" });
+    const itemId = uid();
+    const fileName = `${label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "bridge"}-frame.jpg`;
+    frameNode.data = { ...frameNode.data, label: `Bridge frame · ${label}`, items: [{ id: itemId, url: dataUrl, name: fileName, preview: dataUrl }] };
+    const bridge = makeNode("model", { x: baseX + 440, y: 160 }, { modelId: "wan-3.0" });
+    bridge.data = {
+      ...bridge.data,
+      label: `Bridge · ${label}`,
+      params: { ...(bridge.data.params ?? {}), mode: "first-frame", resolution: "480P", duration: 3 },
+      ...(targetId ? { bridgeTo: targetId } : {}),
+    };
+    const promptNode = makeNode("prompt", { x: baseX + 440, y: 440 });
+    promptNode.data = { ...promptNode.data, label: `Bridge prompt · ${label}`, text: (prompt ?? BRIDGE_PROMPT).trim() || BRIDGE_PROMPT };
+    const staged = [...s.nodes, frameNode, bridge, promptNode];
+    const frameEdge = { source: frameNode.id, sourceHandle: "out", target: bridge.id, targetHandle: "firstFrame" };
+    const promptEdge = { source: promptNode.id, sourceHandle: "out", target: bridge.id, targetHandle: "prompt" };
+    // The bridge is brand new — if either wire refuses here, something is structurally wrong.
+    if (!canConnect(staged, s.edges, frameEdge)) return null;
+    const wirePrompt = canConnect(staged, s.edges, promptEdge);
+    s.snapshot("video-bridge");
+    set({
+      nodes: staged,
+      edges: [...s.edges, { id: `e-${uid()}`, ...frameEdge }, ...(wirePrompt ? [{ id: `e-${uid()}`, ...promptEdge }] : [])],
+    });
+    upgradePrevizDataUrl(frameNode.id, itemId, dataUrl, fileName);
+    requoteSoon(bridge.id);
+    if (!get().apiKeySet) {
+      s.toast("Bridge built locally — add an API key so it can generate", "info");
+    } else if (targetId) {
+      s.toast(`Bridge ready — when it renders, its last frame auto-wires into ${targetLabel}`, "ok");
+    } else {
+      s.toast("Bridge ready — run it, then send its last frame onward", "ok");
+    }
+    return bridge.id;
+  },
+
+  /**
+   * Auto-fill a picture input from the canvas — the deterministic tier of ViMax's reference
+   * selector: character profiles first (identity anchors), then finished image results most
+   * recent first, then still image sets. Wired in that order until the port is full, and only
+   * among candidates the connection rules already accept (type, capacity, no loops).
+   */
+  suggestRefs: ({ targetId, portId }) => {
+    const s = get();
+    const t = s.nodes.find((n) => n.id === targetId);
+    const port = t ? inPorts(t).find((p) => p.id === portId) : undefined;
+    if (!t || !port) return 0;
+    const want = Array.isArray(port.type) ? port.type : [port.type];
+    if (!want.includes("image")) {
+      s.toast("Auto-fill works on picture inputs", "info");
+      return 0;
+    }
+    const typeRank = (n: FlowNode): number => {
+      if (n.type === "character") return 0;
+      if (n.type === "model") return (s.runtime[n.id]?.results ?? []).some((r) => r.type === "image") ? 1 : 9;
+      if (n.type === "media") return n.data.media === "image" ? 2 : 9;
+      return 9; // preview / parser / prompt — never auto-wired as a reference
+    };
+    const recency = (id: string) => s.runtime[id]?.finishedAt ?? 0;
+    const rows: { c: ConnCandidate; n: FlowNode }[] = [];
+    for (const c of connCandidates(s.nodes, s.edges, targetId, portId)) {
+      if (!c.addable || c.connected) continue;
+      const n = s.nodes.find((x) => x.id === c.id);
+      if (!n || typeRank(n) >= 9) continue;
+      rows.push({ c, n });
+    }
+    rows.sort((a, b) => typeRank(a.n) - typeRank(b.n) || recency(b.n.id) - recency(a.n.id));
+    if (!rows.length) {
+      s.toast("No unconnected picture sources left to wire", "info");
+      return 0;
+    }
+    let edgesNow = s.edges;
+    let wired = 0;
+    for (const { c } of rows) {
+      const edge = { id: `e-${uid()}`, source: c.id, sourceHandle: c.sourceHandle, target: targetId, targetHandle: portId };
+      if (!canConnect(s.nodes, edgesNow, edge)) continue;
+      edgesNow = [...edgesNow, edge];
+      wired++;
+    }
+    if (!wired) {
+      s.toast("Every compatible source is already connected", "info");
+      return 0;
+    }
+    s.snapshot("suggest-refs");
+    set({ edges: edgesNow });
+    requoteSoon(targetId);
+    s.toast(`Wired ${wired} reference${wired > 1 ? "s" : ""}`, "ok");
+    return wired;
+  },
+
+  /**
+   * Compare — the ViMax best-of-k shape as a canvas action: a wired twin of this node placed
+   * below it, with every incoming wire copied (the clipboard deliberately keeps only wires
+   * *between* copied nodes, so a plain duplicate arrives unplugged). The twin always runs; this
+   * node keeps its result when it has one, so the two sit side by side. Switch the twin's model
+   * and re-run it to compare across models instead of takes.
+   */
+  twinNode: (id) => {
+    const s = get();
+    const src = s.nodes.find((n) => n.id === id);
+    if (!src || src.type !== "model") return null;
+    const clone = { ...structuredClone(src), id: uid(), selected: false, position: { x: src.position.x, y: src.position.y + 380 } } as FlowNode;
+    const inbound = s.edges.filter((e) => e.target === id);
+    const staged = [...s.nodes, clone];
+    const newEdges: Edge[] = [];
+    for (const e of inbound) {
+      const ne = { id: `e-${uid()}`, source: e.source, sourceHandle: e.sourceHandle, target: clone.id, targetHandle: e.targetHandle };
+      if (canConnect(staged, [...s.edges, ...newEdges], ne)) newEdges.push(ne);
+    }
+    s.snapshot("twin-compare");
+    set({ nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), clone], edges: [...s.edges, ...newEdges] });
+    const origDone = !!s.runtime[id]?.results?.length;
+    s.toast(
+      origDone ? "Twin created and running — this result stays for side-by-side comparison" : "Twin created — both are running",
+      "info"
+    );
+    // engine.ts imports this store, so the run goes through the same lazy path requoteSoon uses.
+    void import("./engine")
+      .then((m) => m.runNodes([id, clone.id], false, origDone ? [clone.id] : [id, clone.id]))
+      .catch(() => undefined);
+    return clone.id;
+  },
+
+  /**
+   * Portrait sheet for a Character profile: a Nano Banana node whose prompt carries the profile's
+   * identity, optionally anchored by the reference photos already on it. The node is tagged
+   * `collectInto` so the engine lands its images back on the profile the moment it renders —
+   * identity refs then feed `suggestRefs` and every compatible image input.
+   */
+  createCharacterPortraits: (characterId) => {
+    const s = get();
+    const ch = s.nodes.find((n) => n.id === characterId);
+    if (!ch || ch.type !== "character") return null;
+    const name = String(ch.data.title ?? ch.data.name ?? "").trim() || "the character";
+    const desc = String(ch.data.description ?? "").trim().slice(0, 900);
+    const baseX = s.nodes.length ? Math.max(...s.nodes.map((n) => n.position.x)) + 420 : 80;
+    const promptNode = makeNode("prompt", { x: baseX, y: 120 });
+    const text = `Character portrait of ${name}: ${desc || "consistent face, hairstyle and wardrobe"}. Front-facing head-and-shoulders view on a neutral background with even lighting — a reference image for keeping this character identical across every shot.`;
+    promptNode.data = { ...promptNode.data, label: `Portrait prompt · ${name}`, text };
+    const img = makeNode("model", { x: baseX + 440, y: 160 }, { modelId: "nano-banana" });
+    img.data = {
+      ...img.data,
+      label: `Portraits · ${name}`,
+      params: { ...(img.data.params ?? {}), aspect_ratio: "3:4" },
+      collectInto: characterId,
+    };
+    const staged = [...s.nodes, promptNode, img];
+    const newEdges: Edge[] = [];
+    const pEdge = { id: `e-${uid()}`, source: promptNode.id, sourceHandle: "out", target: img.id, targetHandle: "prompt" };
+    if (canConnect(staged, s.edges, pEdge)) newEdges.push(pEdge);
+    // Existing reference photos anchor the new portrait — but only when there are any: an edge
+    // carrying nothing but the profile's text has no business on an image port.
+    const hasRefs = ((ch.data.items as { url?: string }[]) ?? []).some((i) => i.url);
+    if (hasRefs) {
+      const cEdge = { id: `e-${uid()}`, source: characterId, sourceHandle: "out", target: img.id, targetHandle: "images" };
+      if (canConnect(staged, [...s.edges, ...newEdges], cEdge)) newEdges.push(cEdge);
+    }
+    if (!newEdges.some((e) => e.targetHandle === "prompt")) return null;
+    s.snapshot("character-portraits");
+    set({ nodes: [...s.nodes.map((n) => ({ ...n, selected: false })), promptNode, img], edges: [...s.edges, ...newEdges] });
+    requoteSoon(img.id);
+    s.toast(`Portrait run started for ${name} — results land on the profile automatically`, "info");
+    void import("./engine")
+      .then((m) => m.runNodes([img.id], false, [img.id]))
+      .catch(() => undefined);
+    return img.id;
+  },
+
   syncPrevizCamsToCanvas: (shots, title) => {
     const s = get();
     if (!shots.length) return "";
@@ -1593,10 +2037,10 @@ export const useStore = create<State>((set, get) => ({
     setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), 4500);
   },
   setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
-  setApi: (key, base) => {
+  setApi: (key, base, persist) => {
     const prevKey = auth.apiKey;
     const prevBase = auth.baseUrl;
-    setAuth(key, base);
+    setAuth(key, base, persist === false ? { persist: false } : undefined);
     if (auth.apiKey !== prevKey || auth.baseUrl !== prevBase) clearHistoryCache();
     set({ apiKeySet: !!auth.apiKey, baseUrl: auth.baseUrl });
   },

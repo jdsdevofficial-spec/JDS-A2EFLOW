@@ -109,6 +109,12 @@ export interface ModelDef {
   endpoint: string;
   detail?: (id: string) => string;
   sync?: (res: any) => Result[];
+  /**
+   * Pick this task's record out of a detail response that carries a list instead of one object
+   * (Kling's asset list, for example). Receives the parsed `data` and the polled task id; without
+   * it the poller reads the first record of the response, which is only right by accident.
+   */
+  pick?: (data: any, id: string) => any;
   named?: boolean;
   fields: Field[];
   ports: Port[];

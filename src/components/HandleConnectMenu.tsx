@@ -167,6 +167,23 @@ export function HandleConnectMenu({
           </div>
         )}
 
+        {isTarget &&
+          types.includes("image") &&
+          inRows.some((c) => c.addable && !c.connected) && (
+            <button
+              type="button"
+              className="flex w-full items-center gap-1.5 border-b border-line/70 px-2 py-1 text-left text-[10px] text-ink transition hover:bg-panel2"
+              title="Character profiles first, then the most recent image results, then image sets — only while the port has room"
+              onClick={() => {
+                const wired = S().suggestRefs({ targetId: menu.nodeId, portId: menu.handleId });
+                if (wired) onClose();
+              }}
+            >
+              <span aria-hidden>✨</span>
+              <span className="min-w-0 flex-1 truncate">Auto-fill picture inputs</span>
+            </button>
+          )}
+
         <div className="max-h-48 overflow-y-auto py-0.5" onMouseLeave={() => onHoverTarget?.(null)}>
           {totalCount === 0 && (
             <div className="space-y-1.5 p-2 text-[10px] text-mute">

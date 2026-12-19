@@ -39,13 +39,32 @@ export function NodeShell(p: Props) {
   const upd = useStore((s) => s.updateData);
   const effectiveResize = p.collapsed && p.resize === "both" ? "h" : p.resize;
   const onHeaderDoubleClick = (e: React.MouseEvent) => {
+    // Interactive targets fall through to the node-wide handler below, which
+    // skips them — a no-collapse node's header still opens the inspector.
     if (p.noCollapse) return;
     const el = e.target as HTMLElement | null;
     if (el?.closest("input, textarea, select, button, .react-flow__handle")) return;
+    e.stopPropagation();
     upd(p.id, { collapsed: !p.collapsed });
+  };
+  /**
+   * Double-click anywhere on the node (outside its inputs and controls) opens
+   * its settings in the side inspector — the decluttered path: the node stays
+   * a strip, the panel holds the settings. The header keeps its own meaning
+   * (collapse/expand) and stops propagation so the two never both fire.
+   */
+  const onNodeDoubleClick = (e: React.MouseEvent) => {
+    const el = e.target as HTMLElement | null;
+    if (el?.closest("input, textarea, select, button, .react-flow__handle, [contenteditable='true']")) return;
+    const S = useStore.getState();
+    useStore.setState((s) => ({
+      nodes: s.nodes.map((n) => ({ ...n, selected: n.id === p.id })),
+    }));
+    S.setPanel({ open: true, tab: "inspect" });
   };
   return (
     <div
+      onDoubleClick={onNodeDoubleClick}
       className={cx(
         "a2e-node relative w-full rounded-2xl border bg-panel text-ink shadow-xl shadow-black/20",
         p.running && "a2e-running",

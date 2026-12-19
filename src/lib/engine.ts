@@ -167,7 +167,7 @@ export function extractResults(def: ModelDef, data: any, sent: Set<string>): Res
   });
 }
 
-function taskIds(data: any): string[] {
+export function taskIds(data: any): string[] {
   if (Array.isArray(data)) return data.map((d) => d?._id || d?.id).filter(Boolean);
   if (data?.all_records?.length > 1) return data.all_records.map((r: any) => r._id).filter(Boolean);
   const id = data?._id || data?.id || data?.task_id;
@@ -217,7 +217,7 @@ async function poll(def: ModelDef, id: string, signal: AbortSignal, onTick: (s: 
  * honest outcome (they used to vanish: one failure aborted the whole group). A
  * user-initiated abort still cancels everything.
  */
-async function gather(
+export async function gather(
   def: ModelDef,
   ids: string[],
   signal: AbortSignal,

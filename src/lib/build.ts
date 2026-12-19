@@ -289,8 +289,8 @@ function numericBody(value: any, key?: string, keepDurationString = false): any 
   return value;
 }
 
-export async function buildRequest(id: string, preview: boolean, opts?: { noExtra?: boolean }): Promise<{ def: ModelDef; body: any; error?: string; note?: string; over: Over[]; textContributions: TextContribution[]; extraKeys: string[] }> {
-  const node = st().nodes.find((n) => n.id === id);
+export async function buildRequest(id: string, preview: boolean, opts?: { noExtra?: boolean; node?: FlowNode }): Promise<{ def: ModelDef; body: any; error?: string; note?: string; over: Over[]; textContributions: TextContribution[]; extraKeys: string[] }> {
+  const node = opts?.node ?? st().nodes.find((n) => n.id === id);
   const def = getDef(node?.data.modelId);
   if (!node || !def) throw new Error("Unknown node");
   const params = normalizeParams(def, node.data.params);

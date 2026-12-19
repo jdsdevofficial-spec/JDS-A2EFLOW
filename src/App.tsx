@@ -3,6 +3,10 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { loadSaved, useStore, workflowUnsaved } from "./lib/store";
 import { resumeInterrupted } from "./lib/engine";
 import { bootstrapSync } from "./lib/bootstrap";
+import { DEMO_PRESETS } from "./lib/demo-presets";
+import { setActualOutputs } from "./lib/demoRun";
+import { takePendingSetup } from "./lib/pendingSetup";
+import { FirstRunChecklist } from "./components/FirstRunChecklist";
 import type { PublicSupabaseConfig } from "./lib/supabase/client";
 import { DEFAULT_TEMPLATE_ID, TEMPLATES } from "./lib/templates";
 import { isDemoRoute, lockPresetWorkflow } from "./lib/demoMode";
@@ -45,12 +49,42 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
   // A2E — reattach to it rather than leaving the node idle with no result.
   useEffect(() => {
     void resumeInterrupted();
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("studio") === "previz") {
+      useStore.getState().set({ modal: "previz" });
+    }
+  }, []);
+
+  // A ?setup= deep link from the landing hands its preset over through the
+  // pendingSetup slot — consumed HERE, after module boot has restored the saved
+  // graph, so the link wins without racing that restore. The slot is taken only
+  // when the canvas actually mounts, so a failed load that retries re-applies it.
+  useEffect(() => {
+    const id = takePendingSetup();
+    if (!id) return;
+    const preset = DEMO_PRESETS.find((p) => p.id === id);
+    if (!preset) return;
+    const S = useStore.getState();
+    setActualOutputs(preset.outputs ?? null);
+    // Same path as the demo's preset buttons: unsaved work asks first, a clean
+    // canvas simply becomes the setup the link promised.
+    S.load(preset.build());
+    S.toast(
+      preset.outputs
+        ? `Loaded “${preset.name}” — runs land this workflow's actual model outputs`
+        : `Loaded “${preset.name}” — sample media is on the nodes`,
+      "ok",
+    );
   }, []);
 
   // Restore the signed-in user's workflows/settings from the cloud. Runs after
   // first paint so a slow network can never blank the canvas.
   useEffect(() => {
-    if (!isDemoRoute()) void bootstrapSync(saved, supabaseConfig);
+    if (isDemoRoute()) return;
+    void bootstrapSync(saved, supabaseConfig).finally(() => {
+      // Populate live catalog estimates as soon as the local/cloud workflow is ready.
+      // Silent mode avoids a toast on every page load; the toolbar total updates as quotes land.
+      void import("./lib/engine").then((engine) => engine.quoteAll({ silent: true })).catch(() => undefined);
+    });
   }, [supabaseConfig]);
 
   useEffect(() => {
@@ -155,6 +189,9 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
           <Sidebar />
           <main className="relative min-w-0 flex-1">
             <Canvas />
+            {/* Post-sign-in setup checklist — the signed-in canvas only; the
+                demo route never shows it (nothing there needs a token). */}
+            {!isDemoRoute() && <FirstRunChecklist />}
           </main>
           <RightPanel />
         </div>

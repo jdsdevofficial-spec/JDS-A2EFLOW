@@ -12,6 +12,10 @@ export interface DryRunStep {
   reason?: string;
   dependencies: string[];
   quote?: number;
+  /** For a step that will run: brand-new work, or a retry of a failed/interrupted attempt. */
+  prior?: "new" | "retry";
+  /** A kept result whose upstream is about to re-run — correct now, stale after this run. */
+  staleUpstream?: boolean;
 }
 
 export interface DryRunPlan {
@@ -82,6 +86,15 @@ export function createDryRunPlan(
   let unpriced = 0;
   let estimatedCost = 0;
   const byId = new Map(nodes.map((node) => [node.id, node]));
+  // The set of steps this run will actually send — computed up front so a kept
+  // result can tell whether its upstream is about to change underneath it.
+  const readyIds = new Set(
+    sorted.filter((id) => {
+      const current = runtime[id];
+      const done = current?.status === "done" && !!current.results?.length;
+      return viability(id).ok && !done;
+    }),
+  );
   const steps = sorted.map((id, i): DryRunStep => {
     const node = byId.get(id)!;
     const def = getDef(node.data.modelId);
@@ -97,6 +110,7 @@ export function createDryRunPlan(
       if (typeof quote === "number" && Number.isFinite(quote)) estimatedCost += quote;
       else unpriced++;
     }
+    const dependencies = (deps.get(id) ?? []).filter((dep) => byId.has(dep));
     return {
       index: i + 1,
       id,
@@ -104,8 +118,14 @@ export function createDryRunPlan(
       model: def?.name ?? node.data.modelId ?? "Unavailable model",
       state,
       reason: verdict.reason,
-      dependencies: (deps.get(id) ?? []).filter((dep) => byId.has(dep)),
+      dependencies,
       quote: typeof quote === "number" && Number.isFinite(quote) ? quote : undefined,
+      ...(state === "ready"
+        ? { prior: (current?.status === "error" || current?.interruptedAt ? "retry" : "new") as "new" | "retry" }
+        : {}),
+      ...(state === "reuse" && dependencies.some((dep) => readyIds.has(dep))
+        ? { staleUpstream: true }
+        : {}),
     };
   });
   return {

@@ -1,10 +1,11 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useStore } from "@/lib/store";
-import { DEMO_PRESETS, emptyWorkflow } from "@/lib/demo-presets";
+import { DEMO_PRESETS, emptyWorkflow, presetFromSearch, type DemoPreset } from "@/lib/demo-presets";
 import { setActualOutputs } from "@/lib/demoRun";
+import { setPendingSetup } from "@/lib/pendingSetup";
+import { DemoCanvas } from "@/components/DemoCanvasLoader";
 
 /**
  * The interactive demo: the real canvas, no sign-up required. Runs here are
@@ -14,20 +15,43 @@ import { setActualOutputs } from "@/lib/demoRun";
  * Everything here is local to the browser; without a session, cloud sync is a
  * silent no-op (sync.pushWorkflow returns false when signed out).
  *
+ * Loading is a progress experience, not a promise — staged copy, Retry, and a
+ * sample fallback live in components/DemoCanvasLoader. `?setup=<id>` deep links
+ * are handed to the canvas through the pendingSetup slot (set here during
+ * render, before the lazily imported canvas mounts) so they survive both a
+ * slow first load and a retry: the slot is only taken when the canvas actually
+ * mounts, after its boot has restored the saved graph.
+ *
  * The banners are laid out in normal flow ABOVE the canvas (flex column), not
  * overlaid on top of it — an absolute banner sat on the app's top bar, making
  * the header unreadable and swallowing clicks on the panel-collapse buttons.
  */
-const App = dynamic(() => import("@/App"), {
-  ssr: false,
-  loading: () => (
-    <div role="status" className="flex h-full w-full items-center justify-center bg-bg text-sm text-mute">
-      Loading the demo canvas… first load takes a few seconds — if nothing appears, refresh the page.
-    </div>
-  ),
-});
-
 export default function DemoPage() {
+  /**
+   * Queue a `?setup=` deep link BEFORE the canvas mounts. App consumes the slot
+   * in an effect after its module-level boot has restored the saved graph — so
+   * the deep-linked preset always wins, without racing that boot, and a retry
+   * that remounts the canvas re-applies it. Preset buttons below load
+   * directly: by then the canvas is already up.
+   */
+  if (typeof window !== "undefined") {
+    const deepLink = presetFromSearch(window.location.search);
+    if (deepLink) setPendingSetup(deepLink.id);
+  }
+
+  /** Load a preset exactly like its button does. */
+  const loadPreset = (p: DemoPreset) => {
+    const S = useStore.getState();
+    setActualOutputs(p.outputs ?? null);
+    S.load(p.build());
+    S.toast(
+      p.outputs
+        ? `Loaded “${p.name}” — runs land this workflow's actual model outputs`
+        : `Loaded “${p.name}” — sample media is on the nodes`,
+      "ok",
+    );
+  };
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden">
       {/* banner: identity, way home, and route to the real canvas */}
@@ -56,12 +80,7 @@ export default function DemoPage() {
           <button
             key={p.id}
             title={p.desc}
-            onClick={() => {
-              const S = useStore.getState();
-              setActualOutputs(p.outputs ?? null);
-              S.load(p.build());
-              S.toast(p.outputs ? `Loaded “${p.name}” — runs land this workflow's actual model outputs` : `Loaded “${p.name}” — sample media is on the nodes`, "ok");
-            }}
+            onClick={() => loadPreset(p)}
             className="rounded-md border border-line bg-panel px-2.5 py-1 text-[11px] text-ink transition hover:border-accent hover:text-accent"
           >
             {p.name}
@@ -83,7 +102,7 @@ export default function DemoPage() {
 
       {/* the canvas takes exactly the remaining space */}
       <div className="min-h-0 flex-1">
-        <App />
+        <DemoCanvas />
       </div>
     </div>
   );

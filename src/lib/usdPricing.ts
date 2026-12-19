@@ -392,6 +392,42 @@ function exactCatalogKey(endpoint: string, body: Record<string, any>, opts?: Usd
   if (endpoint === "/v1/productAvatar/start") return "image_product";
   // Grok Imagine Image publishes no catalog row; the observed-charge table prices it.
   if (endpoint === "/v1/userGrokImage/start") return "grok_imagine_image";
+  if (endpoint === "/v1/pixverseV7Video/start") {
+    // Reference videos add their measured length to the billed seconds; without real media
+    // metadata the honest estimate is none. Images and audio references are free of surcharge.
+    if (Array.isArray(body.reference_video_urls) && body.reference_video_urls.length) return null;
+    const q = token(body.quality);
+    return ["480p", "720p", "1080p", "2k"].includes(q) ? `pixverse_v7_${q}_per_sec` : null;
+  }
+  if (endpoint === "/v1/seedanceVideo/start") {
+    const r = token(body.resolution);
+    return r === "480p" || r === "720p" ? `seedance_video_${r}_per_sec` : null;
+  }
+  if (endpoint === "/v1/watermark/start") return "watermark";
+  if (endpoint === "/v1/userPhotobook/start") return "photobook";
+  if (endpoint === "/v1/klingAssets/voices") return "kling_custom_voice";
+  if (endpoint === "/v1/userVoice/training") {
+    const m = String(body.model ?? "a2e");
+    return ["a2e", "cartesia", "minimax", "elevenlabs"].includes(m) ? `voice_clone_model_costs.${m}` : null;
+  }
+  if (endpoint === "/v1/userUpscale/start") {
+    const mv = String(body.model_version ?? "v1");
+    // The quoter probes the source: measured seconds mean a video, no measurement means an image.
+    const videoSeconds = opts?.inputVideoSecondsMeasured ? measuredSeconds(opts.inputVideoSeconds) : null;
+    if (mv === "v2") {
+      const r = token(body.mediakit_resolution);
+      // 4K has no v2 catalog row, and a v2 run whose source could not be measured stays unpriced
+      // rather than borrowing the per-use image rate for a per-second video job.
+      if ((r !== "1080p" && r !== "2k") || videoSeconds === null) return null;
+      const tier = body.mediakit_tool_version === "professional" ? "professional" : "standard";
+      return `upscale_v2_${tier}_${r}_per_second`;
+    }
+    if (mv === "kie_image") {
+      const f = n(body.upscale_factor);
+      return f === 2 ? "upscale_kie_image_2k" : f === 4 ? "upscale_kie_image_4k" : f === 8 ? "upscale_kie_image_8k" : null;
+    }
+    return videoSeconds !== null && videoSeconds > 0 ? "upscale_video_per_second" : "upscale_image";
+  }
   return null;
 }
 
@@ -426,6 +462,12 @@ export function estimateFromUsdCatalog(
   let price = basePrice;
   if (model.endpoint === "/v1/userWan25/start" && String(body.model ?? "") === "wan2.6-i2v-flash" && body.audio) {
     const mult = n(multipliers?.wan26_flash_audio_multiplier);
+    if (mult === undefined || mult <= 0) return null;
+    price = basePrice * mult;
+  }
+  // Seedance 1.5's audio track doubles the per-second rate (seedance_audio_multiplier ×2).
+  if (model.endpoint === "/v1/seedanceVideo/start" && body.generate_audio) {
+    const mult = n(multipliers?.seedance_audio_multiplier);
     if (mult === undefined || mult <= 0) return null;
     price = basePrice * mult;
   }
@@ -608,6 +650,22 @@ export function estimateFromUsdCatalog(
       key,
       basisNote: "billed per requested layer",
     };
+  }
+
+  // Photobook = flat setup + a per-photo charge (photobook + photobook_per_image × total_count).
+  if (model.endpoint === "/v1/userPhotobook/start") {
+    const perImage = n(usdPrices["photobook_per_image"]);
+    if (unit !== "per_use" || perImage === undefined || unitOf(units["photobook_per_image"]) !== "per_image") return null;
+    const photos = n(body.total_count) ?? 4;
+    const totalUsd = price + perImage * photos;
+    return { totalUsd, unitUsd: price, unit, unitCount: 1, key, basisNote: `${photos} photos at ${formatUsd(perImage)} each` };
+  }
+
+  // V1/V2 video upscale bills per second of the source video; the quoter probed the real length.
+  if (model.endpoint === "/v1/userUpscale/start" && unit === "per_second") {
+    const secs = opts?.inputVideoSecondsMeasured ? measuredSeconds(opts.inputVideoSeconds) : null;
+    if (secs === null || secs <= 0) return null;
+    return { totalUsd: price * secs, unitUsd: price, unit, unitCount: round2(secs), key, basisNote: "source video, est. metadata" };
   }
 
   const count = countOf(body);

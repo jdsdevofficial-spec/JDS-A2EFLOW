@@ -65,7 +65,10 @@ export function migrateSettings<T extends Settings & { _rev?: number }>(saved: T
 
 export const defaultSettings: Settings = {
   theme: "dark", background: "dots", gridSize: 24, snap: false, edgeType: "default", edgeWidth: 2, edgeAnimated: false,
-  edgeColorByType: true, edgeColorByGroup: true, minimap: true, controls: true, nodeWidth: 340, showHints: true, compact: false, accent: "#8b5cf6",
+  edgeColorByType: true, edgeColorByGroup: true, minimap: true, controls: true, nodeWidth: 340, showHints: true,
+  // Compact by default: hint lines are the first thing to go when the canvas gets dense.
+  // Settings still render on the node when it is expanded — this only drops the hints.
+  compact: true, accent: "#8b5cf6",
 };
 
 export interface Workflow {
@@ -623,7 +626,8 @@ interface State {
   addLog: (node: string, level: LogEntry["level"], msg: string) => void;
   toast: (msg: string, kind?: Toast["kind"]) => void;
   setSettings: (p: Partial<Settings>) => void;
-  setApi: (key: string, base: string) => void;
+  /** `persist: false` stores the token for this session only (temporary storage). */
+  setApi: (key: string, base: string, persist?: boolean) => void;
   setPanel: (p: Partial<State["panel"]>) => void;
   set: (p: Partial<State>) => void;
   load: (wf: Workflow, opts?: { force?: boolean }) => void;
@@ -966,6 +970,7 @@ export const useStore = create<State>((set, get) => ({
   addNode: (n) => {
     get().snapshot();
     set((s) => ({ nodes: [...s.nodes.map((x) => (x.selected ? { ...x, selected: false } : x)), { ...n, selected: true }] }));
+    if (n.type === "model" && !isDemoRoute()) requoteSoon(n.id);
   },
 
   updateData: (id, patch, tag) => {
@@ -2032,10 +2037,10 @@ export const useStore = create<State>((set, get) => ({
     setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), 4500);
   },
   setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
-  setApi: (key, base) => {
+  setApi: (key, base, persist) => {
     const prevKey = auth.apiKey;
     const prevBase = auth.baseUrl;
-    setAuth(key, base);
+    setAuth(key, base, persist === false ? { persist: false } : undefined);
     if (auth.apiKey !== prevKey || auth.baseUrl !== prevBase) clearHistoryCache();
     set({ apiKeySet: !!auth.apiKey, baseUrl: auth.baseUrl });
   },

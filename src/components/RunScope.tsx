@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Boxes, ChevronDown, CornerDownRight, Layers, Play, Workflow } from "lucide-react";
-import { useStore } from "../lib/store";
+import { nodeLabel, useStore } from "../lib/store";
 import { canvasGroups, finishedOf, planRun, scopeEstimate } from "../lib/groupRun";
 import { runNodes, stopAll } from "../lib/engine";
 import { isDemoRoute } from "../lib/demoMode";
@@ -26,8 +26,11 @@ export function RunScope() {
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
   const runtime = useStore((s) => s.runtime);
+  const settings = useStore((s) => s.settings);
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  /** A press that hit the unknown-rate gate: the run it wants, held for confirmation. */
+  const [confirm, setConfirm] = useState<{ ids: string[]; label: string; redo: boolean; real: string[] } | null>(null);
   const menuId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -39,6 +42,7 @@ export function RunScope() {
       if (e.key !== "Escape") return;
       e.stopPropagation();
       setOpen(false);
+      setConfirm(null);
       triggerRef.current?.focus();
     };
     document.addEventListener("keydown", onKey);
@@ -80,16 +84,21 @@ export function RunScope() {
   };
   /** Cost is what will be *sent*. A reused node costs nothing, so it is not in the sum. */
   const willCost = (ids: string[]) => estimate(split(ids).willRun);
-  /** "5 run · 10 reused" — never just a total, which would hide either half. */
+  /** Redo re-runs finished nodes too — its price is every viable node, not just the unfinished ones. */
+  const redoCost = (ids: string[]) => estimate(ids.filter((id) => viable(id).ok));
+  /** "5 to run (1 retry) · 10 reused" — never just a total, which would hide either half. */
   const shape = (ids: string[]) => {
     const s2 = split(ids);
-    const parts = [`${s2.willRun.length} to run`];
+    const retries = s2.willRun.filter(
+      (id) => runtime[id]?.status === "error" || runtime[id]?.interruptedAt,
+    ).length;
+    const parts = [`${s2.willRun.length} to run${retries ? ` (${retries} retry)` : ""}`];
     if (s2.reuse.length) parts.push(`${s2.reuse.length} reused`);
     if (s2.blocked.length) parts.push(`${s2.blocked.length} missing an input`);
     return parts.join(" · ");
   };
   // A blocked node is skipped by the executor, so it is not part of the bill either.
-  const all = willCost(everything.ids);
+  const all = redoCost(everything.ids);
 
   /**
    * `redo` is the one distinction that has to survive the refactor: the big **Run workflow** button
@@ -98,22 +107,62 @@ export function RunScope() {
    * pressing it again and again on a finished canvas and getting nothing. Every *scoped* entry keeps
    * what is finished, because choosing a scope means "bring this part up to date".
    */
-  const go = async (ids: string[], label: string, redo = false) => {
+  /** The press itself: send, then report. Reached only after every gate in `go` has passed. */
+  const execute = async (ids: string[], label: string, redo: boolean, real: string[]) => {
     setOpen(false);
-    if (!useStore.getState().apiKeySet && !isDemoRoute()) { useStore.getState().set({ modal: "key" }); return; }
-    if (!ids.length) { useStore.getState().toast("Nothing in that scope to run.", "info"); return; }
-    const real = redo ? ids.filter((id) => viable(id).ok) : split(ids).willRun;
-    if (!real.length) {
-      const n = ids.length;
-      useStore.getState().toast(`Nothing to run — ${n === 1 ? "that node is" : `all ${n} nodes are`} already finished. Use Run workflow to redo ${n === 1 ? "it" : "them"}.`, "info");
-      return;
-    }
+    setConfirm(null);
     await runNodes(ids, false, real);
     const bad = ids.filter((i) => useStore.getState().runtime[i]?.status === "error").length;
     useStore.getState().toast(
       bad ? `${label} — ${ids.length} nodes, ${bad} failed` : `${label} finished — ${ids.length} node${ids.length > 1 ? "s" : ""}`,
       bad ? "err" : "ok",
     );
+  };
+
+  /** Select the scope's nodes so the execution path is visible on the canvas before the press. */
+  const highlight = (ids: string[]) => {
+    const pickedIds = new Set(ids);
+    useStore.setState((s) => ({ nodes: s.nodes.map((n) => ({ ...n, selected: pickedIds.has(n.id) })) }));
+    useStore.getState().toast(`Execution path highlighted — ${ids.length} node${ids.length > 1 ? "s" : ""} selected`, "info");
+  };
+
+  /**
+   * Every gate before anything is sent: key, empty scope, nothing-to-do, the
+   * spend ceiling, and the unknown-rate confirmation. The menu stays open for
+   * the confirmation — "which nodes have no price?" must be answerable on the
+   * same screen as the button that would send them.
+   */
+  const go = (ids: string[], label: string, redo = false) => {
+    const S = useStore.getState();
+    if (!S.apiKeySet && !isDemoRoute()) { S.set({ modal: "key" }); setOpen(false); return; }
+    if (!ids.length) { S.toast("Nothing in that scope to run.", "info"); setOpen(false); return; }
+    const real = redo ? ids.filter((id) => viable(id).ok) : split(ids).willRun;
+    if (!real.length) {
+      const n = ids.length;
+      S.toast(`Nothing to run — ${n === 1 ? "that node is" : `all ${n} nodes are`} already finished. Use Run workflow to redo ${n === 1 ? "it" : "them"}.`, "info");
+      setOpen(false);
+      return;
+    }
+    const e = estimate(real);
+    // Spend ceiling — the known part of the bill is enforceable even when some
+    // rates are not: if the priced nodes alone already exceed the budget, no
+    // confirmation makes that cheaper. Unknown rates are stated in the panel.
+    const ceiling = S.settings.maxRunBudgetUsd ?? 0;
+    const known = e.total ?? real.reduce((a, id) => {
+      const q = runtime[id]?.quote;
+      return a + (typeof q === "number" && Number.isFinite(q) ? q : 0);
+    }, 0);
+    if (ceiling > 0 && known > ceiling) {
+      S.toast(`≈ ${formatUsd(known)} would exceed your ${formatUsd(ceiling)} per-run budget. Raise it in Canvas → Settings.`, "err");
+      setOpen(false);
+      return;
+    }
+    if (e.unpriced > 0) {
+      setConfirm({ ids, label, redo, real });
+      setOpen(true);
+      return;
+    }
+    void execute(ids, label, redo, real);
   };
 
   /**
@@ -126,8 +175,8 @@ export function RunScope() {
     e.priced + e.unpriced === 0 ? "nothing to send" : e.unpriced ? `${e.unpriced} unpriced` : `≈ ${formatUsd(e.total ?? 0)}`;
 
   /** One row in the menu: a scope, what it covers, what it costs, what it leaves out. */
-  const Row = ({ icon, title, sub, ids, onPress, disabled }: { icon: React.ReactNode; title: string; sub: string; ids: string[]; onPress: () => void; disabled?: boolean }) => {
-    const e = willCost(ids);
+  const Row = ({ icon, title, sub, ids, cost, onPress, disabled }: { icon: React.ReactNode; title: string; sub: string; ids: string[]; cost?: ReturnType<typeof estimate>; onPress: () => void; disabled?: boolean }) => {
+    const e = cost ?? willCost(ids);
     return (
       <button
         className={cx("flex w-full items-start gap-2 px-2.5 py-2 text-left transition hover:bg-panel2", disabled && "cursor-not-allowed opacity-40 hover:bg-transparent")}
@@ -150,9 +199,13 @@ export function RunScope() {
   return (
     <div className="relative">
       <div className="flex items-stretch">
-        <Btn variant="primary" className="rounded-r-none" onClick={() => void go(everything.ids, "Run workflow", true)} disabled={!everything.ids.length} title="Re-run every model node on the canvas — including ones that already finished">
+        <Btn variant="primary" className="rounded-r-none" onClick={() => go(everything.ids, "Run workflow", true)} disabled={!everything.ids.length} title="Re-run every model node on the canvas — including ones that already finished">
           <Play size={12} fill="currentColor" /> <span className="hidden sm:inline">Run workflow</span><span className="sm:hidden">Run</span>
-          {all.total != null && <span className="ml-1 hidden font-mono text-[10px] opacity-80 md:inline">≈{Math.round(all.total)}</span>}
+          {/* The label carries the two numbers the press is judged on: how much work, how much money. */}
+          <span className="ml-1 hidden font-mono text-[10px] opacity-80 md:inline">
+            · {everything.ids.length} {everything.ids.length === 1 ? "node" : "nodes"} ·{" "}
+            {all.unpriced ? `${all.unpriced} unpriced` : all.total != null ? `≈ ${formatUsd(all.total)}` : "—"}
+          </span>
         </Btn>
         <Btn
           variant="primary"
@@ -170,10 +223,55 @@ export function RunScope() {
 
       {open && (
         <>
-          <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => setOpen(false)} />
+          <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => { setOpen(false); setConfirm(null); }} />
           <div id={menuId} ref={menuRef} role="dialog" aria-label="Workflow run scope" className="absolute right-0 z-50 mt-1 max-h-[min(75vh,600px)] w-[min(330px,calc(100vw-16px))] overflow-y-auto rounded-xl border border-line bg-panel shadow-2xl">
             <div className="border-b border-line px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-wider text-mute">Run scope</div>
-            <Row icon={<Workflow size={12} />} title="Everything · redo" sub="Every model node — including finished ones" ids={everything.ids} onPress={() => void go(everything.ids, "Run workflow", true)} />
+            {confirm ? (
+              (() => {
+                const e = estimate(confirm.real);
+                const unpricedIds = confirm.real.filter((id) => typeof runtime[id]?.quote !== "number");
+                const known = confirm.real.reduce((a, id) => {
+                  const q = runtime[id]?.quote;
+                  return a + (typeof q === "number" && Number.isFinite(q) ? q : 0);
+                }, 0);
+                const ceiling = settings.maxRunBudgetUsd ?? 0;
+                return (
+                  <div className="p-2.5" role="group" aria-label="Confirm run with unknown rates">
+                    <div className="text-[9px] font-bold uppercase tracking-wider text-warn">Confirm run · unknown rates</div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-ink">
+                      {confirm.real.length} to run · {split(confirm.ids).reuse.length} reused ·{" "}
+                      {confirm.real.length - unpricedIds.length} priced ≈ {formatUsd(known)} ·{" "}
+                      <span className="font-semibold text-warn">{e.unpriced} with no live rate</span>
+                    </p>
+                    <div className="mt-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-1.5 text-[10px] leading-relaxed text-amber-200">
+                      <b>Rate unknown:</b> Cheap.dev bills these at its published price for the request — the app cannot show a number before it runs.
+                      <ul className="mt-1 space-y-0.5">
+                        {unpricedIds.slice(0, 5).map((id) => {
+                          const n = nodes.find((x) => x.id === id);
+                          return <li key={id} className="truncate">· {n ? n.data.title || nodeLabel(n) : id}</li>;
+                        })}
+                      </ul>
+                      {unpricedIds.length > 5 && <div className="opacity-80">· and {unpricedIds.length - 5} more</div>}
+                    </div>
+                    {ceiling > 0 && (
+                      <p className="mt-1.5 text-[10px] leading-relaxed text-mute">
+                        Your {formatUsd(ceiling)} per-run budget: the priced part (≈ {formatUsd(known)}) is inside it —
+                        unknown rates are not covered by any ceiling.
+                      </p>
+                    )}
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <Btn variant="subtle" size="sm" onClick={() => { setConfirm(null); setOpen(false); }}>Cancel</Btn>
+                      <Btn variant="ghost" size="sm" onClick={() => highlight(confirm.real)}>Highlight path</Btn>
+                      <Btn variant="primary" size="sm" className="ml-auto" onClick={() => void execute(confirm.ids, confirm.label, confirm.redo, confirm.real)}>
+                        Run anyway · {confirm.real.length} node{confirm.real.length > 1 ? "s" : ""}
+                      </Btn>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
+              <>
+            <Row icon={<Workflow size={12} />} title="Everything · redo" sub="Every model node — including finished ones" ids={everything.ids} cost={redoCost(everything.ids)} onPress={() => go(everything.ids, "Run workflow", true)} />
 
             <div className="border-t border-line px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-wider text-mute">
               One group {live.length > 1 ? `· ${live.length} picked` : ""}
@@ -251,6 +349,8 @@ export function RunScope() {
                   </div>
                 )}
               </div>
+            )}
+              </>
             )}
           </div>
         </>

@@ -105,6 +105,28 @@ describe("signed-in canvas bootstrap sync", () => {
     expect(mocks.pushWorkflow).toHaveBeenCalledWith("__current__", expect.objectContaining({ name: "Newer cloud" }));
   });
 
+  it("keeps the browser canvas when signing in if the account has no newer copy", async () => {
+    // The graph carried into sign-in (the demo canvas, or local first-session
+    // work) must survive bootstrap: an older or empty account row never
+    // replaces a non-empty local canvas — only a strictly newer cloud copy wins.
+    const local = workflow("Demo graph", "carried into sign-in");
+    localStorage.setItem("a2e-flow:workflow", JSON.stringify(local));
+    localStorage.setItem("a2e-flow:workflow-at", String(2_000_000));
+    mocks.pullWorkflowMeta.mockResolvedValue({
+      workflow: workflow("Older cloud", "stale"),
+      updatedAt: 1_000_000,
+    } as any);
+    const { useStore } = await import("../src/lib/store");
+    useStore.getState().load(local as any, { force: true });
+
+    const { bootstrapSync } = await import("../src/lib/bootstrap");
+    await bootstrapSync(local as any);
+
+    expect(useStore.getState().name).toBe("Demo graph");
+    // The kept local copy is what mirrors back up to the account.
+    expect(mocks.pushWorkflow).toHaveBeenCalledWith("__current__", expect.objectContaining({ name: "Demo graph" }));
+  });
+
   it("holds cloud pushes during bootstrap so edits wait until cloud/local resolution finishes", async () => {
     const cloud = workflow("Cloud canvas", "from account");
     let finishPull!: (value: any) => void;

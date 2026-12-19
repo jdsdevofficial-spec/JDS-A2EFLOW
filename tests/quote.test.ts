@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { quoteNode, totalQuote } from "../src/lib/quote";
+import { quoteAll, quoteNode, totalQuote } from "../src/lib/quote";
 import { useStore } from "../src/lib/store";
 import * as api from "../src/lib/api";
 import { featurePricing } from "../src/lib/api";
@@ -56,6 +56,13 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("USD catalog estimates", () => {
+  it("auto-prices all workflow models without a load-time toast", async () => {
+    const n = withPrompt(model("a2e-image", { model_type: "a2e-v3", resolution: "2K" }));
+    const before = useStore.getState().toasts.length;
+    await quoteAll({ silent: true });
+    expect(q(n.id)).toBeGreaterThan(0);
+    expect(useStore.getState().toasts).toHaveLength(before);
+  });
   it("estimates image output count in USD and does not call the credit quote endpoint", async () => {
     const n = withPrompt(model("a2e-image", { model_type: "a2e-v3", resolution: "2K", max_images: 3 }));
     await quoteNode(n.id, { silent: true });

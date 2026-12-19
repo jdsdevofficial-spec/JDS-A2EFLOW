@@ -3,7 +3,7 @@ import { useReactFlow } from "@xyflow/react";
 import { AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ExternalLink, History, Info, ListOrdered, Loader2, Save, Search, Sparkles, Trash2, X, XCircle } from "lucide-react";
 import { KIND_COLORS, library, retryCloudSync, saveStatus, subworkflowLibrary, subscribeSaveStatus, useStore } from "../lib/store";
 import { resetSize, resetWorkflow } from "../lib/reset";
-import { acknowledgeApiHost, DEFAULT_BASE, testKey, isTrustedHost, parseHost } from "../lib/api";
+import { acknowledgeApiHost, DEFAULT_BASE, keyStorageMode, readStoredKey, testKey, isTrustedHost, parseHost } from "../lib/api";
 import { TEMPLATES } from "../lib/templates";
 import { ALL_ITEMS } from "./Sidebar";
 import { MODELS } from "../lib/registry";
@@ -21,10 +21,13 @@ import { ResultView } from "./MediaView";
 export function ApiKeyModal() {
   const S = useStore.getState;
   const base = useStore((s) => s.baseUrl);
-  const [key, setKey] = useState(() => localStorage.getItem("a2e-flow:key") ?? "");
+  const [key, setKey] = useState(() => readStoredKey());
   const [url, setUrl] = useState(base);
   const [show, setShow] = useState(false);
   const [ackForeign, setAckForeign] = useState(false);
+  // Temporary storage = session-only: the key survives a refresh in this tab
+  // but never touches localStorage and is gone when the browser session ends.
+  const [persist, setPersist] = useState(() => keyStorageMode() !== "session");
   const [state, setState] = useState<{ kind: "idle" | "busy" | "ok" | "err"; msg?: string }>({ kind: "idle" });
   // The key goes to whatever host is in the box. A foreign host requires an
   // explicit "I understand"; an invalid URL cannot be saved at all.
@@ -37,7 +40,7 @@ export function ApiKeyModal() {
       setState({ kind: "err", msg: "Could not save this host approval in browser storage." });
       return false;
     }
-    S().setApi(key, url);
+    S().setApi(key, url, persist);
     return key.trim().length > 0;
   };
   const test = async () => {
@@ -55,7 +58,7 @@ export function ApiKeyModal() {
     <Modal title="Cheap.dev API token" onClose={() => S().set({ modal: null })} width={480}>
       <div className="space-y-4 p-5">
         <p className="text-xs leading-relaxed text-mute">
-          Paste your Cheap.dev API token (starts with <code className="rounded bg-field px-1 py-0.5 font-mono text-ink">sk_</code>). Create one at <a href="https://cheap.dev/account/token" target="_blank" rel="noreferrer" className="text-ink underline">cheap.dev/account/token</a>. It is stored only in this browser’s localStorage and sent only to the API host below.
+          Paste your Cheap.dev API token (starts with <code className="rounded bg-field px-1 py-0.5 font-mono text-ink">sk_</code>). Create one at <a href="https://cheap.dev/account/token" target="_blank" rel="noreferrer" className="text-ink underline">cheap.dev/account/token</a>, where you can also <b className="text-ink">rotate or revoke</b> it any time — a revoked token simply stops working here. The app keeps it only in this browser (below) and sends it only to the API host below; it never appears in logs, exports, or synced data.
         </p>
         <div>
           <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-mute">API token</div>
@@ -63,6 +66,19 @@ export function ApiKeyModal() {
             <input autoFocus type={show ? "text" : "password"} className="a2e-field !h-10 !pr-10 font-mono" placeholder="sk_…" value={key} onChange={(e) => { setKey(e.target.value); setState({ kind: "idle" }); }} onKeyDown={(e) => e.key === "Enter" && void test()} spellCheck={false} />
             <button className="absolute right-2 top-1/2 -translate-y-1/2 text-mute hover:text-ink" onClick={() => setShow(!show)}>{show ? <EyeOff size={15} /> : <Eye size={15} />}</button>
           </div>
+          <label className="mt-2 flex items-start gap-2 text-[10px] leading-snug text-mute">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={persist}
+              onChange={(e) => setPersist(e.target.checked)}
+            />
+            <span>
+              <b className="text-ink">Remember on this device.</b> Uncheck for temporary storage: the token
+              then lives in this tab&apos;s session only — it survives a refresh, never touches localStorage,
+              and is gone when the browser closes.
+            </span>
+          </label>
         </div>
         <div>
           <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-mute">API base URL</div>
@@ -111,7 +127,15 @@ export function ApiKeyModal() {
         <div className="flex items-center gap-2">
           <a href="https://cheap.dev/model" target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-mute hover:text-ink">API docs <ExternalLink size={11} /></a>
           <span className="flex-1" />
-          {localStorage.getItem("a2e-flow:key") && <Btn variant="danger" onClick={() => { S().setApi("", url); setKey(""); setState({ kind: "idle" }); }}>Remove</Btn>}
+          {keyStorageMode() && (
+            <Btn
+              variant="danger"
+              title="Forget the stored token on this browser — it is removed from both local stores and the app stops authenticating until you save a new one"
+              onClick={() => { S().setApi("", url); setKey(""); setPersist(true); setState({ kind: "idle" }); S().toast("API token forgotten on this browser", "ok"); }}
+            >
+              Forget key
+            </Btn>
+          )}
           <Btn variant="subtle" onClick={() => void test()} disabled={!key.trim() || blocked}>Test</Btn>
           <Btn variant="primary" onClick={() => { if (save()) { S().set({ modal: null }); S().toast("Cheap.dev token saved", "ok"); } }} disabled={!key.trim() || blocked}><Check size={13} /> Save</Btn>
         </div>
@@ -319,6 +343,17 @@ export function WorkflowPlanModal() {
       S().toast("Could not copy the plan — check clipboard permissions.", "err");
     }
   };
+  /**
+   * Select every step this run would touch (ready + cached — blocked steps are
+   * not on the path), so the execution path is visible on the canvas instead of
+   * only as a list. The modal closes so the selection is what you're looking at.
+   */
+  const highlightPath = () => {
+    const ids = new Set(plan.steps.filter((s) => s.state !== "blocked").map((s) => s.id));
+    useStore.setState((state) => ({ nodes: state.nodes.map((n) => ({ ...n, selected: ids.has(n.id) })) }));
+    S().set({ modal: null });
+    S().toast(`Execution path highlighted — ${ids.size} node${ids.size !== 1 ? "s" : ""} selected`, "ok");
+  };
   return (
     <Modal title="Workflow dry-run plan" onClose={() => S().set({ modal: null })} width={760}>
       <div className="space-y-3 p-4">
@@ -347,8 +382,14 @@ export function WorkflowPlanModal() {
                     </div>
                     {step.dependencies.length > 0 && <div className="mt-1 text-[10px] text-mute">After: {step.dependencies.map(modelName).join(" · ")}</div>}
                     {step.reason && <div className="mt-1 text-[10px] text-amber-300">Blocked: {step.reason}</div>}
+                    {step.staleUpstream && <div className="mt-1 text-[10px] text-amber-300">Upstream re-runs — this result is kept and will be stale until you re-run it too.</div>}
                   </div>
-                  <span className={cx("shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold uppercase", step.state === "ready" && "border-sky-500/30 bg-sky-500/10 text-sky-300", step.state === "reuse" && "border-emerald-500/30 bg-emerald-500/10 text-emerald-300", step.state === "blocked" && "border-amber-500/30 bg-amber-500/10 text-amber-300")}>{step.state}</span>
+                  <span
+                    className={cx("shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold uppercase", step.state === "ready" && "border-sky-500/30 bg-sky-500/10 text-sky-300", step.state === "reuse" && "border-emerald-500/30 bg-emerald-500/10 text-emerald-300", step.state === "blocked" && "border-amber-500/30 bg-amber-500/10 text-amber-300")}
+                  >
+                    {/* The three states a person actually asks about: is it new, is it cached, is it a retry? */}
+                    {step.state === "ready" ? (step.prior === "retry" ? "retry" : "new") : step.state === "reuse" ? (step.staleUpstream ? "kept · stale" : "cached") : "blocked"}
+                  </span>
                   <button className="shrink-0 text-[10px] text-mute underline hover:text-ink" onClick={() => {
                     useStore.setState((state) => ({ nodes: state.nodes.map((node) => ({ ...node, selected: node.id === step.id })) }));
                     S().setPanel({ open: true, tab: "inspect" });
@@ -359,7 +400,8 @@ export function WorkflowPlanModal() {
             ))}
           </div>
         )}
-        <div className="flex justify-end gap-2 border-t border-line pt-3">
+        <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3">
+          <Btn variant="subtle" onClick={highlightPath}><Eye size={13} /> Highlight path</Btn>
           <Btn variant="subtle" onClick={() => void copyPlan()}><ListOrdered size={13} /> Copy plan JSON</Btn>
           <Btn onClick={() => S().set({ modal: null })}>Close</Btn>
         </div>

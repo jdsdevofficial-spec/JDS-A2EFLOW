@@ -13,6 +13,13 @@ describe("production canvas sign-in gate", () => {
     });
   });
 
+  it("gates canvas, model workspaces, and dashboard behind the same account entry", () => {
+    for (const path of ["/dashboard", "/canvas", "/models"]) {
+      expect(canvasGateDestination(path, "", true, false)).toEqual({ pathname: "/login", next: path });
+      expect(canvasGateDestination(path, "", true, true)).toBeNull();
+    }
+  });
+
   it("allows local-only self-hosted installs to open the canvas without Supabase", () => {
     expect(canvasGateDestination("/dashboard", "", false, false)).toBeNull();
   });

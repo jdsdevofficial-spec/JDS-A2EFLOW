@@ -138,7 +138,9 @@ const suno: ModelDef = {
 };
 
 /* ───────────────────────── Tools ───────────────────────── */
-const tool = (m: Partial<ModelDef> & Pick<ModelDef, "id" | "name" | "desc" | "endpoint" | "detail" | "fields" | "ports" | "build" | "out">): ModelDef => ({
+// `detail` stays optional (ModelDef already declares it so) — synchronous tools and list-polled
+// assets have no per-id detail route of their own.
+const tool = (m: Partial<ModelDef> & Pick<ModelDef, "id" | "name" | "desc" | "endpoint" | "fields" | "ports" | "build" | "out">): ModelDef => ({
   kind: "tool", group: "Tools", ...m,
 });
 
@@ -252,5 +254,131 @@ const headSwap = tool({
   build: (_p, i) => ({ image_url: first(i.image), target_image_url: first(i.target) }),
 });
 
+/**
+ * Watermark (`POST /v1/watermark/start`) is the gateway's synchronous exception: no task id, no
+ * poll — the response already carries `data.result_url` with `current_status: "completed"`, so the
+ * result is taken straight from the start response. Text and image overlays share one flat schema;
+ * the conditional fields follow the selected type.
+ */
+const watermark = tool({
+  id: "watermark", name: "Watermark", out: ["image", "video"], named: false,
+  desc: "Stamp text or a logo onto a photo or video — synchronous.",
+  endpoint: "/v1/watermark/start",
+  sync: (res) => {
+    const d = res?.data ?? res;
+    const url = typeof d?.result_url === "string" ? d.result_url : "";
+    if (!url) return [];
+    const video = /\.(mp4|mov|webm|mkv|avi|m4v)(\?|#|$)/i.test(url);
+    return [{ type: video ? "video" : "image", url }];
+  },
+  fields: [
+    sel("watermark_type", "Type", o(["text", "Text"], ["image", "Image / logo"]), "text", { full: true }),
+    txt("text", "Text", { show: (p) => p.watermark_type === "text", full: true }),
+    sel("position", "Position", o(["top_left", "Top left"], ["top_right", "Top right"], ["bottom_left", "Bottom left"], ["bottom_right", "Bottom right"], ["center", "Center"]), "bottom_right"),
+    sld("fontsize", "Font size", 8, 200, 48, { show: (p) => p.watermark_type === "text", unit: "px" }),
+    num("scale_ratio", "Logo scale (0.01–1)", "", { show: (p) => p.watermark_type === "image", hint: "Leave blank for the provider's default size" }),
+    tog("to_720p", "Fit to 720p", false),
+  ],
+  ports: [
+    { id: "media", type: ["image", "video"], label: "Image or video", max: 1, min: 1 },
+    pImg("logo", "Logo", 1, { show: (p) => p.watermark_type === "image", min: 1 }),
+  ],
+  validate: (p) => (p.watermark_type === "text" && !String(p.text ?? "").trim() ? "Text watermarks need some text to draw." : undefined),
+  build: (p, i) => {
+    const b: Record<string, any> = {
+      media_url: first(i.media), watermark_type: p.watermark_type,
+      position: p.position, to_720p: !!p.to_720p,
+    };
+    if (p.watermark_type === "text") {
+      b.text = String(p.text ?? "").trim();
+      b.fontsize = Number(p.fontsize);
+    } else {
+      b.watermark_image_url = first(i.logo);
+    }
+    const scale = Number(p.scale_ratio);
+    if (String(p.scale_ratio ?? "").trim() !== "" && Number.isFinite(scale)) b.scale_ratio = scale;
+    return b;
+  },
+});
+
+/**
+ * Photobook (`POST /v1/userPhotobook/start`) accepts one face plus optional scene/clothing prompts
+ * and answers with an ARRAY of sub-tasks — one per photo — which the engine polls individually and
+ * harvests as a set of images. `total_count` (4/8/12/16) is both the output count and the per-image
+ * billing quantity.
+ */
+const photobook = tool({
+  id: "photobook", name: "Photobook", out: ["image"],
+  desc: "4–16 styled photos from one face photo, with scene and clothing prompts.",
+  endpoint: "/v1/userPhotobook/start", detail: (id) => `/v1/userPhotobook/${id}`,
+  fields: [
+    sel("total_count", "Photos", o(["4", "4 photos"], ["8", "8 photos"], ["12", "12 photos"], ["16", "16 photos"]), "4"),
+    txt("location", "Scene / location", { full: true, placeholder: "Paris street cafe at golden hour" }),
+    txt("clothing", "Clothing", { full: true, placeholder: "elegant white dress" }),
+  ],
+  ports: [pImg("face", "Face photo", 1, { min: 1, hint: "The identity every generated photo keeps" })],
+  build: (p, i) => {
+    const b: Record<string, any> = { face_image_url: first(i.face), total_count: Number(p.total_count) };
+    const location = String(p.location ?? "").trim();
+    const clothing = String(p.clothing ?? "").trim();
+    if (location) b.location = location;
+    if (clothing) b.clothing = clothing;
+    return b;
+  },
+});
+
+/**
+ * Kling custom voice (`POST /klingAssets/voices`) creates an asset, not a generation task: there is
+ * no per-id detail route — the asset list (`GET /klingAssets`) is the only poller, so `pick` selects
+ * this task's record by id from the newest-first list. Terminal states follow the asset lifecycle
+ * (`succeed` / `failed`); the text output carries the `asset_id` that Kling voice fields consume.
+ */
+const klingVoice = tool({
+  id: "kling-voice", name: "Kling Voice", out: ["text", "audio"], named: false,
+  desc: "Create a Kling custom voice from a 5–30s sample; outputs the asset id.",
+  endpoint: "/v1/klingAssets/voices",
+  detail: () => "/v1/klingAssets",
+  pick: (data, id) => {
+    const list = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
+    return list.find((x: any) => x && x._id === id) ?? null;
+  },
+  textResult: (d) => (d?.asset_id ? `Kling voice asset id: ${d.asset_id}` : undefined),
+  fields: [],
+  ports: [pAud("sample", "Voice sample", 1, { min: 1, hint: "5–30 seconds of clear speech" })],
+  build: (p, i, c) => ({ name: String(c.title || "Kling voice").slice(0, 20), voice_url: first(i.sample) }),
+});
+
+/**
+ * Voice clone (`POST /userVoice/training`) trains asynchronously on one sample set at a time
+ * (a concurrent second submission is refused by the service guard). Only `completed` with a
+ * nonempty `speaker_id` means the voice exists — that id is the text output, wired into the TTS
+ * node's cloned-voice field. `preview_url`, when the server produced one, arrives as audio.
+ */
+const voiceClone = tool({
+  id: "voice-clone", name: "Voice Clone", out: ["text", "audio"],
+  desc: "Train a cloned voice from samples; outputs a speaker id for the TTS node.",
+  endpoint: "/v1/userVoice/training", detail: (id) => `/v1/userVoice/${id}`,
+  textResult: (d) => (d?.speaker_id ? `Speaker ID: ${d.speaker_id} — paste into the TTS node's cloned voice ID` : undefined),
+  fields: [
+    sel("model", "Model", o(["a2e", "A2E (free)"], ["cartesia", "Cartesia"], ["minimax", "MiniMax"], ["elevenlabs", "ElevenLabs"]), "a2e"),
+    sel("gender", "Gender", o(["female", "Female"], ["male", "Male"]), "female"),
+    txt("language", "Language (e.g. en-US)", { hint: "Leave blank to infer from the request" }),
+    tog("denoise", "Denoise samples", true),
+    tog("enhance_voice_similarity", "Enhance voice similarity", true),
+  ],
+  ports: [pAud("samples", "Voice samples", 10, { min: 1, hint: "One or more clear recordings of the speaker" })],
+  build: (p, i, c) => {
+    const b: Record<string, any> = {
+      name: String(c.title || "Custom voice"),
+      voice_urls: i.samples,
+      gender: p.gender, model: p.model,
+      denoise: !!p.denoise, enhance_voice_similarity: !!p.enhance_voice_similarity,
+    };
+    const language = String(p.language ?? "").trim();
+    if (language) b.language = language;
+    return b;
+  },
+});
+
 export const AUDIO_MODELS: ModelDef[] = [tts, seedAudio, suno, thinkSound];
-export const TOOL_MODELS: ModelDef[] = [upscale, captionRemoval, talkingPhoto, talkingVideo, motionTransfer, productAvatar, actorSwap, headSwap];
+export const TOOL_MODELS: ModelDef[] = [upscale, captionRemoval, talkingPhoto, talkingVideo, motionTransfer, productAvatar, actorSwap, headSwap, watermark, photobook, klingVoice, voiceClone];

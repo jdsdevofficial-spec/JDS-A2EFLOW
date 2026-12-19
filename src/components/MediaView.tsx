@@ -1,7 +1,8 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Copy, Download, ExternalLink, Maximize2, Music } from "lucide-react";
 import type { Media, Result } from "../lib/types";
-import { useStore } from "../lib/store";
+import { imageSeatTargets, nodeLabel, useStore } from "../lib/store";
+import { requestedRatio } from "../lib/fit";
 import { outputsOf } from "../lib/engine";
 import { uploadFile } from "../lib/api";
 import { IconBtn, cx } from "./ui";
@@ -28,8 +29,19 @@ export async function downloadUrl(url: string, type: Media, filename?: string) {
   }
 }
 
-export function ResultView({ results, color, compact, box, deferVideo }: { results: Result[]; color: string; compact?: boolean; box?: { w: number; h: number }; deferVideo?: boolean }) {
+export function ResultView({ results, color, compact, box, deferVideo, nodeId }: { results: Result[]; color: string; compact?: boolean; box?: { w: number; h: number }; deferVideo?: boolean; nodeId?: string }) {
   const deferSetting = useStore((s) => s.settings.deferCanvasVideo ?? true);
+  const nodes = useStore((s) => s.nodes);
+  const edges = useStore((s) => s.edges);
+  // "Frame → node" targets for this result's node: only picture inputs a frame can legally land in.
+  const frameTargets = useMemo(() => (nodeId ? imageSeatTargets(nodes, edges) : []), [nodeId, nodes, edges]);
+  // The aspect this node asked for — passed down so MediaFrame can flag a rendered mismatch.
+  const want = useMemo(() => {
+    if (!nodeId) return null;
+    const n = nodes.find((x) => x.id === nodeId);
+    return n?.type === "model" ? requestedRatio(n.data.params) : null;
+  }, [nodeId, nodes]);
+  const [frameBusy, setFrameBusy] = useState(false);
   const useDeferredVideo = deferVideo ?? deferSetting;
   const view = (url: string, type: Media) => useStore.getState().set({ viewer: { url, type } });
   const toast = useStore((s) => s.toast);
@@ -71,6 +83,8 @@ export function ResultView({ results, color, compact, box, deferVideo }: { resul
                   : { max: imgs.length === 1 ? (compact ? 150 : 260) : 160 })}
                 className="cursor-zoom-in"
                 onClick={() => view(r.url!, "image")}
+                expectRatio={want?.value ?? null}
+                expectLabel={want?.label}
               />
               {r.label && (
                 <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-medium text-white/90 backdrop-blur">{r.label}</span>
@@ -96,6 +110,8 @@ export function ResultView({ results, color, compact, box, deferVideo }: { resul
               twelve, which hides the ending — the part you look at to decide whether to keep it.
             */
             videoProps={{ controls: true, playsInline: true, poster: r.cover }}
+            expectRatio={want?.value ?? null}
+            expectLabel={want?.label}
           />
           <div className="flex items-center justify-end gap-0.5 border-t border-line bg-panel px-1 py-0.5">
             {r.label && <span className="mr-auto rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-medium text-white/90">{r.label}</span>}
@@ -104,6 +120,42 @@ export function ResultView({ results, color, compact, box, deferVideo }: { resul
                 local file
                 <button className="nodrag rounded border border-line px-1 py-0.5 text-[9px] text-mute hover:text-ink" onClick={() => void uploadLocal(r)}>Upload</button>
               </span>
+            )}
+            {nodeId && frameTargets.length > 0 && (
+              <select
+                aria-label="Send last frame to a node"
+                className="nodrag mr-1 max-w-[170px] cursor-pointer rounded border border-line bg-panel px-1 py-0.5 text-[9px] text-mute hover:text-ink"
+                value=""
+                disabled={frameBusy}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (!v || !nodeId) return;
+                  const [kind, targetId] = v.split(":");
+                  const S = useStore.getState();
+                  setFrameBusy(true);
+                  const run =
+                    kind === "bridge"
+                      ? S.createVideoBridge({ sourceId: nodeId, targetId })
+                      : S.sendVideoLastFrameToNode({ sourceId: nodeId, targetId });
+                  void run.finally(() => setFrameBusy(false));
+                }}
+              >
+                <option value="">Frame → node…</option>
+                <optgroup label="Send this last frame">
+                  {frameTargets.map((t) => (
+                    <option key={t.id} value={`frame:${t.id}`}>
+                      {nodeLabel(t)}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Bridge clip, then continue">
+                  {frameTargets.map((t) => (
+                    <option key={t.id} value={`bridge:${t.id}`}>
+                      {nodeLabel(t)}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
             )}
             <Actions url={r.url!} type="video" onExpand={() => view(r.url!, "video")} toast={toast} />
           </div>

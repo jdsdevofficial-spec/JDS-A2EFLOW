@@ -497,4 +497,39 @@ describe("3D Director Desk (previz)", () => {
     expect(street.actors.every((a) => a.pose !== "sit")).toBe(true);
     expect(street.props.filter((p) => p.shape === "car").length).toBeGreaterThanOrEqual(4);
   });
+
+  it("states where a camera move ends (camera-continuity skill)", () => {
+    const scene = createStarterScene("orbital");
+    const moving: PrevizCamera = {
+      ...scene.cameras[0],
+      poseA: { position: [0, 2.2, 6.5], target: [0, 1.1, 0], focalMm: 35 },
+      poseB: { position: [0, 1.6, 3.4], target: [0, 1.1, 0], focalMm: 50 },
+    };
+    // One movement, and where it ends: poseB sits 3.4 away → medium shot.
+    expect(describeCameraMove(moving)).toContain("ending on a medium shot");
+    const landing_close: PrevizCamera = { ...moving, poseB: { position: [0, 1.3, 1.8], target: [0, 1.1, 0], focalMm: 50 } };
+    expect(describeCameraMove(landing_close)).toContain("ending on a close-up");
+
+    // No landing pose → no landing claim anywhere in the shot prompt.
+    const still: PrevizCamera = { ...scene.cameras[0], poseA: undefined, poseB: undefined };
+    expect(describeCameraMove(still)).not.toContain("ending on");
+    expect(describeCameraShot(scene, still)).not.toContain("ending on");
+  });
+
+  it("adds a scene-supported light response and reports real practicals only", () => {
+    const scene = createStarterScene("orbital");
+    const desc = describeCameraShot(scene, scene.cameras[0]);
+    expect(desc).toContain("orbital lighting — cool overhead key with blue edge separation");
+    // No lit prop in the starter set → no practical, and never an invented fixture.
+    expect(desc).not.toContain("practical");
+    expect(desc).not.toMatch(/\b(lamp|bulb|sconce)\b/i);
+
+    // A prop that actually emits light is reported by name (material-light: real sources only).
+    const lit = { ...scene, props: scene.props.map((p) => (p.id === "prop-arch" ? { ...p, light: DEFAULT_PROP_LIGHT } : p)) };
+    expect(describeCameraShot(lit, lit.cameras[0])).toContain("practical glow from the airlock gate");
+
+    // The neon alley set gets its own response cue.
+    const alley = createStarterScene("alley");
+    expect(describeCameraShot(alley, alley.cameras[0])).toContain("cyan-magenta rims");
+  });
 });

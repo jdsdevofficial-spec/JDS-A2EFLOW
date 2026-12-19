@@ -1,5 +1,5 @@
 import { memo, useRef, useState } from "react";
-import { Fingerprint, ImagePlus, Link2, Upload, X } from "lucide-react";
+import { Fingerprint, ImagePlus, Link2, Sparkles, Upload, X } from "lucide-react";
 import type { NodeProps } from "@xyflow/react";
 import type { FlowNode } from "../lib/types";
 import type { MediaItem } from "../lib/media";
@@ -100,6 +100,13 @@ export const CharacterNode = memo(function CharacterNode({ id, selected }: NodeP
             </div>
             <button type="button" className="nodrag grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line bg-field text-mute hover:text-ink" onClick={submitUrl} title="Add image URL" aria-label="Add image URL"><ImagePlus size={14} /></button>
             <button type="button" className="nodrag grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-pink-500 text-white hover:bg-pink-400" onClick={() => file.current?.click()} title="Upload reference images" aria-label="Upload reference images"><Upload size={14} /></button>
+            <button
+              type="button"
+              className="nodrag grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line bg-field text-mute hover:text-ink"
+              onClick={() => useStore.getState().createCharacterPortraits(id)}
+              title="Generate a portrait from this profile — the result lands back here as a reference image"
+              aria-label="Generate character portrait"
+            ><Sparkles size={14} /></button>
             <input ref={file} type="file" hidden multiple accept="image/*" onChange={(event) => { if (event.target.files?.length) void addFiles(id, [...event.target.files]); event.target.value = ""; }} />
           </div>
           {items.length === 0 && <div className="mt-2 rounded-lg border border-dashed border-line py-3 text-center text-[10px] text-mute">Add one or more images for visual references</div>}

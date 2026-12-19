@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, Box, Clapperboard, ClipboardList, DollarSign, ShieldCheck, Sparkles, Check, Eraser, FileDown, FolderDown, FolderOpen, History, Keyboard, KeyRound, LayoutTemplate, Loader2, MoreHorizontal, PanelLeftOpen, PanelRight, Receipt, Redo2, Square, Undo2, Upload, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Box, Clapperboard, ClipboardList, DollarSign, ShieldCheck, Sparkles, Check, Eraser, FileDown, FolderDown, FolderOpen, History, Keyboard, KeyRound, LayoutTemplate, Loader2, MoreHorizontal, PanelLeftOpen, PanelRight, Receipt, Redo2, Square, Undo2, Upload, Wallet } from "lucide-react";
 import { saveStatus, subscribeSaveStatus, useStore } from "../lib/store";
 import { auth, clearAccountBalanceCache, probeAccount, readAccountBalanceCache, saveAccountBalanceCache } from "../lib/api";
 import { resetSize } from "../lib/reset";
+import { isDemoRoute } from "../lib/demoMode";
 import { quoteAll, stopAll } from "../lib/engine";
 import { RunScope } from "./RunScope";
 import { AccountMenu } from "./AccountMenu";
@@ -14,6 +15,8 @@ import { formatUsd } from "../lib/usdPricing";
 type BalanceView = { loading: boolean; balanceUsd?: number; checkedAt?: number; error?: string };
 
 export function TopBar() {
+  const backHref = isDemoRoute() ? "/" : "/dashboard";
+  const backLabel = isDemoRoute() ? "Back to home" : "Back to dashboard";
   const name = useStore((s) => s.name);
   const setName = useStore((s) => s.setName);
   const sidebar = useStore((s) => s.sidebar);
@@ -154,6 +157,7 @@ export function TopBar() {
 
   return (
     <header className="a2e-topbar relative z-40 flex h-12 min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-panel px-2 sm:gap-2 sm:px-3">
+      <a href={backHref} title={backLabel} aria-label={backLabel} className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-line px-2 text-[10px] font-medium text-mute transition hover:bg-panel2 hover:text-ink"><ArrowLeft size={14}/><span className="hidden xl:inline">{backLabel}</span></a>
       {!sidebar && <IconBtn onClick={() => S().set({ sidebar: true })} title="Show library"><PanelLeftOpen size={16} /></IconBtn>}
       <div className="flex items-center gap-2 pr-1">
         <div className="a2e-brand-mark grid h-7 w-7 place-items-center rounded-lg"><Sparkles size={15} /></div>

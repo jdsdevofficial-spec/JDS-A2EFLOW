@@ -89,7 +89,7 @@ const TEMPLATES = [
 const FAQ = [
   {
     q: "What does A2E Flow cost?",
-    a: "The main canvas requires a free account sign-in. No product purchase, subscription, or access code is required; visitors can explore the simulated demo without an account.",
+    a: "Explore the demo without login. The main canvas needs a free account — no product purchase, subscription, or access code. Real generations are billed separately through your Cheap.dev API usage against its prepaid USD balance.",
   },
   {
     q: "Are generations free too?",
@@ -149,7 +149,7 @@ function FeatureVisual({ kind }: { kind: string }) {
             {t.name}
           </div>
         ))}
-        <div className="text-center text-[10px] text-mute">+ 2 more</div>
+        <div className="text-center text-[10px] text-mute">+ {TEMPLATES.length - 3} more</div>
       </div>
     );
   }
@@ -209,9 +209,9 @@ export default async function Home() {
           </span>
 
           <h1 className="text-4xl font-bold leading-[1.08] tracking-tight sm:text-[3.4rem]">
-            Build AI video workflows like LEGO.
+            Compare three video models from one frame.
             <br />
-            <span className="text-accent">See the cost before you hit Run.</span>
+            <span className="text-accent">See the USD estimate before running.</span>
           </h1>
 
           <p className="max-w-[60ch] text-pretty leading-relaxed text-mute">
@@ -224,16 +224,16 @@ export default async function Home() {
 
           <div className="flex flex-wrap items-center justify-center gap-3">
             <Link
-              href="/demo"
+              href="/demo?setup=compare-samples"
               className="rounded-xl bg-accent px-7 py-3 text-sm font-semibold text-white shadow-[0_10px_36px_-8px_var(--c-accent)] transition hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0"
             >
-              Try the demo canvas
+              Open the compare setup →
             </Link>
             <Link
               href="/dashboard"
               className="rounded-xl border border-line bg-panel px-7 py-3 text-sm font-semibold text-ink transition hover:-translate-y-0.5 hover:bg-panel2 active:translate-y-0"
             >
-              {authEnabled ? "Sign in to open canvas" : "Open canvas"}
+              {authEnabled ? "Sign in to dashboard" : "Open dashboard"}
             </Link>
           </div>
 
@@ -271,10 +271,8 @@ export default async function Home() {
         >
           Open the demo canvas →
         </Link>
+        <Link href="/models" className="text-sm font-medium text-accent underline underline-offset-4 hover:text-ink">Run a single model in its own workspace →</Link>
       </section>
-
-      {/* ── How it works (for the node-canvas newcomers) ─────── */}
-      <HowItWorks />
 
       {/* ── Features ─────────────────────────────────────────── */}
       <section id="features" className="relative z-10 flex w-full max-w-4xl scroll-mt-20 flex-col gap-8">
@@ -304,7 +302,10 @@ export default async function Home() {
       <section id="templates" className="relative z-10 flex w-full max-w-4xl scroll-mt-20 flex-col items-center gap-5">
         <div className="text-center">
           <h2 className="text-2xl font-semibold">Start from a working graph</h2>
-          <p className="mt-1.5 text-sm text-mute">Every template is one click away and fully editable.</p>
+          <p className="mt-1.5 text-sm text-mute">
+            Six featured templates — one click away and fully editable. The canvas
+            carries all {CANVAS_TEMPLATES.filter((t) => t.id !== "blank").length}.
+          </p>
         </div>
         <div className="grid w-full gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {TEMPLATES.map((t) => (
@@ -321,6 +322,9 @@ export default async function Home() {
         </div>
       </section>
 
+      {/* ── How it works — the eight-step manual, below the examples ── */}
+      <HowItWorks />
+
       {/* ── API usage costs ───────────────────────────────────── */}
       <ModelDirectory />
 
@@ -328,13 +332,16 @@ export default async function Home() {
         <h2 className="text-2xl font-semibold">Free canvas. Separate API usage costs.</h2>
         <div className="w-full rounded-2xl border border-line bg-panel/90 p-7 text-center">
           <p className="text-sm leading-relaxed text-mute">
-            A2E Flow is free to use, with no paid plan or access gate. Running real generations is not free:
-            your Cheap.dev account bills API usage against its prepaid USD balance. Estimates are shown
-            before runs; check Cheap.dev for current prices.
+            <strong className="font-medium text-ink">Demo without login.</strong>{" "}
+            <strong className="font-medium text-ink">A free account</strong> saves your work and runs
+            real generations — no product purchase, subscription, or access code.{" "}
+            <strong className="font-medium text-ink">API usage is billed separately</strong> by
+            Cheap.dev against your prepaid USD balance. Estimates are shown before runs; check
+            Cheap.dev for current prices.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
             <a href="https://cheap.dev/pricing" target="_blank" rel="noreferrer" className="rounded-xl border border-line px-5 py-2.5 text-sm font-medium text-ink transition hover:bg-panel2">Cheap.dev API pricing ↗</a>
-            <Link href="/dashboard" className="rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-white">{authEnabled ? "Sign in to open canvas" : "Open canvas"}</Link>
+            <Link href="/dashboard" className="rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-white">{authEnabled ? "Sign in to dashboard" : "Open dashboard"}</Link>
           </div>
         </div>
       </section>
@@ -367,7 +374,7 @@ export default async function Home() {
             href="/dashboard"
             className="rounded-xl border border-line bg-panel px-7 py-3 text-sm font-semibold text-ink transition hover:-translate-y-0.5 hover:bg-panel2 active:translate-y-0"
           >
-            {authEnabled ? "Sign in to open canvas" : "Open canvas"}
+            {authEnabled ? "Sign in to dashboard" : "Open dashboard"}
           </Link>
         </div>
       </section>

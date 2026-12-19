@@ -18,6 +18,7 @@ import { ResetModal, ApiKeyModal, LibraryModal, Lightbox, QuickAdd, ShortcutsMod
 import { PriceModal } from "./components/PriceModal";
 import { UnsavedModal } from "./components/UnsavedModal";
 import { HappyWanShowcase } from "./components/HappyWanShowcase";
+import { ModelShowcaseModal } from "./components/ModelShowcaseModal";
 import { TutorialModal } from "./components/TutorialModal";
 import { detectNewAccount, SEEN_KEY } from "./lib/onboarding";
 import { StoryboardModal, AuditModal, RouteOptimizerModal } from "./components/StudioModals";
@@ -44,6 +45,7 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
   const theme = useStore((s) => s.settings.theme);
   const accent = useStore((s) => s.settings.accent);
   const modal = useStore((s) => s.modal);
+  const showcaseFamily = useStore((s) => s.showcaseFamily);
 
   // A run that was in flight when the page closed is still generating (and billing) on
   // A2E — reattach to it rather than leaving the node idle with no result.
@@ -204,6 +206,7 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
       {modal === "shortcuts" && <ShortcutsModal />}
       {modal === "unsaved" && <UnsavedModal />}
       {modal === "happywan" && <HappyWanShowcase />}
+      {modal === "model-showcase" && <ModelShowcaseModal family={showcaseFamily} />}
       {modal === "tutorial" && <TutorialModal />}
       {modal === "reset" && <ResetModal />}
       {modal === "plan" && <WorkflowPlanModal />}

@@ -4,6 +4,7 @@ import { GROUPS, MODELS } from "../lib/registry";
 import { ContactLinks } from "./ContactLinks";
 import { A2E_GROUP, GROUP_ORDER, familiesFor, moveGroup, groupOrder } from "../lib/order";
 import { KIND_COLORS, MEDIA_COLORS, useStore } from "../lib/store";
+import { showcaseForFamily } from "../lib/modelShowcases";
 import type { ModelDef } from "../lib/types";
 import { KIND_ICON } from "./ModelNode";
 import { useAddNode, type NodeSpec } from "./Canvas";
@@ -153,13 +154,20 @@ export function Sidebar() {
                           {fam.name}
                           {fam.name === A2E_GROUP && <span className="ml-1.5 rounded-sm border border-line/70 px-1 py-px normal-case tracking-normal text-[8px] font-medium text-mute">pinned</span>}
                         </span>
-                        {fam.name === "HappyWan" && (
+                        {(fam.name === "HappyWan" || showcaseForFamily(fam.name)) && (
                           <button
-                            className="mr-1 flex items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-1.5 py-[1px] text-[8px] font-bold uppercase tracking-wider text-accent transition hover:bg-accent/20"
-                            title="Watch a real HappyWan output"
-                            onClick={() => useStore.getState().set({ modal: "happywan" })}
+                            type="button"
+                            className="mr-1 inline-flex items-center gap-0.5 rounded-full border border-accent/35 bg-accent/[.08] px-1.5 py-0.5 text-[7px] font-bold uppercase tracking-[.08em] text-accent transition hover:border-accent/60 hover:bg-accent/15"
+                            title={`Watch the ${fam.name} showcase`}
+                            aria-label={`Watch the ${fam.name} showcase`}
+                            onClick={() => {
+                              const showcase = showcaseForFamily(fam.name);
+                              useStore.getState().set(fam.name === "HappyWan"
+                                ? { modal: "happywan" }
+                                : { modal: "model-showcase", showcaseFamily: showcase?.family ?? fam.name });
+                            }}
                           >
-                            <Play size={8} /> Showcase
+                            <Play size={7} fill="currentColor" /> Showcase
                           </button>
                         )}
                         <button

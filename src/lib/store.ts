@@ -545,7 +545,8 @@ interface State {
   panel: { open: boolean; tab: "inspect" | "canvas" | "downloads" | "log" };
   sidebar: boolean;
   tool: "hand" | "select";
-  modal: null | "key" | "templates" | "library" | "quick" | "prices" | "shortcuts" | "reset" | "unsaved" | "happywan" | "plan" | "runs" | "compare" | "save-subflow" | "storyboard" | "audit" | "optimize" | "previz" | "tutorial";
+  modal: null | "key" | "templates" | "library" | "quick" | "prices" | "shortcuts" | "reset" | "unsaved" | "happywan" | "model-showcase" | "plan" | "runs" | "compare" | "save-subflow" | "storyboard" | "audit" | "optimize" | "previz" | "tutorial";
+  showcaseFamily: string | null;
   /**
    * True while this browser still owes the user the guided canvas tour (first visit, or a
    * refresh mid-tour). Cleared when the tour ends; also gates the first-timer key prompt.
@@ -828,6 +829,7 @@ export const useStore = create<State>((set, get) => ({
   sidebar: true,
   tool: "hand",
   modal: null,
+  showcaseFamily: null,
   pendingLoad: null,
   quickPos: null,
   viewer: null,

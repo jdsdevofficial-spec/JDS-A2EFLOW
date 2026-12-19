@@ -3,12 +3,9 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Film, Play, Sparkles } from "lucide-react";
+import { MODEL_SHOWCASES } from "@/lib/modelShowcases";
 
-const clips = [
-  { title: "PixVerse V7", modelId: "pixverse-v7", file: "/showcase/pixverse-v7-showcase.mp4", tag: "VIDEO GENERATION", glow: "from-violet-500/25 via-fuchsia-500/10" },
-  { title: "Kling 4.5 Preview", modelId: "kling-4.5", file: "/showcase/kling-4-5-showcase.mp4", tag: "CINEMATIC VIDEO", glow: "from-sky-500/25 via-indigo-500/10" },
-  { title: "Seedance 2.6", modelId: "seedance-2.6", file: "/showcase/seedance-2-6-showcase.mp4", tag: "AI VIDEO", glow: "from-amber-500/25 via-orange-500/10" },
-];
+const clips = MODEL_SHOWCASES;
 
 function ShowcaseClip({ clip }: { clip: (typeof clips)[number] }) {
   const [ready, setReady] = useState(false);
@@ -38,7 +35,7 @@ function ShowcaseClip({ clip }: { clip: (typeof clips)[number] }) {
       <span className="absolute left-3 top-3 rounded-full border border-white/15 bg-black/35 px-2.5 py-1 text-[8px] font-semibold tracking-[.13em] text-white/80 backdrop-blur"><Sparkles size={10} className="mr-1 inline"/>{clip.tag}</span>
       {!ready && <span aria-hidden className="absolute bottom-3 right-3 grid h-8 w-8 place-items-center rounded-full border border-white/20 bg-white/10 text-white/80 backdrop-blur"><Play size={13} fill="currentColor"/></span>}
     </div>
-    <div className="flex items-center justify-between gap-3 px-4 py-3.5"><div><h3 className="text-[12px] font-semibold">{clip.title}</h3><p className="mt-1 text-[9px] text-white/40">A featured generation from the model</p></div><Link href={`/models?model=${encodeURIComponent(clip.modelId)}`} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[.04] px-3 py-2 text-[9px] font-semibold text-white/75 transition hover:border-violet-300/30 hover:text-white">Try model <ArrowUpRight size={12}/></Link></div>
+    <div className="flex items-center justify-between gap-3 px-4 py-3.5"><div><h3 className="text-[12px] font-semibold">{clip.title}</h3><p className="mt-1 text-[9px] text-white/40">A featured generation from the model</p></div><Link href={clip.modelId ? `/models?model=${encodeURIComponent(clip.modelId)}` : "/models"} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[.04] px-3 py-2 text-[9px] font-semibold text-white/75 transition hover:border-violet-300/30 hover:text-white">{clip.modelId ? "Try model" : "Browse models"} <ArrowUpRight size={12}/></Link></div>
   </article>;
 }
 

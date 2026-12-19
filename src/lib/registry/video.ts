@@ -65,6 +65,62 @@ function seedance2(cfg: {
   };
 }
 
+/* ───────────────────────── PixVerse ───────────────────────── */
+
+/**
+ * PixVerse V7 (`POST /v1/pixverseV7Video/start`): text, single start image, or multi-modal
+ * reference generation. Prompt is required except in image-to-video mode; reference mode cites
+ * assets inline as `@Image1` / `@Video1` / `@Audio1` (counted inside the 20,000-character cap).
+ * Quality is the billed tier (480p…2K per second); duration is a free integer 3–60 (default 10).
+ * Reference videos add their measured length to the billed seconds — quoted as output-only, and
+ * marked unpriced when reference videos are wired (see usdPricing.exactCatalogKey).
+ */
+const pixverseV7: ModelDef = {
+  id: "pixverse-v7", name: "PixVerse V7", group: "PixVerse", kind: "video", out: ["video"],
+  badge: "3–60s · 2K", desc: "PixVerse V7 text / image / reference video with native audio — 480p to 2K.",
+  endpoint: "/v1/pixverseV7Video/start", detail: (id) => `/v1/pixverseV7Video/${id}`,
+  textLimits: [{ key: "prompt", max: 20000, source: "PixVerse" }],
+  fields: [
+    sel("mode", "Mode", o(["text-to-video", "Text → Video"], ["image-to-video", "Image → Video"], ["reference-to-video", "Reference (multi-modal)"]), "text-to-video", { full: true }),
+    sel("quality", "Quality (billed/s)", o(["480p", "480p"], ["720p", "720p"], ["1080p", "1080p"], ["2k", "2K"]), "1080p"),
+    sld("duration", "Duration", 3, 60, 10, { unit: "s" }),
+    // `auto` exists only in reference mode; image mode simply follows the input picture.
+    sel("aspect_ratio", "Aspect ratio", (p) => (p.mode === "reference-to-video"
+      ? o("16:9", "4:3", "3:2", "21:9", "1:1", "9:16", "3:4", "2:3", "auto")
+      : o("16:9", "4:3", "3:2", "21:9", "1:1", "9:16", "3:4", "2:3")), "16:9"),
+    tog("generate_audio_switch", "Generate audio", true),
+  ],
+  ports: [
+    pPrompt({
+      min: (p) => (p.mode === "image-to-video" ? 0 : 1),
+      hint: "Reference mode: cite assets as @Image1 / @Video1 / @Audio1",
+    }),
+    pImg("image", "Start image", 1, { show: (p) => p.mode === "image-to-video", min: 1 }),
+    pImg("refImages", "Reference images", 30, { show: (p) => p.mode === "reference-to-video" }),
+    pVid("refVideos", "Reference videos", 5, { show: (p) => p.mode === "reference-to-video", hint: "3–30s each, ≤30s total" }),
+    pAud("refAudios", "Reference audio", 5, { show: (p) => p.mode === "reference-to-video", hint: "3–30s each, ≤30s total" }),
+  ],
+  validate: (p, i) => {
+    if (p.mode === "reference-to-video" && !i.refImages.length && !i.refVideos.length && !i.refAudios.length) {
+      return "Reference mode needs at least one image, video or audio reference.";
+    }
+  },
+  build: (p, i, c) => {
+    const b: Record<string, any> = {
+      mode: p.mode, duration: Number(p.duration), quality: p.quality,
+      aspect_ratio: p.aspect_ratio, generate_audio_switch: !!p.generate_audio_switch,
+    };
+    if (p.mode === "image-to-video") b.image_urls = [first(i.image)];
+    if (p.mode === "reference-to-video") {
+      if (i.refImages.length) b.reference_image_urls = i.refImages;
+      if (i.refVideos.length) b.reference_video_urls = i.refVideos;
+      if (i.refAudios.length) b.reference_audio_urls = i.refAudios;
+    }
+    if (c.prompt) b.prompt = c.prompt;
+    return b;
+  },
+};
+
 /* ───────────────────────── Kling ───────────────────────── */
 
 /**
@@ -806,10 +862,49 @@ const a2eVideo: ModelDef = {
   },
 };
 
+/**
+ * Seedance 1.5 Pro (`POST /v1/seedanceVideo/start`, BytePlus ModelArk): text-to-video and
+ * image-to-video, where first + last frames are image-to-video with both `image_url` and
+ * `end_image_url` (the server normalises that pair into first-last-frames). Duration is the
+ * string enum `"5" | "10"`; audio doubles the per-second rate (`seedance_audio_multiplier`).
+ */
+const seedance15: ModelDef = {
+  id: "seedance-1.5", name: "Seedance 1.5", group: "Seedance", kind: "video", out: ["video"],
+  badge: "BytePlus", desc: "Seedance 1.5 Pro: text/image video with first + last frames, 5 or 10s at 480p/720p.",
+  endpoint: "/v1/seedanceVideo/start", detail: (id) => `/v1/seedanceVideo/${id}`,
+  textLimits: SEEDANCE_LIMITS,
+  fields: [
+    sel("mode", "Mode", o(["text-to-video", "Text → Video"], ["image-to-video", "Image → Video"]), "text-to-video", { full: true }),
+    sel("duration", "Duration", o(["5", "5s"], ["10", "10s"]), "5"),
+    sel("resolution", "Resolution (billed/s)", o("480p", "720p"), "720p"),
+    sel("aspect_ratio", "Aspect ratio", o("16:9", "9:16", "1:1"), "16:9"),
+    tog("camera_fixed", "Fixed camera", false),
+    tog("generate_audio", "Generate audio (×2 rate)", false),
+  ],
+  ports: [
+    pPrompt({ min: 1, hint: "First + last frame: wire the start image, then the end image below" }),
+    pImg("image", "First frame", 1, { show: (p) => p.mode === "image-to-video", min: 1 }),
+    pImg("endImage", "Last frame (optional)", 1, { show: (p) => p.mode === "image-to-video" }),
+  ],
+  build: (p, i, c) => {
+    const b: Record<string, any> = {
+      mode: p.mode, prompt: c.prompt, duration: p.duration, aspect_ratio: p.aspect_ratio,
+      resolution: p.resolution, camera_fixed: !!p.camera_fixed, generate_audio: !!p.generate_audio,
+    };
+    if (p.mode === "image-to-video") {
+      b.image_url = first(i.image);
+      const end = first(i.endImage);
+      if (end) b.end_image_url = end;
+    }
+    return b;
+  },
+};
+
 export const VIDEO_MODELS: ModelDef[] = [
   seedance2({ id: "seedance-2.5", name: "Seedance 2.5", versions: [["2.5", "Seedance 2.5"]], def: "2.5", badge: "30 img · 10 vid · 10 aud", desc: "Flagship: up to 30s, 4K, edit & extend, 30 image + 10 video + 10 audio references." }),
   seedance2({ id: "seedance-2.5-flash", name: "Seedance 2.5 Flash", versions: [["2.5-flash", "Seedance 2.5 Flash"]], def: "2.5-flash", badge: "10 img · 5 vid · 5 aud", desc: "Faster 2.5: 480p/720p, up to 30s, 10 image + 5 video + 5 audio references." }),
   seedance2({ id: "seedance-2.0", name: "Seedance 2.0", versions: [["standard", "Standard"], ["fast", "Fast"], ["mini", "Mini"]], def: "standard", badge: "9 img · 3 vid · 3 aud", desc: "Seedance 2.0 standard / fast / mini, up to 15s, 9 image + 3 video + 3 audio references." }),
+  seedance15,
   kling4, kling45, klingLegacy("3.0"), klingLegacy("2.6"), klingOmni,
   wan30, wan27,
   wanI2V({
@@ -823,5 +918,5 @@ export const VIDEO_MODELS: ModelDef[] = [
   wan26R2V,
   wanI2V({ id: "wan-2.5", name: "Wan 2.5", desc: "Wan 2.5 preview image-to-video, 5 or 10s.", models: [["wan2.5-i2v-preview", "Wan 2.5"]], def: "wan2.5-i2v-preview", durations: [["5", "5s"], ["10", "10s"]] }),
   wanSpicy,
-  happyhorse, happywan, veo, grok, hailuo, minimaxH3, a2eVideo,
+  happyhorse, happywan, veo, grok, hailuo, minimaxH3, a2eVideo, pixverseV7,
 ];

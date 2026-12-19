@@ -1,7 +1,7 @@
 import { DollarSign, Loader2 } from "lucide-react";
 import { useStore } from "../lib/store";
 import { quoteNode } from "../lib/engine";
-import { formatUsd } from "../lib/usdPricing";
+import { formatUsd, gatewayCoinsToUsd } from "../lib/usdPricing";
 import { cx } from "./ui";
 
 /** Displays only a matched live USD catalog estimate; it never derives a legacy credit figure. */
@@ -14,7 +14,17 @@ export function CostBadge({ id, hideBasis = false, compact = false }: { id: stri
   const isUnpriced = hasErr && status === "unpriced";
   const isInvalid = hasErr && status === "invalid";
   const invalidLabel = /does not support|mode accepts/i.test(runtime?.quoteError ?? "") ? "Check mode" : "Needs input";
-  const label = priced
+  // After a completed run the badge pairs the two numbers the review asks to
+  // see together: what the catalog estimated, and what Cheap.dev actually billed.
+  const charged =
+    runtime?.status === "done" && typeof runtime?.coins === "number" && runtime.coins > 0
+      ? formatUsd(gatewayCoinsToUsd(runtime.coins))
+      : null;
+  const label = charged && priced
+    ? `≈ ${formatUsd(runtime!.quote!)} → ${charged}`
+    : charged
+      ? `${charged} charged`
+      : priced
     ? `≈ ${formatUsd(runtime!.quote!)}${runtime?.quoteBasis ? " · live" : ""}`
     : quoting
       ? (compact ? "Pricing…" : "Checking live price…")
@@ -44,7 +54,11 @@ export function CostBadge({ id, hideBasis = false, compact = false }: { id: stri
               : "border-line bg-field text-mute hover:text-ink",
       )}
       onClick={() => void quoteNode(id)}
-      title={runtime?.quoteError ? `${runtime.quoteError} — click to ${isUnpriced ? "re-check" : "retry"}` : runtime?.quoteBasis ?? "Estimate from Cheap.dev's live USD price catalog and billing unit"}
+      title={charged
+        ? `Estimate vs charge — catalog estimate, then what Cheap.dev actually billed${priced ? "" : " (no live rate was available before the run)"}`
+        : runtime?.quoteError
+          ? `${runtime.quoteError} — click to ${isUnpriced ? "re-check" : "retry"}`
+          : runtime?.quoteBasis ?? "Estimate from Cheap.dev's live USD price catalog and billing unit"}
     >
       {quoting ? <Loader2 size={11} className="shrink-0 animate-spin" /> : <DollarSign size={11} className="shrink-0" />}
       <span className="truncate">{label}</span>

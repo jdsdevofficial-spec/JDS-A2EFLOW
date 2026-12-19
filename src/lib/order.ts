@@ -27,6 +27,7 @@ export const A2E_GROUP = "A2E";
 export const GROUP_ORDER: string[] = [
   A2E_GROUP,
   "Seedance",
+  "PixVerse",
   "Kling",
   "Wan",
   "Google",

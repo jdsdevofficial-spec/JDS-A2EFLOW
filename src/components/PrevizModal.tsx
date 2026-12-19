@@ -88,7 +88,7 @@ import {
   type Vec3,
 } from "../lib/previz";
 import { PrevizViewport, type GizmoMode, type PrevizViewportHandle, type SelectKind, type ViewAxis } from "./PrevizViewport";
-import { useStore } from "../lib/store";
+import { previzSendTargets, useStore } from "../lib/store";
 import { cx } from "./ui";
 
 type RailTab = "scene" | "actors" | "soul" | "cams" | "moves" | "props" | "light" | "snaps";
@@ -136,6 +136,12 @@ export function PrevizModal() {
   const S = useStore.getState;
   const savedScene = useStore((s) => s.previzScene);
   const canvasNodes = useStore((s) => s.nodes);
+  const canvasEdges = useStore((s) => s.edges);
+  // Where "Capture → Node" sends the frame: model nodes with a free picture input, kept in sync
+  // with the canvas so a seat that fills up drops its node out of the list immediately.
+  const sendTargets = previzSendTargets(canvasNodes, canvasEdges);
+  const [sendTargetId, setSendTargetId] = useState("");
+  const sendTarget = sendTargets.find((n) => n.id === sendTargetId) ?? sendTargets[0] ?? null;
   const vpRef = useRef<PrevizViewportHandle>(null);
 
   const [scene, setSceneState] = useState<PrevizScene>(() => savedScene ?? createStarterScene("orbital"));
@@ -447,6 +453,20 @@ export function PrevizModal() {
     }));
   };
 
+  /** Capture this camera and land it straight on the chosen node — frame + blocking prompt, wired. */
+  const handleCaptureToNode = () => {
+    if (!activeCam || !vpRef.current || !sendTarget) return;
+    const url = vpRef.current.captureCamera(activeCam, { longSide: 960 });
+    if (!url) return;
+    const desc = describeCameraShot(scene, activeCam, soulTexts);
+    const mediaId = S().sendPrevizCaptureToNode({ dataUrl: url, label: activeCam.label, prompt: desc, targetId: sendTarget.id });
+    if (!mediaId) return;
+    commit((s) => ({
+      ...s,
+      snaps: [{ id: previzId("snap"), label: activeCam.label, cameraId: activeCam.id, dataUrl: url, prompt: desc, createdAt: Date.now() }, ...s.snaps.slice(0, 19)],
+    }));
+  };
+
   const handleSaveSnap = () => {
     if (!activeCam || !vpRef.current) return;
     const url = vpRef.current.captureCamera(activeCam, { longSide: 720 });
@@ -656,6 +676,33 @@ export function PrevizModal() {
           </button>
           <button type="button" onClick={() => void handleRefPackage()} disabled={!!recording || !!packaging} className="flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel2 px-2.5 text-[11px] font-medium hover:border-accent/50 disabled:opacity-50" title="Record the camera move and wire character photos + move WebM + shot prompt into an A2E Reference-mode workflow (frames and reference assets can't share one request)">
             {packaging ? <Loader2 size={12} className="animate-spin" /> : <Package size={12} />} {packaging ?? "Ref Package"}
+          </button>
+          <select
+            aria-label="Capture target node"
+            value={sendTarget?.id ?? ""}
+            onChange={(e) => setSendTargetId(e.target.value)}
+            disabled={!sendTargets.length}
+            title={sendTargets.length ? "Send the captured frame straight into this node's picture input" : "No model node has a free picture input"}
+            className="h-7 max-w-[150px] rounded-lg border border-line bg-panel2 px-2 text-[11px] text-ink disabled:opacity-50"
+          >
+            {sendTargets.length ? (
+              sendTargets.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.data.title || n.data.label || "Model node"}
+                </option>
+              ))
+            ) : (
+              <option value="">No target node</option>
+            )}
+          </select>
+          <button
+            type="button"
+            onClick={handleCaptureToNode}
+            disabled={!sendTarget}
+            className="flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel2 px-2.5 text-[11px] font-medium hover:border-accent/50 disabled:opacity-50"
+            title="Capture this camera's frame and wire it — with the shot prompt — into the selected node, ready to generate"
+          >
+            <Camera size={12} /> Capture → Node
           </button>
           <button type="button" onClick={handleCapture} className="flex h-7 items-center gap-1.5 rounded-lg bg-white px-3 text-[11px] font-semibold text-black transition hover:bg-slate-200">
             <Camera size={12} /> Capture → Canvas

@@ -12,6 +12,7 @@ import { CostBadge, CostBasis } from "./CostBadge";
 import { hasDroppedUrl, readDroppedUrl } from "../lib/media";
 import { NodeShell } from "./NodeShell";
 import { exactModelName } from "../lib/modelName";
+import { formatUsd, gatewayCoinsToUsd } from "../lib/usdPricing";
 import { FieldInput } from "./fields";
 import { limitPorts, namedField, textLengths, textLimits, type TextLimit, type Over } from "../lib/limits";
 import { buildRequest, textAt } from "../lib/build";
@@ -425,7 +426,7 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
           {done && toPreview && (
             <div className="rounded-lg border border-dashed border-line py-2 text-center text-[10px] text-mute">Output shown in the connected Preview</div>
           )}
-          {done && !toPreview ? <ResultView results={rt!.results!} color={color} compact={collapsed} /> : null}
+          {done && !toPreview ? <ResultView nodeId={id} results={rt!.results!} color={color} compact={collapsed} /> : null}
           {!collapsed && (rt?.takes?.length ?? 0) > 1 && (
             <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line bg-field/70 px-1.5 py-1">
               <span className="mr-0.5 text-[9px] font-semibold uppercase tracking-wide text-mute">Takes</span>
@@ -437,7 +438,7 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
                       type="button"
                       className="nodrag px-1.5 py-0.5 font-mono"
                       onClick={() => useStore.getState().activateTake(id, take.id)}
-                      title={`${take.modelName}${take.quoteUsd != null ? ` · $${take.quoteUsd.toFixed(2)}` : ""} · ${new Date(take.createdAt).toLocaleTimeString()}`}
+                      title={`${take.modelName}${take.quoteUsd != null ? ` · est $${take.quoteUsd.toFixed(2)}` : ""}${take.coins != null && take.coins > 0 ? ` · charged ${formatUsd(gatewayCoinsToUsd(take.coins))}` : ""} · ${new Date(take.createdAt).toLocaleTimeString()}`}
                     >
                       v{idx + 1}
                     </button>

@@ -36,3 +36,27 @@ export function fitInBox(ratio: number | undefined, box: { w: number; h: number 
   if (!ratio || !Number.isFinite(ratio) || ratio <= 0) return Math.min(w, h);
   return ratio >= 1 ? Math.min(w, h * ratio) : Math.min(h, w / ratio);
 }
+
+/**
+ * The aspect a model node asked for, from whichever ratio param the model uses
+ * (`aspect_ratio` on Grok/Kling/Seedance, `ratio` on Wan). "16:9" → 1.777…
+ *
+ * Auto/adaptive/source-style values make no claim about the output, so they yield null —
+ * there is nothing to check against.
+ */
+export function requestedRatio(params: Record<string, any> | undefined): { value: number; label: string } | null {
+  const raw = String(params?.aspect_ratio ?? params?.ratio ?? "").trim();
+  if (!raw || /^(auto|adaptive|source|native|match|input|original)$/i.test(raw)) return null;
+  const m = raw.match(/^(\d+(?:\.\d+)?)\s*[:x×/]\s*(\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  const w = Number(m[1]);
+  const h = Number(m[2]);
+  if (!w || !h) return null;
+  return { value: w / h, label: raw };
+}
+
+/** True when the rendered aspect drifts from the asked-for one beyond tolerance (6% by default). */
+export function aspectMismatch(actual: number | undefined, want: number | null | undefined, tolerance = 0.06): boolean {
+  if (!actual || !want || !Number.isFinite(actual) || !Number.isFinite(want)) return false;
+  return Math.abs(actual - want) / want > tolerance;
+}

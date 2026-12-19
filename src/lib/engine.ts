@@ -2,7 +2,7 @@ import { isDemoRoute } from "./demoMode";
 import { simulateNodeWithUpstream, simulateRerunNode, simulateRerunFrom, simulateRunNodes, simulateRunAll, simulateResume, stopSim, stopAllSims } from "./demoRun";
 import { A2EError, TaskFailed, a2e, guessType, looksLikeMedia, sleep } from "./api";
 import { getDef, normalizeParams, portMin, visiblePorts } from "./registry";
-import { inPorts, uid } from "./store";
+import { collectPortraitsInto, continueBridgeAfterRun, inPorts, uid } from "./store";
 import { useStore } from "./store";
 import { buildRequest, outputsOf } from "./build";
 import { viability } from "./dormant";
@@ -124,7 +124,8 @@ export { quoteNode, quoteAll, totalQuote, pool, RUN_SLOTS } from "./quote";
 const VIDEO_KEYS = ["result_url", "result_video_url", "video_url", "hd_video_url", "result_video"];
 const IMAGE_KEYS = ["result_image_urls", "result_image_url", "result_images", "image_urls", "image_url", "result_url"];
 const AUDIO_KEYS = ["result_url", "audio_url", "result_audio_url"];
-const SKIP_KEY = /(cover|thumb|input|reference|first_frame|last_frame|source|face_url|starting|edit_video|target)/i;
+// `voice_url` is a training sample echoed back on the record — the input, never a result.
+const SKIP_KEY = /(cover|thumb|input|reference|first_frame|last_frame|source|face_url|starting|edit_video|target|voice_url)/i;
 
 function typeFor(def: ModelDef, url: string): Media {
   if (def.out.length === 1) return def.out[0];
@@ -166,7 +167,7 @@ export function extractResults(def: ModelDef, data: any, sent: Set<string>): Res
   });
 }
 
-function taskIds(data: any): string[] {
+export function taskIds(data: any): string[] {
   if (Array.isArray(data)) return data.map((d) => d?._id || d?.id).filter(Boolean);
   if (data?.all_records?.length > 1) return data.all_records.map((r: any) => r._id).filter(Boolean);
   const id = data?._id || data?.id || data?.task_id;
@@ -184,7 +185,9 @@ async function poll(def: ModelDef, id: string, signal: AbortSignal, onTick: (s: 
       const r = await a2e(def.detail!(id), { signal });
       errs = 0;
       wait = def.pollMs ?? (def.kind === "image" ? 3000 : 5000);
-      const d = Array.isArray(r.data) ? r.data[0] : r.data ?? r;
+      const d = def.pick
+        ? def.pick(Array.isArray(r.data) ? r.data : r.data ?? r, id)
+        : Array.isArray(r.data) ? r.data[0] : r.data ?? r;
       const s = String(d?.current_status ?? d?.status ?? "").toLowerCase();
       onTick(s);
       if (["completed", "succeed", "success", "succeeded"].includes(s)) return d;
@@ -214,7 +217,7 @@ async function poll(def: ModelDef, id: string, signal: AbortSignal, onTick: (s: 
  * honest outcome (they used to vanish: one failure aborted the whole group). A
  * user-initiated abort still cancels everything.
  */
-async function gather(
+export async function gather(
   def: ModelDef,
   ids: string[],
   signal: AbortSignal,
@@ -436,6 +439,26 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
       st().setRuntime(id, { status: "done", results, coins, finishedAt, message: undefined, error: undefined, ...takePatch });
       notify("done");
       st().addLog(title, "ok", `Done · ${results.length} output${results.length > 1 ? "s" : ""}${coins != null ? ` · charged ${formatUsd(gatewayCoinsToUsd(coins))}` : ""}`);
+      // ViMax-style continuity: a node created by "Bridge → …" carries `bridgeTo`; the moment it
+      // renders, its final frame is wired into that target so the next shot starts where this one
+      // ended. Hand-off failures are logged, never failed — the render itself already succeeded.
+      if (node.data.bridgeTo) {
+        try {
+          const videoUrl = results.find((r) => r.type === "video" && r.url)?.url;
+          if (videoUrl) await continueBridgeAfterRun(id, videoUrl);
+        } catch (e: any) {
+          st().addLog(title, "info", `Bridge hand-off skipped: ${e?.message ?? e}`);
+        }
+      }
+      // Portrait runs land their images back on the Character profile they were built from.
+      if (node.data.collectInto) {
+        try {
+          const urls = results.filter((r) => r.type === "image" && r.url).map((r) => r.url!);
+          collectPortraitsInto(String(node.data.collectInto), urls);
+        } catch (e: any) {
+          st().addLog(title, "info", `Portrait collect skipped: ${e?.message ?? e}`);
+        }
+      }
       return true;
     } catch (e: any) {
       if (e?.name === "AbortError") {

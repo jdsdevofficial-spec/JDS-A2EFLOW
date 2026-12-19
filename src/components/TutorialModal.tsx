@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, X } from "lucide-react";
 import { useStore } from "../lib/store";
 import { markTutorialDone } from "../lib/onboarding";
+import { isDemoRoute } from "../lib/demoMode";
 import { Btn, cx } from "./ui";
 
 /**
@@ -180,7 +181,7 @@ const STEPS: Step[] = [
   {
     kicker: "Welcome to A2E Flow",
     title: "Your ideas, wired together.",
-    body: "Turn a sentence into finished media — images, video, music — by chaining AI models across one canvas. Six quick stops and you'll be directing your first flow. Your canvas already has a starter flow waiting for you.",
+    body: "Turn a sentence into finished media — images, video, music — by chaining AI models across one canvas. Six quick stops and you'll be directing your first flow. Your canvas already has a starter flow waiting for you — prompts already written; edit one and press Run.",
     Art: WelcomeArt,
   },
   {
@@ -249,6 +250,12 @@ export function TutorialModal() {
   }, []);
 
   const { Art } = step;
+  // On the demo route the tour must never imply a real charge: the run step
+  // says out loud that everything there is simulated.
+  const demoNote =
+    isDemoRoute() && step.kicker.includes("Run")
+      ? " On the demo canvas every run is simulated — no API call, no charge."
+      : "";
   return (
     <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label="Welcome tour">
       <div className="w-full max-w-[680px] overflow-hidden rounded-2xl border border-line bg-panel shadow-[0_24px_80px_-12px_rgba(0,0,0,.8)]">
@@ -266,7 +273,7 @@ export function TutorialModal() {
         <div className="px-6 pb-5 pt-4">
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">{step.kicker}</div>
           <h2 className="mt-1 text-lg font-semibold leading-snug text-ink">{step.title}</h2>
-          <p className="mt-1.5 min-h-[66px] text-[13px] leading-relaxed text-mute">{step.body}</p>
+                <p className="mt-1.5 min-h-[66px] text-[13px] leading-relaxed text-mute">{step.body}{demoNote}</p>
 
           <div className="mt-3 flex items-center gap-1.5" aria-label={`Step ${i + 1} of ${STEPS.length}`}>
             {STEPS.map((s, idx) => (

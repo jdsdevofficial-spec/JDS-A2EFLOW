@@ -222,6 +222,16 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
         quoteBody = { ...quoteBody, input_video_seconds: round2(probed) };
         estimateOpts = { inputVideoSecondsMeasured: true, inputVideoSeconds: round2(probed) };
       }
+    } else if (def.endpoint === "/v1/userUpscale/start" && typeof quoteBody.source_url === "string") {
+      // V1/V2 video rates are per second of the source; a real probe separates video (seconds)
+      // from image (per use). A probe that cannot measure leaves V1 on the per-use image row and
+      // forces V2 to unpriced instead of guessing.
+      const probed = await cachedProbeDuration(quoteBody.source_url);
+      if (isStale()) return;
+      if (probed > 0) {
+        quoteBody = { ...quoteBody, input_video_seconds: round2(probed) };
+        estimateOpts = { inputVideoSecondsMeasured: true, inputVideoSeconds: round2(probed) };
+      }
     }
 
     const table = await featurePricing();
@@ -313,7 +323,8 @@ export async function pool<T>(items: T[], limit: number, fn: (item: T) => Promis
   await Promise.all(workers);
 }
 
-export async function quoteAll() {
+export async function quoteAll(opts: { silent?: boolean } = {}) {
+  const silent = !!opts.silent;
   const ids = st().nodes.filter((n) => n.type === "model").map((n) => n.id);
   if (!ids.length) return;
   // All nodes share the public catalog's short-lived cache; no per-node quote requests are sent.
@@ -321,7 +332,7 @@ export async function quoteAll() {
   const priced = ids.filter((i) => st().runtime[i]?.quote != null);
   const total = ids.reduce((a, i) => a + (st().runtime[i]?.quote ?? 0), 0);
   const missing = ids.length - priced.length;
-  st().toast(
+  if (!silent) st().toast(
     !priced.length
       ? "No live USD estimates available — check the price catalog and billing units"
       : `Estimated total: ≈ ${formatUsd(total)}${missing ? ` · ${missing} node${missing > 1 ? "s" : ""} unpriced` : ""}`,

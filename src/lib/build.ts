@@ -268,9 +268,10 @@ const NUMERIC_KEYS = new Set([
  * - `/v1/hailuoVideo/start` (`hailuo-2.3`): `"6" | "10"`
  * - `/v1/userWan26R2V/start` (`wan-2.6-r2v`): `"2".."10"`
  * - `/v1/userWan25/start` (`wan-2.5`, `wan-2.6`, `wan-2.7`): `"5" | "10"` or `"2".."15"` (mode-dependent)
+ * - `/v1/seedanceVideo/start` (`seedance-1.5`): `"5" | "10"`
  * Note `/v1/userWanSpicy/start` (`wan-spicy`) declares `duration` as a number, so it stays numeric.
  */
-const STRING_DURATION_MODELS = new Set(["grok-video", "hailuo-2.3", "wan-2.6-r2v", "wan-2.5", "wan-2.6", "wan-2.7"]);
+const STRING_DURATION_MODELS = new Set(["grok-video", "hailuo-2.3", "wan-2.6-r2v", "wan-2.5", "wan-2.6", "wan-2.7", "seedance-1.5"]);
 
 function numericBody(value: any, key?: string, keepDurationString = false): any {
   if (Array.isArray(value)) return value.map((v) => numericBody(v, key, keepDurationString));
@@ -288,8 +289,8 @@ function numericBody(value: any, key?: string, keepDurationString = false): any 
   return value;
 }
 
-export async function buildRequest(id: string, preview: boolean, opts?: { noExtra?: boolean }): Promise<{ def: ModelDef; body: any; error?: string; note?: string; over: Over[]; textContributions: TextContribution[]; extraKeys: string[] }> {
-  const node = st().nodes.find((n) => n.id === id);
+export async function buildRequest(id: string, preview: boolean, opts?: { noExtra?: boolean; node?: FlowNode }): Promise<{ def: ModelDef; body: any; error?: string; note?: string; over: Over[]; textContributions: TextContribution[]; extraKeys: string[] }> {
+  const node = opts?.node ?? st().nodes.find((n) => n.id === id);
   const def = getDef(node?.data.modelId);
   if (!node || !def) throw new Error("Unknown node");
   const params = normalizeParams(def, node.data.params);

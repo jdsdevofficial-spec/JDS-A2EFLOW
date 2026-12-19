@@ -231,7 +231,7 @@ export const PreviewNode = memo(function PreviewNode({ id, data, selected }: Nod
             {toPreview ? (
               <div className="rounded-lg border border-dashed border-line py-6 text-center text-[11px] text-mute">Output shown in the connected Preview</div>
             ) : results.length ? (
-              <ResultView results={results} color={color} box={box} />
+              <ResultView nodeId={id} results={results} color={color} box={box} />
             ) : (
               <div className="rounded-lg border border-dashed border-line py-6 text-center text-[11px] text-mute">Connect a model’s output here to preview it</div>
             )}

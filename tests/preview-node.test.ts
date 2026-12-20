@@ -72,8 +72,9 @@ describe("a connected preview owns the display", () => {
 
 /* ───────── rendered on the card ───────── */
 
-async function mount(Component: any, nodeId: string, nodes: any[], edges: any[], results?: Record<string, any[]>) {
+async function mount(Component: any, nodeId: string, nodes: any[], edges: any[], results?: Record<string, any[]>, runtime?: Record<string, Record<string, any>>) {
   load(nodes, edges, results);
+  for (const [id, state] of Object.entries(runtime ?? {})) useStore.getState().setRuntime(id, state as any);
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
   const g = globalThis as any;
   g.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window);
@@ -115,6 +116,21 @@ describe("the model card, rendered", () => {
     const { ModelNode } = await import("../src/components/ModelNode");
     const { html } = await mount(ModelNode, "m", [modelWithResult()], [], { m: [{ type: "image", url: IMG }] });
     expect(html).toContain(IMG);
+  });
+
+  it("does not present a partly failed batch as an unqualified success", { timeout: 30_000 }, async () => {
+    const { ModelNode } = await import("../src/components/ModelNode");
+    const { text, html } = await mount(
+      ModelNode,
+      "m",
+      [modelWithResult()],
+      [],
+      { m: [{ type: "image", url: IMG }] },
+      { m: { status: "done", failedOutputs: ["one task timed out"], totalOutputs: 2 } },
+    );
+    expect(text).toContain("Partial output: 1 of 2 tasks failed");
+    expect(text).toContain("Failure details");
+    expect(html).toContain("one task timed out");
   });
 });
 

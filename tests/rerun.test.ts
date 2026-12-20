@@ -16,6 +16,7 @@ const posted: string[] = [];
 let seq = 0;
 
 vi.mock("../src/lib/api", () => ({
+  apiGateway: () => "cheapdev",
   DEFAULT_BASE: "https://cheap.dev",
   probeDuration: async () => 5,
   probeImage: async () => ({ w: 1024, h: 1024 }),

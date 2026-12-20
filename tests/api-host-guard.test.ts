@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { a2e, acknowledgeApiHost, buildApiCurl, DEFAULT_BASE, isApiHostAllowed, isTrustedHost, parseHost, resolveApiUrl, setAuth, TRUSTED_HOSTS } from "../src/lib/api";
+import { a2e, A2E_BASE, acknowledgeApiHost, apiGateway, apiGatewayLabel, auth, buildApiCurl, DEFAULT_BASE, isApiHostAllowed, isTrustedHost, parseHost, readStoredKey, resolveApiUrl, setAuth, TRUSTED_HOSTS } from "../src/lib/api";
 
 const APPROVAL_KEY = "a2e-flow:trusted-api-origin";
 afterEach(() => {
   localStorage.removeItem(APPROVAL_KEY);
   setAuth("", DEFAULT_BASE);
+  setAuth("", A2E_BASE);
   vi.unstubAllGlobals();
 });
 
@@ -36,8 +37,47 @@ describe("resolveApiUrl", () => {
     expect(resolveApiUrl("https://cheap.dev", "/api/v1/generation/quote")).toBe("https://cheap.dev/api/v1/generation/quote");
   });
 
-  it("leaves custom provider paths unchanged", () => {
+  it("leaves custom and official A2E API paths unchanged", () => {
     expect(resolveApiUrl("https://api.example.test", "/v1/tasks")).toBe("https://api.example.test/v1/tasks");
+    expect(resolveApiUrl(A2E_BASE, "/v1/user/remainingCoins")).toBe("https://api.a2e.ai/v1/user/remainingCoins");
+  });
+});
+
+describe("official A2E API compatibility", () => {
+  it("identifies the A2E gateway and keeps its credential separate from Cheap.dev", () => {
+    expect(apiGateway(A2E_BASE)).toBe("a2e");
+    expect(apiGatewayLabel(A2E_BASE)).toBe("A2E.ai");
+    setAuth("a2e_secret", A2E_BASE);
+    expect(readStoredKey(A2E_BASE)).toBe("a2e_secret");
+    setAuth("cheap_secret", DEFAULT_BASE);
+    expect(readStoredKey(A2E_BASE)).toBe("a2e_secret");
+    expect(readStoredKey(DEFAULT_BASE)).toBe("cheap_secret");
+  });
+
+  it("sends the A2E key only to the A2E API without Cheap.dev's /api prefix", async () => {
+    setAuth("a2e_secret", A2E_BASE);
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ code: 0, data: {} }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await a2e("/v1/user/remainingCoins");
+    expect(fetchMock).toHaveBeenCalledWith("https://api.a2e.ai/v1/user/remainingCoins", expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: "Bearer a2e_secret" }),
+    }));
+  });
+
+  it("sends a per-node credential without changing the global default key", async () => {
+    setAuth("global_secret", DEFAULT_BASE);
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ code: 0, data: {} }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await a2e("/v1/user/remainingCoins", { credential: { apiKey: "node_secret", baseUrl: A2E_BASE } });
+    expect(fetchMock).toHaveBeenCalledWith("https://api.a2e.ai/v1/user/remainingCoins", expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: "Bearer node_secret" }),
+    }));
+    expect(auth.apiKey).toBe("global_secret");
+    expect(auth.baseUrl).toBe(DEFAULT_BASE);
+  });
+
+  it("uses an A2E-specific key variable in copied cURL examples", () => {
+    expect(buildApiCurl(A2E_BASE, "/v1/userText2Image/start", { prompt: "hello" })).toContain("Bearer $A2E_API_KEY");
   });
 });
 
@@ -93,13 +133,14 @@ describe("buildApiCurl", () => {
 describe("isTrustedHost", () => {
   it("trusts Cheap.dev's official API and local dev", () => {
     for (const h of TRUSTED_HOSTS) expect(isTrustedHost(`https://${h}`)).toBe(true);
-    expect(isTrustedHost("https://api.a2e.ai")).toBe(false);
+    expect(isTrustedHost("https://api.a2e.ai")).toBe(true);
+    expect(isTrustedHost("http://api.a2e.ai")).toBe(false);
     expect(isTrustedHost("http://cheap.dev")).toBe(false);
   });
 
   it("does not trust other hosts", () => {
     expect(isTrustedHost("https://evil.example.com")).toBe(false);
-    expect(isTrustedHost("https://api.a2e.ai")).toBe(false); // legacy provider is no longer trusted
+    expect(isTrustedHost("https://api.a2e.ai.evil.com")).toBe(false); // look-alike, not the official A2E API
   });
 
   it("cannot be spoofed by a look-alike hostname", () => {

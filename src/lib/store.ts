@@ -4,7 +4,7 @@ import type { FlowNode, LogEntry, Media, Port, Result, RuntimeState, Settings, W
 import { defaultParams, getDef, normalizeParams, portMax, visiblePorts } from "./registry";
 import { exactModelName } from "./modelName";
 import { parsePrompts } from "./prompts";
-import { auth, setAuth } from "./api";
+import { auth, DEFAULT_BASE, setAuth } from "./api";
 import { grabVideoFrame } from "./frameGrab";
 import { clearHistoryCache } from "./historyCache";
 import { pushWorkflow as syncPush, pushSettings as syncPushSettings, syncClientGeneration, CURRENT_KEY, lastCloudError, pullLibrary, deleteWorkflow } from "./sync";
@@ -28,6 +28,7 @@ import { planEdgeRemap, transferParams } from "./modelSwitch";
 import { planLocalizationFanout } from "./localize";
 import type { RoutePlan } from "./routeOptimizer";
 import type { PrevizScene } from "./previz";
+import type { StoryboardPlan } from "./storyboard";
 
 export const MEDIA_COLORS: Record<Media, string> = { text: "#94a3b8", image: "#34d399", video: "#a78bfa", audio: "#f472b6" };
 export const KIND_COLORS: Record<string, string> = { video: "#8b5cf6", image: "#10b981", audio: "#ec4899", tool: "#f59e0b", input: "#38bdf8" };
@@ -83,6 +84,8 @@ export interface Workflow {
   runSnapshots?: WorkflowRunSnapshot[];
   /** 3D Director Desk blocking scene (optional). */
   previzScene?: PrevizScene;
+  /** User's saved order/timing/export settings for the storyboard timeline. */
+  storyboardPlan?: StoryboardPlan;
 }
 interface Snap { nodes: FlowNode[]; edges: Edge[] }
 export interface Toast { id: string; msg: string; kind: "ok" | "err" | "info" }
@@ -495,6 +498,28 @@ export function imageSeatTargets(nodes: FlowNode[], edges: Edge[]): FlowNode[] {
 /** The previz send panel and every "frame → node" action share this one list. */
 export const previzSendTargets = imageSeatTargets;
 
+export interface VideoReferenceTarget {
+  node: FlowNode;
+  port: Port;
+  key: string;
+}
+
+/** Model inputs that explicitly accept a video URL and still have a real request slot available. */
+export function previzVideoReferenceTargets(nodes: FlowNode[], edges: Edge[]): VideoReferenceTarget[] {
+  return nodes.flatMap((node) => {
+    if (node.type !== "model") return [];
+    return inPorts(node).flatMap((port) => {
+      const accepted = Array.isArray(port.type) ? port.type : [port.type];
+      if (!accepted.includes("video")) return [];
+      const max = portMaxFor(node, port);
+      const wires = edges.filter((edge) => edge.target === node.id && edge.targetHandle === port.id).length;
+      const used = wires + pastedCount(node, port.id);
+      if (Number.isFinite(max) && used >= max) return [];
+      return [{ node, port, key: `${node.id}|${port.id}` }];
+    });
+  }).sort((a, b) => nodeLabel(a.node).localeCompare(nodeLabel(b.node)) || a.port.label.localeCompare(b.port.label));
+}
+
 /**
  * What to call a node in a list: its own title, else its exact model, else its type.
  *
@@ -542,7 +567,7 @@ interface State {
   past: Snap[];
   future: Snap[];
   clipboard: Snap | null;
-  panel: { open: boolean; tab: "inspect" | "canvas" | "downloads" | "log" };
+  panel: { open: boolean; tab: "inspect" | "canvas" | "videos" | "downloads" | "log" };
   sidebar: boolean;
   tool: "hand" | "select";
   modal: null | "key" | "templates" | "library" | "quick" | "prices" | "shortcuts" | "reset" | "unsaved" | "happywan" | "model-showcase" | "plan" | "runs" | "compare" | "save-subflow" | "storyboard" | "audit" | "optimize" | "previz" | "tutorial";
@@ -553,6 +578,7 @@ interface State {
    */
   newAccount?: boolean;
   storyboardFrameId?: string;
+  storyboardPlan?: StoryboardPlan;
   previzScene?: PrevizScene;
   /** Workflow waiting to be loaded once the unsaved-work question is answered. */
   pendingLoad: Workflow | null;
@@ -603,6 +629,7 @@ interface State {
   mountEntityToFrame: (entityId: string, frameId?: string) => number;
   localizeNode: (sourceId: string, langCodes: string[]) => string | null;
   setPrevizScene: (scene: PrevizScene) => void;
+  setStoryboardPlan: (plan: StoryboardPlan) => void;
   capturePrevizToCanvas: (dataUrl: string, label: string, prompt: string) => string;
   /**
    * Capture this camera frame and land it directly on a target node: the frame becomes a media
@@ -628,10 +655,10 @@ interface State {
   toast: (msg: string, kind?: Toast["kind"]) => void;
   setSettings: (p: Partial<Settings>) => void;
   /** `persist: false` stores the token for this session only (temporary storage). */
-  setApi: (key: string, base: string, persist?: boolean) => void;
+  setApi: (key: string, base: string, persist?: boolean) => boolean;
   setPanel: (p: Partial<State["panel"]>) => void;
   set: (p: Partial<State>) => void;
-  load: (wf: Workflow, opts?: { force?: boolean }) => void;
+  load: (wf: Workflow, opts?: { force?: boolean }) => boolean;
   exportWf: () => Workflow;
 }
 
@@ -980,6 +1007,10 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ nodes: s.nodes.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)) }));
     const s = get();
     const node = s.nodes.find((n) => n.id === id);
+    if (node?.type === "model" && "apiKeyProfileId" in patch) {
+      set((state) => ({ runtime: { ...state.runtime, [id]: { ...state.runtime[id], quote: null, quoteUnit: undefined, quoteError: undefined, quoteStatus: undefined, quoteBasis: undefined } } }));
+      if (!isDemoRoute()) requoteSoon(id);
+    }
     if (node && (("text" in patch && (node.type === "prompt" || node.type === "parser")) || ("description" in patch && node.type === "character"))) {
       requoteDownstream(s.nodes, s.edges, s.runtime, id, false);
     }
@@ -1347,7 +1378,7 @@ export const useStore = create<State>((set, get) => ({
       nodes: nextNodes,
       edges: nextEdges,
       runtime: prevRt
-        ? { ...s.runtime, [id]: { ...prevRt, quote: null, quoteError: undefined, quoteStatus: undefined, quoteBasis: undefined } }
+        ? { ...s.runtime, [id]: { ...prevRt, quote: null, quoteUnit: undefined, quoteError: undefined, quoteStatus: undefined, quoteBasis: undefined } }
         : s.runtime,
     });
     const detail = [
@@ -1482,6 +1513,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   setPrevizScene: (previzScene) => set({ previzScene }),
+  setStoryboardPlan: (storyboardPlan) => set({ storyboardPlan }),
 
   capturePrevizToCanvas: (dataUrl, label, prompt) => {
     const s = get();
@@ -2036,17 +2068,57 @@ export const useStore = create<State>((set, get) => ({
   toast: (msg, kind = "info") => {
     const id = uid();
     set((s) => ({ toasts: [...s.toasts, { id, msg, kind }] }));
-    setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), 4500);
+    // Actionable errors remain visible longer; every toast also has an explicit dismiss control.
+    setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), kind === "err" ? 9000 : 4500);
   },
   setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
   setApi: (key, base, persist) => {
+    const normalizedKey = key.trim();
+    const normalizedBase = (base || DEFAULT_BASE).trim().replace(/\/+$/, "");
+    const hasActiveTask = Object.values(get().runtime).some((runtime) => ["queued", "awaitingApproval", "submitting", "processing", "uploading", "resuming"].includes(runtime.status));
+    if (hasActiveTask && (normalizedKey !== auth.apiKey || normalizedBase !== auth.baseUrl)) {
+      get().toast("Stop or finish active tasks before changing API credentials or gateway.", "info");
+      return false;
+    }
     const prevKey = auth.apiKey;
     const prevBase = auth.baseUrl;
     setAuth(key, base, persist === false ? { persist: false } : undefined);
     if (auth.apiKey !== prevKey || auth.baseUrl !== prevBase) clearHistoryCache();
-    set({ apiKeySet: !!auth.apiKey, baseUrl: auth.baseUrl });
+    const providerChanged = auth.baseUrl !== prevBase;
+    set((state) => ({
+      apiKeySet: !!auth.apiKey,
+      baseUrl: auth.baseUrl,
+      ...(providerChanged ? {
+        runtime: Object.fromEntries(Object.entries(state.runtime).map(([id, runtime]) => [id, {
+          ...runtime,
+          quote: null,
+          quoteUnit: undefined,
+          quoting: false,
+          quoteError: undefined,
+          quoteStatus: undefined,
+          quoteBasis: undefined,
+        }])),
+      } : {}),
+    }));
+    if (auth.apiKey !== prevKey || auth.baseUrl !== prevBase) {
+      // Balance snapshots belong to a credential, not merely a selected host.
+      // Consumers such as the first-run checklist must drop completed state when
+      // a different key is selected on the same gateway.
+      if (typeof window !== "undefined" && typeof window.CustomEvent === "function") {
+        window.dispatchEvent(new window.CustomEvent("api-account-credentials-changed", {
+          detail: { baseUrl: auth.baseUrl },
+        }));
+      }
+    }
+    return true;
   },
-  setPanel: (p) => set((s) => ({ panel: { ...s.panel, ...p } })),
+  setPanel: (p) => set((s) => {
+    // Below the inline-panel breakpoint, opening the detail drawer makes the
+    // canvas backdrop cover the library. Keep the two navigation surfaces
+    // mutually exclusive no matter which component requested the inspector.
+    const closeLibrary = p.open === true && typeof window !== "undefined" && window.innerWidth < 1100;
+    return { panel: { ...s.panel, ...p }, ...(closeLibrary ? { sidebar: false } : {}) };
+  }),
   set: (p) => set(p),
 
   load: (wf, opts) => {
@@ -2055,7 +2127,7 @@ export const useStore = create<State>((set, get) => ({
     // failing), ask first. Boot and force loads skip the question.
     if (!opts?.force && get().nodes.length > 0 && workflowUnsaved()) {
       set({ modal: "unsaved", pendingLoad: wf });
-      return;
+      return false;
     }
     const results: Record<string, RuntimeState> = {};
     for (const [id, r] of Object.entries(wf.results ?? {})) if (r?.length) results[id] = { status: "done", results: r };
@@ -2063,11 +2135,13 @@ export const useStore = create<State>((set, get) => ({
       if (!r?.taskIds?.length) continue;
       results[id] = { status: "resuming", taskIds: r.taskIds, startedAt: r.startedAt, message: "Reconnecting to the model provider…", interruptedAt: Date.now() };
     }
-    set({ name: wf.name, nodes: wf.nodes.map((n) => ({ ...n, selected: false })), edges: oneSourcePerPreview(wf.nodes, wf.edges), runtime: results, runSnapshots: (wf.runSnapshots ?? []).slice(-20).map((run) => run.status === "running" ? { ...run, status: "interrupted", finishedAt: Date.now() } : run), previzScene: wf.previzScene, past: [], future: [], lastTag: "" });
+    set({ name: wf.name, nodes: wf.nodes.map((n) => ({ ...n, selected: false })), edges: oneSourcePerPreview(wf.nodes, wf.edges), runtime: results, runSnapshots: (wf.runSnapshots ?? []).slice(-20).map((run) => run.status === "running" ? { ...run, status: "interrupted", finishedAt: Date.now() } : run), previzScene: wf.previzScene, storyboardPlan: wf.storyboardPlan, past: [], future: [], lastTag: "" });
     // A completed load answers its own unsaved-work question.
     if (get().modal === "unsaved") set({ modal: null, pendingLoad: null });
     safeSnap = wfSnap(get());
     lastPersistedSnap = persistedSnap(get().exportWf());
+    lastScheduledSnap = lastPersistedSnap;
+    return true;
   },
   exportWf: () => {
     const s = get();
@@ -2085,7 +2159,7 @@ export const useStore = create<State>((set, get) => ({
       if (Array.isArray(data.items)) data.items = data.items.filter((i: any) => i.url).map(({ id, url, name }: any) => ({ id, url, name }));
       return { ...n, data, selected: false, measured: undefined } as FlowNode;
     });
-    return { schemaVersion: 1, name: s.name, nodes, edges: s.edges.map((e) => ({ ...e, selected: false })), results, runs, runSnapshots: s.runSnapshots.slice(-20), ...(s.previzScene ? { previzScene: s.previzScene } : {}) };
+    return { schemaVersion: 1, name: s.name, nodes, edges: s.edges.map((e) => ({ ...e, selected: false })), results, runs, runSnapshots: s.runSnapshots.slice(-20), ...(s.previzScene ? { previzScene: s.previzScene } : {}), ...(s.storyboardPlan ? { storyboardPlan: s.storyboardPlan } : {}) };
   },
 }));
 
@@ -2180,10 +2254,12 @@ function persistedSnap(w: Workflow): string {
     runs: w.runs ?? {},
     runSnapshots: w.runSnapshots ?? [],
     previzScene: w.previzScene ?? null,
+    storyboardPlan: w.storyboardPlan ?? null,
   });
 }
 
 let lastPersistedSnap: string | null = null;
+let lastScheduledSnap: string | null = null;
 let cloudBooting = false;
 let suppressSettingsPush = false;
 let settingsTimer: any;
@@ -2371,6 +2447,7 @@ function persistNow(opts?: { fromDebounce?: boolean; forceCloud?: boolean }) {
     localStorage.setItem(LS_WF, JSON.stringify(wf));
     if (!opts?.forceCloud || snap !== lastPersistedSnap) localStorage.setItem(LS_WF_AT, String(now));
     lastPersistedSnap = snap;
+    lastScheduledSnap = snap;
     setStatus({ ...status, ok: true, at: now });
   } catch (e: any) {
     setStatus({
@@ -2404,7 +2481,11 @@ useStore.subscribe((s, prev) => {
       }, 800);
     }
   }
-  if (s.nodes === prev.nodes && s.edges === prev.edges && s.name === prev.name && s.runtime === prev.runtime && s.runSnapshots === prev.runSnapshots) return;
+  // Debounce only changes to the workflow document, not transient quote/progress updates.
+  // Otherwise a long-running quote can keep postponing the first save indefinitely.
+  const snap = persistedSnap(s.exportWf());
+  if (snap === lastScheduledSnap) return;
+  lastScheduledSnap = snap;
   clearTimeout(timer);
   timer = setTimeout(() => persistNow({ fromDebounce: true }), 600);
 });

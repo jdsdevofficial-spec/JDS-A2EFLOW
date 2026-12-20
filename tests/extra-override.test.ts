@@ -22,6 +22,7 @@ let rejectWhen: ((body: any) => boolean) | null = null;
 let alwaysReject = false;
 
 vi.mock("../src/lib/api", () => ({
+  apiGateway: () => "cheapdev",
   DEFAULT_BASE: "https://cheap.dev",
   auth: { apiKey: "k", baseUrl: "https://cheap.dev" },
   setAuth: () => undefined,

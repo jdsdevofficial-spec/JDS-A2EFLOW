@@ -1,14 +1,17 @@
-import { featurePricing, probeDuration } from "./api";
+import { apiGateway, apiGatewayLabel, auth, featurePricing, isCheapDevBaseUrl, probeDuration } from "./api";
+import { estimateA2eCredits } from "./a2eCreditPricing";
 import { estimateFromUsdCatalog, formatUsd, usdEstimateBasis, type UsdEstimateOptions } from "./usdPricing";
 import { useStore } from "./store";
 import { buildRequest } from "./build";
 import { getDef, normalizeParams } from "./registry";
 import { durationValue } from "./duration";
 import { exactModelName } from "./modelName";
+import { credentialForProfile } from "./keyProfiles";
 
 /*
- * Estimates come from Cheap.dev's public live USD catalog and its declared billing units.
- * No gateway-credit quote or legacy credit rate is used for user-facing estimates.
+ * Cheap.dev requests use its public live USD catalog and declared billing units.
+ * Direct A2E.ai requests use a separate exact-match published credit-rate map; user-entered
+ * per-profile USD equivalents are display-only and never replace the native quote unit.
  */
 
 const st = () => useStore.getState();
@@ -47,19 +50,45 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
   const seq = (quoteSeq.get(id) ?? 0) + 1;
   quoteSeq.set(id, seq);
   const isStale = () => quoteSeq.get(id) !== seq;
+  const selectedNode = st().nodes.find((node) => node.id === id);
+  const selectedCredential = selectedNode?.data?.apiKeyProfileId
+    ? credentialForProfile(selectedNode.data.apiKeyProfileId)
+    : null;
+  const quoteBase = selectedCredential?.baseUrl ?? auth.baseUrl;
   st().setRuntime(id, { quoting: true, quoteError: undefined, quoteStatus: undefined });
 
   try {
+    if (selectedNode?.data?.apiKeyProfileId && !selectedCredential) {
+      st().setRuntime(id, { quote: null, quoteUnit: undefined, quoting: false, quoteError: "The API key profile assigned to this node is missing.", quoteStatus: "unpriced", quoteBasis: undefined });
+      return;
+    }
     const { def, body, error } = await buildRequest(id, true);
     if (isStale()) return;
     if (error || !def) {
       st().setRuntime(id, {
         quote: null,
+        quoteUnit: undefined,
         quoting: false,
         quoteError: error ?? "Request could not be built.",
         quoteStatus: "invalid",
         quoteBasis: undefined,
       });
+      return;
+    }
+
+    if (!isCheapDevBaseUrl(quoteBase)) {
+      const estimate = apiGateway(quoteBase) === "a2e" ? estimateA2eCredits(def, body ?? {}) : null;
+      if (estimate) {
+        const basis = `A2E published price · ${estimate.basis}`;
+        st().setRuntime(id, { quote: estimate.credits, quoteUnit: "credits", quoting: false, quoteError: undefined, quoteStatus: undefined, quoteBasis: basis });
+        if (!silent) st().addLog(def.name, "info", `A2E estimate: ${estimate.credits.toLocaleString()} credits · ${estimate.basis}`);
+        return;
+      }
+      const message = apiGateway(quoteBase) === "a2e"
+        ? `No verified A2E published credit rate matches this model and request mode. It remains unpriced; see ${"https://video.a2e.ai/pricing"}.`
+        : `${apiGatewayLabel(quoteBase)} has no verified price catalog integrated; the request is unpriced.`;
+      st().setRuntime(id, { quote: null, quoteUnit: undefined, quoting: false, quoteError: message, quoteStatus: "unpriced", quoteBasis: undefined });
+      if (!silent) st().addLog(def.name, "info", message);
       return;
     }
 
@@ -284,18 +313,18 @@ export async function quoteNode(id: string, opts: { silent?: boolean } = {}) {
         : def.endpoint === "/v1/userImage2Video/start" && body?.model_type === "FLF2V"
           ? "Cheap.dev publishes no separate USD catalog rate for A2E Video First + Last frame mode; only the completed task's reported charge can be shown."
           : `No unambiguous USD catalog price and billing unit matched ${label}.`;
-      st().setRuntime(id, { quote: null, quoting: false, quoteError: reason, quoteStatus: "unpriced", quoteBasis: undefined });
+      st().setRuntime(id, { quote: null, quoteUnit: undefined, quoting: false, quoteError: reason, quoteStatus: "unpriced", quoteBasis: undefined });
       if (!silent) st().addLog(label, "info", `No estimate: ${reason} Check the live USD price catalog.`);
       return;
     }
 
     const basis = usdEstimateBasis(estimate);
-    st().setRuntime(id, { quote: estimate.totalUsd, quoting: false, quoteError: undefined, quoteStatus: undefined, quoteBasis: basis });
+    st().setRuntime(id, { quote: estimate.totalUsd, quoteUnit: "usd", quoting: false, quoteError: undefined, quoteStatus: undefined, quoteBasis: basis });
     if (!silent) st().addLog(label, "info", `USD estimate: ${formatUsd(estimate.totalUsd)} · ${basis}`);
   } catch (error: any) {
     if (isStale()) return;
     const msg = error?.message ?? String(error);
-    st().setRuntime(id, { quote: null, quoting: false, quoteError: `Live USD catalog unavailable: ${msg}`, quoteStatus: "error", quoteBasis: undefined });
+    st().setRuntime(id, { quote: null, quoteUnit: undefined, quoting: false, quoteError: `Live USD catalog unavailable: ${msg}`, quoteStatus: "error", quoteBasis: undefined });
     if (!silent) st().addLog("USD estimate", "err", `Could not load Cheap.dev's live USD catalog: ${msg}`);
   }
 }
@@ -329,18 +358,25 @@ export async function quoteAll(opts: { silent?: boolean } = {}) {
   if (!ids.length) return;
   // All nodes share the public catalog's short-lived cache; no per-node quote requests are sent.
   await pool(ids, 4, (id) => quoteNode(id).then(() => undefined));
-  const priced = ids.filter((i) => st().runtime[i]?.quote != null);
-  const total = ids.reduce((a, i) => a + (st().runtime[i]?.quote ?? 0), 0);
+  const runtimes = ids.map((id) => st().runtime[id]);
+  const usdTotal = runtimes.reduce((sum, runtime) => sum + (runtime?.quoteUnit === "usd" ? runtime.quote ?? 0 : 0), 0);
+  const creditTotal = runtimes.reduce((sum, runtime) => sum + (runtime?.quoteUnit === "credits" ? runtime.quote ?? 0 : 0), 0);
+  const priced = runtimes.filter((runtime) => runtime?.quote != null);
   const missing = ids.length - priced.length;
+  const unitTotals = [usdTotal > 0 ? `≈ ${formatUsd(usdTotal)}` : "", creditTotal > 0 ? `≈ ${creditTotal.toLocaleString()} A2E credits` : ""].filter(Boolean);
   if (!silent) st().toast(
     !priced.length
-      ? "No live USD estimates available — check the price catalog and billing units"
-      : `Estimated total: ≈ ${formatUsd(total)}${missing ? ` · ${missing} node${missing > 1 ? "s" : ""} unpriced` : ""}`,
+      ? "No live estimates available for these requests"
+      : `Estimated total${unitTotals.length > 1 ? "s" : ""}: ${unitTotals.join(" + ")}${missing ? ` · ${missing} node${missing > 1 ? "s" : ""} unpriced` : ""}`,
     missing ? "info" : "ok",
   );
 }
 
 export function totalQuote() {
   const S = st();
-  return S.nodes.filter((n) => n.type === "model").reduce((a, n) => a + (S.runtime[n.id]?.quote ?? 0), 0);
+  // Used by USD budget controls; provider credits are intentionally not converted or mixed in.
+  return S.nodes.filter((n) => n.type === "model").reduce((a, n) => {
+    const runtime = S.runtime[n.id];
+    return a + (runtime?.quoteUnit === "usd" ? runtime.quote ?? 0 : 0);
+  }, 0);
 }

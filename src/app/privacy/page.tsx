@@ -20,18 +20,21 @@ export default function PrivacyPage() {
           </p>
         </section>
         <section className="space-y-2 text-sm leading-relaxed text-mute">
-          <h2 className="text-base font-semibold text-ink">Your Cheap.dev API token</h2>
+          <h2 className="text-base font-semibold text-ink">Third-party API credentials</h2>
           <p>
-            Your Cheap.dev API token is stored only in your browser&apos;s local storage and is sent
-            only to the Cheap.dev API host when you run a generation. Cheap.dev processes the
-            request and bills API usage to your Cheap.dev account. The token is never sent to our
-            servers, and we cannot see it.
+            You may save multiple named API profiles in this browser, scoped to their selected API
+            origins, and assign them per model node. Keys are sent directly to the selected API
+            origin for requests. Device and session profiles are not included in workflow sync or
+            workflow exports. If you explicitly choose encrypted account backup, the browser encrypts
+            device-saved profiles before sending the ciphertext to Supabase; the passphrase is not
+            uploaded. The selected provider processes generation requests and applies its billing
+            terms. A2E Flow does not receive provider API keys in plaintext.
           </p>
         </section>
         <section className="space-y-2 text-sm leading-relaxed text-mute">
           <h2 className="text-base font-semibold text-ink">Local storage and cookies</h2>
           <p>
-            Local storage holds your workflows, settings and Cheap.dev API token. A session cookie
+            Local storage holds your workflows, settings and any API tokens you choose to remember on this device; temporary tokens stay in session storage. A session cookie
             is used only on deployments with Supabase sign-in enabled. No advertising or cross-site tracking cookies are used.
           </p>
         </section>

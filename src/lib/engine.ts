@@ -1,6 +1,7 @@
 import { isDemoRoute } from "./demoMode";
 import { simulateNodeWithUpstream, simulateRerunNode, simulateRerunFrom, simulateRunNodes, simulateRunAll, simulateResume, stopSim, stopAllSims } from "./demoRun";
-import { A2EError, TaskFailed, a2e, guessType, looksLikeMedia, sleep } from "./api";
+import { A2EError, TaskFailed, a2e, apiGateway, auth, guessType, looksLikeMedia, sleep } from "./api";
+import { estimateA2eCredits } from "./a2eCreditPricing";
 import { getDef, normalizeParams, portMin, visiblePorts } from "./registry";
 import { collectPortraitsInto, continueBridgeAfterRun, inPorts, uid } from "./store";
 import { useStore } from "./store";
@@ -12,10 +13,16 @@ import type { Media, ModelDef, NodeTake, Params, Result, WorkflowRunSnapshot } f
 import { rv } from "./registry/helpers";
 import { playSound } from "./sound";
 import { submitHappyWan } from "./happyWanStart";
-import { formatUsd, gatewayCoinsToUsd } from "./usdPricing";
+import { formatCredits, formatUsd, gatewayCoinsToUsd } from "./usdPricing";
+import { credentialForProfile, listKeyProfiles } from "./keyProfiles";
 import { exactModelName } from "./modelName";
 
 const MAX_TAKES_PER_NODE = 20;
+const reportedCharge = (coins: number, gateway?: string) => gateway === "a2e"
+  ? formatCredits(coins)
+  : gateway === "custom"
+    ? `${coins.toLocaleString()} provider units (reported)`
+    : formatUsd(gatewayCoinsToUsd(coins));
 
 function recordTake(id: string, def: ModelDef, params: Params, results: Result[], coins?: number, startedAt?: number, finishedAt = Date.now()) {
   const prev = st().runtime[id];
@@ -26,7 +33,10 @@ function recordTake(id: string, def: ModelDef, params: Params, results: Result[]
     modelName: def.name,
     params: structuredClone(params),
     results,
-    quoteUsd: prev?.quote ?? undefined,
+    quoteUsd: prev?.quoteUnit === "usd" ? prev.quote ?? undefined : undefined,
+    quoteCredits: prev?.quoteUnit === "credits" ? prev.quote ?? undefined : undefined,
+    quoteUnit: prev?.quoteUnit,
+    runGateway: prev?.runGateway,
     coins,
     durationMs: startedAt ? Math.max(0, finishedAt - startedAt) : undefined,
   };
@@ -50,6 +60,17 @@ function recordTake(id: string, def: ModelDef, params: Params, results: Result[]
  */
 
 const st = () => useStore.getState();
+
+function nodeCredential(id: string) {
+  const node = st().nodes.find((item) => item.id === id);
+  const profileId = node?.data?.apiKeyProfileId;
+  if (profileId) return credentialForProfile(profileId) ?? { apiKey: "", baseUrl: auth.baseUrl };
+  return { apiKey: auth.apiKey, baseUrl: auth.baseUrl };
+}
+
+function hasAnyConfiguredKey() {
+  return !!auth.apiKey || listKeyProfiles().some((profile) => !!profile.apiKey);
+}
 
 /**
  * Notification sounds are opt-in (see Settings). Two events matter: a single node finishing, and a
@@ -102,17 +123,22 @@ function finishRunSnapshot(id: string, nodeIds: string[]) {
   const outcomes: NonNullable<WorkflowRunSnapshot["outcomes"]> = {};
   let errors = 0;
   let skipped = 0;
+  let partialOutputs = 0;
   for (const nodeId of nodeIds) {
     const runtime = S.runtime[nodeId] ?? { status: "idle" as const };
     if (runtime.status === "error") errors++;
     if (runtime.status === "skipped") skipped++;
+    const failedOutputs = runtime.failedOutputs;
+    if (failedOutputs?.length) partialOutputs++;
     outcomes[nodeId] = {
       status: runtime.status,
       assetIds: (runtime.results ?? []).map((result) => result.assetId).filter((assetId): assetId is string => !!assetId),
       error: runtime.error,
+      failedOutputs,
+      totalOutputs: runtime.totalOutputs,
     };
   }
-  const status: WorkflowRunSnapshot["status"] = errors === nodeIds.length && errors > 0 ? "error" : errors || skipped ? "partial" : "done";
+  const status: WorkflowRunSnapshot["status"] = errors === nodeIds.length && errors > 0 ? "error" : errors || skipped || partialOutputs ? "partial" : "done";
   S.set({ runSnapshots: S.runSnapshots.map((run) => run.id === id ? { ...run, finishedAt: Date.now(), status, outcomes } : run) });
   persistWorkflow();
 }
@@ -174,7 +200,7 @@ export function taskIds(data: any): string[] {
   return id ? [id] : [];
 }
 
-async function poll(def: ModelDef, id: string, signal: AbortSignal, onTick: (s: string) => void): Promise<any> {
+async function poll(def: ModelDef, id: string, signal: AbortSignal, onTick: (s: string) => void, credential?: { apiKey: string; baseUrl: string }): Promise<any> {
   const started = Date.now();
   let errs = 0;
   let notFound = 0;
@@ -182,7 +208,7 @@ async function poll(def: ModelDef, id: string, signal: AbortSignal, onTick: (s: 
   for (;;) {
     if (signal.aborted) throw new DOMException("Aborted", "AbortError");
     try {
-      const r = await a2e(def.detail!(id), { signal });
+      const r = await a2e(def.detail!(id), { signal, credential });
       errs = 0;
       wait = def.pollMs ?? (def.kind === "image" ? 3000 : 5000);
       const d = def.pick
@@ -222,8 +248,9 @@ export async function gather(
   ids: string[],
   signal: AbortSignal,
   onTick: (s: string) => void,
+  credential?: { apiKey: string; baseUrl: string },
 ): Promise<{ datas: any[]; failures: string[] }> {
-  const settled = await Promise.allSettled(ids.map((tid) => poll(def, tid, signal, onTick)));
+  const settled = await Promise.allSettled(ids.map((tid) => poll(def, tid, signal, onTick, credential)));
   const datas: any[] = [];
   const failures: string[] = [];
   for (const r of settled) {
@@ -289,7 +316,16 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
       return false;
     }
     const title = node.data.title || exactModelName(def, normalizeParams(def, node.data.params));
+    const credential = nodeCredential(id);
     const rt = S.runtime[id];
+    if (!credential.apiKey) {
+      const msg = node.data.apiKeyProfileId
+        ? "The API key profile assigned to this node is missing. Choose another profile in the Inspector or add it in API token settings."
+        : "No API token is configured for this node. Add a default token or assign a key profile in the Inspector.";
+      S.setRuntime(id, { status: "error", error: msg, finishedAt: Date.now() });
+      S.addLog(title, "err", msg);
+      return false;
+    }
     if (!ctx.force(id) && rt?.status === "done" && rt.results?.length) return true;
 
     // A branch with nothing to work on is dropped, not run and failed.
@@ -309,7 +345,7 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
       return false;
     }
 
-    S.setRuntime(id, { status: "queued", message: "Waiting for upstream…", error: undefined, startedAt: Date.now(), finishedAt: undefined, serverStatus: undefined, taskIds: undefined });
+    S.setRuntime(id, { status: "queued", runGateway: apiGateway(credential.baseUrl), message: "Waiting for upstream…", error: undefined, failedOutputs: undefined, totalOutputs: undefined, startedAt: Date.now(), finishedAt: undefined, serverStatus: undefined, taskIds: undefined });
     // Generate upstream first, then run this node with the real outputs.
     //
     // This used to be a guard that refused when upstream had not finished ("Run upstream
@@ -360,6 +396,9 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
       st().setRuntime(id, { status: "submitting", message: "Preparing request…" });
       const { body, error, note, extraKeys } = await buildRequest(id, false);
       if (error) throw new Error(error);
+      if (apiGateway(credential.baseUrl) === "a2e" && !estimateA2eCredits(def, body ?? {})) {
+        throw new Error("A2E Flow only submits A2E model requests with an exact published credit-rate match. This model or mode has no verified rate and was not sent.");
+      }
       // The node runs with what the port can take; say what was left out rather than let surplus
       // connections disappear silently.
       if (note) st().addLog(title, "info", note);
@@ -371,7 +410,7 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
       collectSent(body);
       st().addLog(title, "info", `POST ${def.endpoint}`);
       const post = (b: any) => {
-        const send = () => a2e(def.endpoint, { method: "POST", body: b, signal: ac.signal });
+        const send = () => a2e(def.endpoint, { method: "POST", body: b, signal: ac.signal, credential });
         return def.id === "happy-wan" ? submitHappyWan(send, ac.signal) : send();
       };
       // The compatible API can return a bare "Validation Failed" without naming the bad
@@ -408,6 +447,8 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
 
       let results: Result[] = [];
       let coins: number | undefined;
+      let failedOutputs: string[] | undefined;
+      let totalOutputs: number | undefined;
       if (def.sync) {
         results = def.sync(res).filter((r) => r.url);
       } else {
@@ -415,7 +456,9 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
         if (!ids.length) throw new Error(`No task id in response: ${JSON.stringify(res).slice(0, 200)}`);
         coins = typeof res.data?.coins === "number" ? res.data.coins : undefined;
         st().setRuntime(id, { status: "processing", taskIds: ids, coins, message: `Task ${ids[0].slice(-6)} queued` });
-        const { datas, failures } = await gather(def, ids, ac.signal, (s) => st().setRuntime(id, { serverStatus: s, message: `Server: ${s || "…"}` }));
+        const { datas, failures } = await gather(def, ids, ac.signal, (s) => st().setRuntime(id, { serverStatus: s, message: `Server: ${s || "…"}` }), credential);
+        totalOutputs = ids.length;
+        failedOutputs = failures.length ? failures : undefined;
         if (failures.length) st().addLog(title, "err", `${failures.length} of ${ids.length} outputs failed: ${failures.join("; ")}`);
         if (!datas.length) throw new Error(`All ${ids.length} tasks failed — ${failures[0] ?? "unknown error"}`);
         for (const d of datas) {
@@ -436,9 +479,9 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
       const finishedAt = Date.now();
       const takeParams = normalizeParams(def, st().nodes.find((n) => n.id === id)?.data.params);
       const takePatch = recordTake(id, def, takeParams, results, coins, st().runtime[id]?.startedAt, finishedAt);
-      st().setRuntime(id, { status: "done", results, coins, finishedAt, message: undefined, error: undefined, ...takePatch });
+      st().setRuntime(id, { status: "done", results, coins, finishedAt, message: undefined, error: undefined, failedOutputs, totalOutputs, ...takePatch });
       notify("done");
-      st().addLog(title, "ok", `Done · ${results.length} output${results.length > 1 ? "s" : ""}${coins != null ? ` · charged ${formatUsd(gatewayCoinsToUsd(coins))}` : ""}`);
+      st().addLog(title, "ok", `Done · ${results.length} output${results.length > 1 ? "s" : ""}${coins != null ? ` · charged ${reportedCharge(coins, st().runtime[id]?.runGateway)}` : ""}`);
       // ViMax-style continuity: a node created by "Bridge → …" carries `bridgeTo`; the moment it
       // renders, its final frame is wired into that target so the next shot starts where this one
       // ended. Hand-off failures are logged, never failed — the render itself already succeeded.
@@ -540,7 +583,7 @@ export async function resumeRun(id: string) {
   S.setRuntime(id, { status: "processing", message: "Reconnected — waiting for the model provider…", error: undefined, interruptedAt: undefined });
   S.addLog(title, "info", `Resumed tracking task ${rt.taskIds[0].slice(-6)} after the page was reloaded`);
   try {
-    const { datas, failures } = await gather(def, rt.taskIds, ac.signal, (s) => S.setRuntime(id, { serverStatus: s, message: `Server: ${s || "…"}` }));
+    const { datas, failures } = await gather(def, rt.taskIds, ac.signal, (s) => S.setRuntime(id, { serverStatus: s, message: `Server: ${s || "…"}` }), nodeCredential(id));
     const results: Result[] = [];
     // No `sent` set survives a reload, so excluding anything the request already
     // referenced is impossible — the result keys are explicit enough to rely on.
@@ -555,8 +598,8 @@ export async function resumeRun(id: string) {
     const finishedAt = Date.now();
     const nodeParams = normalizeParams(def, S.nodes.find((n) => n.id === id)?.data.params);
     const takePatch = recordTake(id, def, nodeParams, results, coins, S.runtime[id]?.startedAt, finishedAt);
-    S.setRuntime(id, { status: "done", results, coins, finishedAt, message: undefined, error: undefined, ...takePatch });
-    S.addLog(title, "ok", `Recovered · ${results.length} output${results.length > 1 ? "s" : ""}${coins != null ? ` · charged ${formatUsd(gatewayCoinsToUsd(coins))}` : ""}`);
+    S.setRuntime(id, { status: "done", results, coins, finishedAt, message: undefined, error: undefined, failedOutputs: failures.length ? failures : undefined, totalOutputs: rt.taskIds.length, ...takePatch });
+    S.addLog(title, "ok", `Recovered · ${results.length} output${results.length > 1 ? "s" : ""}${coins != null ? ` · charged ${reportedCharge(coins, st().runtime[id]?.runGateway)}` : ""}`);
     return true;
   } catch (e: any) {
     if (e?.name === "AbortError") return false;
@@ -583,7 +626,7 @@ export async function resumeInterrupted() {
 
 export async function runNode(id: string) {
   if (isDemoRoute()) { await simulateNodeWithUpstream(id); return; }
-  if (!st().apiKeySet) { st().set({ modal: "key" }); return; }
+  if (!hasAnyConfiguredKey()) { st().set({ modal: "key" }); return; }
   // Only the clicked node is regenerated. Upstream nodes are pulled in by exec() when this
   // node needs them, but an upstream that already has a result is reused rather than
   // re-billed — clicking "run" on the second node must not silently regenerate the first.
@@ -616,7 +659,7 @@ export async function runNode(id: string) {
  */
 export async function rerunNode(id: string) {
   if (isDemoRoute()) { await simulateRerunNode(id); return; }
-  if (!st().apiKeySet) { st().set({ modal: "key" }); return; }
+  if (!hasAnyConfiguredKey()) { st().set({ modal: "key" }); return; }
   const node = st().nodes.find((n) => n.id === id);
   if (!node || node.type !== "model") return;
   if (isRunning(id)) { st().toast("That node is still running — stop it first.", "info"); return; }
@@ -653,7 +696,7 @@ export async function rerunNode(id: string) {
  */
 export async function rerunFrom(id: string) {
   if (isDemoRoute()) { await simulateRerunFrom(id); return; }
-  if (!st().apiKeySet) { st().set({ modal: "key" }); return; }
+  if (!hasAnyConfiguredKey()) { st().set({ modal: "key" }); return; }
   if (isRunning(id)) { st().toast("That node is still running — stop it first.", "info"); return; }
   const ids = [id, ...downstreamModels(id)];
   // Everything in this set is meant to run: the pressed node, and the nodes downstream of it whose
@@ -686,7 +729,7 @@ export async function rerunFrom(id: string) {
 export async function runNodes(ids: string[], all = false, only?: string[]) {
   if (!ids.length) return;
   if (isDemoRoute()) { await simulateRunNodes(ids); return; }
-  if (!st().apiKeySet) { st().set({ modal: "key" }); return; }
+  if (!hasAnyConfiguredKey()) { st().set({ modal: "key" }); return; }
   // No `only` means "no node is being forced" — *not* "every node is". The default has to be the
   // quiet one, or the bug comes straight back the next time a caller hands over a planned set.
   const must = new Set(only ?? []);

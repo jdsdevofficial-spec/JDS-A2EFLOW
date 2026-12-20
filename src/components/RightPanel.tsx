@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -30,6 +30,7 @@ import {
   Sparkles,
   Trash2,
   Workflow,
+  X,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { ContactLinks } from "./ContactLinks";
@@ -37,12 +38,13 @@ import { defaultSettings, feedsPreview, imageSeat, imageSeatWhy, inPorts, nodeGr
 import { getDef, normalizeParams, portMin, visibleFields } from "../lib/registry";
 import { rv } from "../lib/registry/helpers";
 import { FieldInput } from "./fields";
-import { auth, buildApiCurl, keyStorageMode } from "../lib/api";
+import { apiGatewayLabel, auth, buildApiCurl, keyStorageMode } from "../lib/api";
 import { buildRequest, decideApproval, rerunFrom, rerunNode, runNodes } from "../lib/engine";
 import type { TextContribution } from "../lib/build";
 import { Btn, IconBtn, Kbd, Label, Switch, Swatches, cx } from "./ui";
 import { ResultView } from "./MediaView";
 import { DownloadsView } from "./DownloadsPanel";
+import { useKeyProfiles } from "./useKeyProfiles";
 import { KIND_COLORS } from "../lib/store";
 import { previewSound } from "../lib/sound";
 import { captureFrameMembers } from "../lib/layout";
@@ -50,29 +52,110 @@ import { compatibleModels } from "../lib/modelSwitch";
 import { LOCALES } from "../lib/localize";
 import { formatUsd } from "../lib/usdPricing";
 import { exactModelName } from "../lib/modelName";
+import { clampRightPanelWidth, DEFAULT_RIGHT_PANEL_WIDTH, RIGHT_PANEL_WIDTH_STORAGE_KEY } from "../lib/panelSizing";
 
-const TABS = [["inspect", "Inspector"], ["canvas", "Settings"], ["downloads", "Downloads"], ["log", "Log"]] as const;
+const TABS = [["inspect", "Inspector"], ["canvas", "Settings"], ["videos", "Videos"], ["downloads", "Files"], ["log", "Log"]] as const;
 
 export function RightPanel() {
   const panel = useStore((s) => s.panel);
+  const [panelWidth, setPanelWidth] = useState(DEFAULT_RIGHT_PANEL_WIDTH);
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  useEffect(() => {
+    try {
+      const stored = Number(localStorage.getItem(RIGHT_PANEL_WIDTH_STORAGE_KEY));
+      if (Number.isFinite(stored) && stored > 0) setPanelWidth(clampRightPanelWidth(stored));
+    } catch { /* Width persistence is optional when storage is unavailable. */ }
+  }, []);
+  useEffect(() => {
+    try { localStorage.setItem(RIGHT_PANEL_WIDTH_STORAGE_KEY, String(panelWidth)); }
+    catch { /* The panel remains resizable for this session. */ }
+  }, [panelWidth]);
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    dragRef.current = { startX: event.clientX, startWidth: panelWidth };
+    const onMove = (move: PointerEvent) => {
+      if (!dragRef.current) return;
+      setPanelWidth(clampRightPanelWidth(dragRef.current.startWidth + dragRef.current.startX - move.clientX));
+    };
+    const onEnd = () => {
+      dragRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  };
+  const resizeByKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 48 : 16;
+    if (event.key === "ArrowLeft") setPanelWidth((width) => clampRightPanelWidth(width + step));
+    else if (event.key === "ArrowRight") setPanelWidth((width) => clampRightPanelWidth(width - step));
+    else if (event.key === "Home") setPanelWidth(260);
+    else if (event.key === "End") setPanelWidth(520);
+    else return;
+    event.preventDefault();
+  };
+
   if (!panel.open) return null;
   return (
-    <aside className="a2e-right-panel flex h-full w-[318px] shrink-0 flex-col border-l border-line bg-panel">
-      <div className="flex gap-1 border-b border-line p-2">
-        {TABS.map(([k, label]) => (
-          <button
-            key={k}
-            data-active={panel.tab === k ? "1" : undefined}
-            onClick={() => useStore.getState().setPanel({ tab: k })}
-            className={cx("a2e-panel-tab h-7 flex-1 whitespace-nowrap rounded-lg text-[11px] font-medium transition", panel.tab === k ? "text-ink" : "text-mute hover:text-ink")}
-          >
-            {label}
-          </button>
-        ))}
+    <aside className="a2e-right-panel relative flex h-full shrink-0 flex-col border-l border-line bg-panel" style={{ "--a2e-panel-width": `${panelWidth}px` } as CSSProperties}>
+      <div
+        className="a2e-panel-resize"
+        role="separator"
+        tabIndex={0}
+        aria-label="Resize workflow side panel"
+        aria-orientation="vertical"
+        aria-valuemin={260}
+        aria-valuemax={520}
+        aria-valuenow={panelWidth}
+        aria-valuetext={`${panelWidth} pixels wide`}
+        title="Drag to resize · arrow keys to adjust · double-click to reset"
+        onPointerDown={startResize}
+        onKeyDown={resizeByKeyboard}
+        onDoubleClick={() => setPanelWidth(DEFAULT_RIGHT_PANEL_WIDTH)}
+      />
+      <div className="flex items-center gap-1 border-b border-line p-2">
+        <div role="tablist" aria-label="Workflow side panel" className="flex min-w-0 flex-1 gap-1">
+          {TABS.map(([k, label], index) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              id={`panel-tab-${k}`}
+              aria-selected={panel.tab === k}
+              aria-controls={`panel-content-${k}`}
+              tabIndex={panel.tab === k ? 0 : -1}
+              data-active={panel.tab === k ? "1" : undefined}
+              onClick={() => useStore.getState().setPanel({ tab: k })}
+              onKeyDown={(event) => {
+                const key = event.key;
+                if (key !== "ArrowRight" && key !== "ArrowLeft" && key !== "Home" && key !== "End") return;
+                event.preventDefault();
+                const nextIndex = key === "Home" ? 0 : key === "End" ? TABS.length - 1 : (index + (key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length;
+                const next = TABS[nextIndex][0];
+                useStore.getState().setPanel({ tab: next });
+                event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#panel-tab-${next}`)?.focus();
+              }}
+              className={cx("a2e-panel-tab h-8 min-w-0 flex-1 whitespace-nowrap rounded-lg px-1 text-[11px] font-medium transition", panel.tab === k ? "text-ink" : "text-mute hover:text-ink")}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <IconBtn
+          className="shrink-0"
+          aria-label="Close side panel"
+          title="Close side panel"
+          onClick={() => useStore.getState().setPanel({ open: false })}
+        ><X size={14} /></IconBtn>
       </div>
-      <div className="flex-1 overflow-y-auto">
+      <div id={`panel-content-${panel.tab}`} role="tabpanel" aria-labelledby={`panel-tab-${panel.tab}`} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto outline-none">
         {panel.tab === "inspect" && <Inspector />}
         {panel.tab === "canvas" && <CanvasSettings />}
+        {panel.tab === "videos" && <DownloadsView initialFilter="video" />}
         {panel.tab === "downloads" && <DownloadsView />}
         {panel.tab === "log" && <LogView />}
       </div>
@@ -92,24 +175,26 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-function Seg<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
   return (
-    <div className="flex rounded-lg border border-line bg-field p-0.5">
+    <div role="group" aria-label={label} className="flex rounded-lg border border-line bg-field p-0.5">
       {options.map(([v, l]) => (
-        <button key={v} onClick={() => onChange(v)} className={cx("h-6 whitespace-nowrap rounded-md px-2 text-[11px] font-medium transition", value === v ? "a2e-btn-primary bg-accent text-accent-ink" : "text-mute hover:text-ink")}>{l}</button>
+        <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)} className={cx("a2e-segment-option min-h-8 whitespace-nowrap rounded-md px-2 text-[11px] font-medium transition", value === v ? "a2e-btn-primary bg-accent text-accent-ink" : "text-mute hover:text-ink")}>{l}</button>
       ))}
     </div>
   );
 }
 
 /**
- * Cheap.dev's wallet overview. The app does not infer account entitlements or plans.
+ * Selected API provider's wallet overview. The app does not infer account entitlements or plans.
  */
 export function AccountNotes() {
-  const [acct, setAcct] = useState<{ busy: boolean; balanceUsd?: number; note?: string }>({ busy: false });
+  const [acct, setAcct] = useState<{ busy: boolean; balanceUsd?: number; coins?: number; note?: string }>({ busy: false });
   // Reactive: forgetting the key must update this row immediately, not on the
   // next unrelated re-render.
   const hasKey = useStore((s) => s.apiKeySet);
+  const baseUrl = useStore((s) => s.baseUrl);
+  useEffect(() => { setAcct({ busy: false }); }, [baseUrl]);
   const checkAccount = async () => {
     setAcct({ busy: true });
     const requestedKey = auth.apiKey;
@@ -122,7 +207,8 @@ export function AccountNotes() {
       setAcct({
         busy: false,
         balanceUsd: r.balanceUsd,
-        note: r.balanceUsd == null ? (r.tried[0]?.detail ?? "Cheap.dev did not report a USD balance for this token.") : undefined,
+        coins: r.coins,
+        note: r.balanceUsd == null && r.coins == null ? (r.tried[0]?.detail ?? `${apiGatewayLabel(requestedBase)} did not report a recognized balance for this token.`) : undefined,
       });
     } catch (e: any) {
       setAcct({ busy: false, note: e?.message ?? String(e) });
@@ -137,31 +223,32 @@ export function AccountNotes() {
             className="min-w-0 flex-1 truncate text-[10px] text-mute"
             title="Kept in this browser only — never in logs, exports, or synced data — and sent only to your API host."
           >
-            API token · {keyStorageMode() === "session" ? "this session only" : "saved on this device"}
+              API token · {keyStorageMode(auth.baseUrl) === "session" ? "this session only" : "saved on this device"}
           </span>
           <button
             type="button"
             className="shrink-0 rounded border border-red-500/40 px-1.5 py-0.5 text-[10px] text-red-400 transition hover:bg-red-500/10"
-            title="Remove the token from this browser. Rotate or revoke it at cheap.dev/account/token if it may be exposed."
+            title={`Remove the ${apiGatewayLabel(auth.baseUrl)} token from this browser. Revoke it with the API provider if it may be exposed.`}
             onClick={() => {
-              useStore.getState().setApi("", auth.baseUrl);
-              useStore.getState().toast("API token forgotten on this browser", "ok");
+              const S = useStore.getState();
+              if (S.setApi("", auth.baseUrl)) S.toast(`${apiGatewayLabel(auth.baseUrl)} API token forgotten on this browser`, "ok");
             }}
           >
             Forget key
           </button>
         </div>
       )}
-      <Label>Your Cheap.dev balance</Label>
-      <p className="mt-1 text-[9px] leading-snug text-mute">Generation is billed from your Cheap.dev prepaid USD balance.</p>
-      <div className="mt-1 flex items-center gap-1.5">
+      <Label>Your {apiGatewayLabel(auth.baseUrl)} balance</Label>
+      <p className="mt-1 text-[9px] leading-snug text-mute">Generation charges are handled by {apiGatewayLabel(auth.baseUrl)}. A2E Flow does not collect API usage payments.</p>
+      <div className="mt-1 flex items-center gap-1.5" aria-live="polite" aria-atomic="true">
         <button className="rounded-md border border-line px-1.5 py-0.5 text-[10px] text-mute hover:text-ink" onClick={() => void checkAccount()} disabled={acct.busy}>
           {acct.busy ? "Checking…" : "Check balance"}
         </button>
         {acct.balanceUsd != null && <span className="font-mono text-[10px] text-ink">${acct.balanceUsd.toFixed(2)} USD</span>}
+        {acct.coins != null && acct.balanceUsd == null && <span className="font-mono text-[10px] text-ink">{acct.coins.toLocaleString()} coins</span>}
         {acct.note && <span className="truncate text-[10px] text-warn" title={acct.note}>{acct.note}</span>}
       </div>
-      <a href="https://cheap.dev/pricing" target="_blank" rel="noreferrer" className="mt-2 inline-block text-[10px] text-mute underline hover:text-ink">Manage balance and pricing ↗</a>
+      {apiGatewayLabel(auth.baseUrl) === "Cheap.dev" ? <a href="https://cheap.dev/pricing" target="_blank" rel="noreferrer" className="mt-2 inline-block text-[10px] text-mute underline hover:text-ink">Manage balance and pricing ↗</a> : apiGatewayLabel(auth.baseUrl) === "A2E.ai" ? <a href="https://a2e.ai/" target="_blank" rel="noreferrer" className="mt-2 inline-block text-[10px] text-mute underline hover:text-ink">A2E.ai account ↗</a> : null}
     </section>
   );
 }
@@ -174,7 +261,7 @@ function CanvasSettings() {
       <AccountNotes />
       <section>
         <Label>Appearance</Label>
-        <Row label="Theme"><Seg value={s.theme} options={[["dark", "Dark"], ["light", "Light"], ["atelier", "Atelier"]]} onChange={(v) => set({ theme: v })} /></Row>
+        <Row label="Theme"><Seg value={s.theme} options={[["dark", "Dark"], ["light", "Light"], ["atelier", "Atelier"]]} onChange={(v) => set({ theme: v })} label="Theme" /></Row>
         {s.theme === "atelier" && (
           <div className="a2e-material-card mt-1.5 mb-2 flex items-center justify-between gap-2 rounded-lg px-2.5 py-2">
             <div>
@@ -193,9 +280,9 @@ function CanvasSettings() {
           <div className="mb-2 text-xs text-mute">Accent color</div>
           <Swatches value={s.accent} onChange={(c) => set({ accent: c })} />
         </div>
-        <Row label="Compact nodes (hide hints)"><Switch on={s.compact} onChange={(v) => set({ compact: v })} /></Row>
-        <Row label="Show port hints"><Switch on={s.showHints} onChange={(v) => set({ showHints: v })} /></Row>
-        <Row label="Poster-first video nodes (perf)"><Switch on={s.deferCanvasVideo ?? true} onChange={(v) => set({ deferCanvasVideo: v })} /></Row>
+        <Row label="Compact nodes (hide hints)"><Switch on={s.compact} onChange={(v) => set({ compact: v })} label="Compact nodes (hide hints)" /></Row>
+        <Row label="Show port hints"><Switch on={s.showHints} onChange={(v) => set({ showHints: v })} label="Show port hints" /></Row>
+        <Row label="Poster-first video nodes (perf)"><Switch on={s.deferCanvasVideo ?? true} onChange={(v) => set({ deferCanvasVideo: v })} label="Poster-first video nodes (performance)" /></Row>
         <section className="pt-1">
           <Label>Spend ceiling per run (USD)</Label>
           <input
@@ -213,7 +300,7 @@ function CanvasSettings() {
             live rate are never covered by a ceiling — they ask for confirmation instead. 0 = off.
           </p>
         </section>
-        <Row label="Notification sounds"><Switch on={!!s.sound} onChange={(v) => set({ sound: v })} /></Row>
+        <Row label="Notification sounds"><Switch on={!!s.sound} onChange={(v) => set({ sound: v })} label="Notification sounds" /></Row>
         {s.sound && (
           <div className="space-y-1.5 rounded-lg border border-line bg-field px-2.5 py-2">
             <Row label="Sound">
@@ -221,10 +308,11 @@ function CanvasSettings() {
                 value={s.soundStyle ?? "chime"}
                 options={[["subtle", "Subtle"], ["chime", "Chime"]]}
                 onChange={(v) => { set({ soundStyle: v }); previewSound("workflow", v); }}
+                label="Notification sound style"
               />
             </Row>
             <Row label="On every node, not just the run">
-              <Switch on={!!s.soundOnNode} onChange={(v) => set({ soundOnNode: v })} />
+              <Switch on={!!s.soundOnNode} onChange={(v) => set({ soundOnNode: v })} label="Play a sound on every node" />
             </Row>
             <button
               className="mt-0.5 w-full rounded-md border border-line px-2 py-1 text-[10px] text-mute transition hover:text-ink"
@@ -240,32 +328,32 @@ function CanvasSettings() {
         )}
         <div className="py-1.5">
           <div className="mb-1 flex justify-between text-xs text-mute"><span>Default node width</span><span className="font-mono text-ink">{s.nodeWidth}px</span></div>
-          <input type="range" className="a2e-range w-full" min={280} max={560} step={10} value={s.nodeWidth} onChange={(e) => set({ nodeWidth: Number(e.target.value) })} />
+          <input type="range" aria-label="Default node width" className="a2e-range w-full" min={280} max={560} step={10} value={s.nodeWidth} onChange={(e) => set({ nodeWidth: Number(e.target.value) })} />
         </div>
       </section>
       <section>
         <Label>Background & grid</Label>
-        <Row label="Pattern"><Seg value={s.background} options={[["dots", "Dots"], ["lines", "Lines"], ["cross", "Cross"], ["none", "None"]]} onChange={(v) => set({ background: v })} /></Row>
+        <Row label="Pattern"><Seg value={s.background} options={[["dots", "Dots"], ["lines", "Lines"], ["cross", "Cross"], ["none", "None"]]} onChange={(v) => set({ background: v })} label="Canvas background pattern" /></Row>
         <div className="py-1.5">
           <div className="mb-1 flex justify-between text-xs text-mute"><span>Grid size</span><span className="font-mono text-ink">{s.gridSize}px</span></div>
-          <input type="range" className="a2e-range w-full" min={8} max={64} step={2} value={s.gridSize} onChange={(e) => set({ gridSize: Number(e.target.value) })} />
+          <input type="range" aria-label="Grid size" className="a2e-range w-full" min={8} max={64} step={2} value={s.gridSize} onChange={(e) => set({ gridSize: Number(e.target.value) })} />
         </div>
-        <Row label="Snap to grid"><Switch on={s.snap} onChange={(v) => set({ snap: v })} /></Row>
-        <Row label="Minimap"><Switch on={s.minimap} onChange={(v) => set({ minimap: v })} /></Row>
-        <Row label="Zoom controls"><Switch on={s.controls} onChange={(v) => set({ controls: v })} /></Row>
+        <Row label="Snap to grid"><Switch on={s.snap} onChange={(v) => set({ snap: v })} label="Snap to grid" /></Row>
+        <Row label="Minimap"><Switch on={s.minimap} onChange={(v) => set({ minimap: v })} label="Minimap" /></Row>
+        <Row label="Zoom controls"><Switch on={s.controls} onChange={(v) => set({ controls: v })} label="Zoom controls" /></Row>
       </section>
       <section>
         <Label>Connections</Label>
         <div className="py-1.5">
           <div className="mb-2 text-xs text-mute">Line style</div>
-          <Seg value={s.edgeType} options={[["default", "Curve"], ["smoothstep", "Smooth"], ["step", "Step"], ["straight", "Line"]]} onChange={(v) => set({ edgeType: v })} />
+          <Seg value={s.edgeType} options={[["default", "Curve"], ["smoothstep", "Smooth"], ["step", "Step"], ["straight", "Line"]]} onChange={(v) => set({ edgeType: v })} label="Connection line style" />
         </div>
         <div className="py-1.5">
           <div className="mb-1 flex justify-between text-xs text-mute"><span>Thickness</span><span className="font-mono text-ink">{s.edgeWidth}px</span></div>
-          <input type="range" className="a2e-range w-full" min={1} max={6} step={0.5} value={s.edgeWidth} onChange={(e) => set({ edgeWidth: Number(e.target.value) })} />
+          <input type="range" aria-label="Connection thickness" className="a2e-range w-full" min={1} max={6} step={0.5} value={s.edgeWidth} onChange={(e) => set({ edgeWidth: Number(e.target.value) })} />
         </div>
-        <Row label="Color by media type"><Switch on={s.edgeColorByType} onChange={(v) => set({ edgeColorByType: v })} /></Row>
-        <Row label="Color by group frame"><Switch on={!!s.edgeColorByGroup} onChange={(v) => set({ edgeColorByGroup: v })} /></Row>
+        <Row label="Color by media type"><Switch on={s.edgeColorByType} onChange={(v) => set({ edgeColorByType: v })} label="Color connections by media type" /></Row>
+        <Row label="Color by group frame"><Switch on={!!s.edgeColorByGroup} onChange={(v) => set({ edgeColorByGroup: v })} label="Color connections by group frame" /></Row>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-1 text-[9px] text-mute" title="Wire color legend — wires carry the media type they transport">
           <span className="flex items-center gap-1"><i className="h-0.5 w-4 rounded" style={{ background: "#34d399" }} /> image</span>
           <span className="flex items-center gap-1"><i className="h-0.5 w-4 rounded" style={{ background: "#a78bfa" }} /> video</span>
@@ -279,7 +367,7 @@ function CanvasSettings() {
             two groups shows two colours. Lines landing outside any frame keep the media-type colour.
           </p>
         )}
-        <Row label="Always animate"><Switch on={s.edgeAnimated} onChange={(v) => set({ edgeAnimated: v })} /></Row>
+        <Row label="Always animate"><Switch on={s.edgeAnimated} onChange={(v) => set({ edgeAnimated: v })} label="Always animate connections" /></Row>
         <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-mute">
           {([["text", "#94a3b8"], ["image", "#34d399"], ["video", "#a78bfa"], ["audio", "#f472b6"]] as const).map(([k, c]) => (
             <span key={k} className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: c }} />{k}</span>
@@ -734,10 +822,10 @@ function Inspector() {
         <CanvasLayoutPanel />
         <div className="text-[10px] font-semibold uppercase tracking-wider">Quick start</div>
         {[
-          { n: "1", t: "Add your Cheap.dev API token", b: "Powers every model on the canvas.", action: true },
+          { n: "1", t: "Connect your API token", b: "Choose Cheap.dev or compatible A2E.ai API access.", action: true },
           { n: "2", t: "Drag a Prompt + a model from the library", b: "Left panel — click a row to add it." },
           { n: "3", t: "Wire them together", b: "Drag a wire, or double-click any input or output dot to connect." },
-          { n: "4", t: "Press Run", b: "Scope and cost are shown before anything is spent." },
+          { n: "4", t: "Press Run", b: "Scope and available price information are shown before generation." }
         ].map((s) => (
           <div key={s.n} className="flex gap-2.5 rounded-lg border border-line bg-panel2/50 p-2.5">
             <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-field text-[10px] font-semibold text-ink">{s.n}</span>
@@ -874,7 +962,7 @@ function LinkList({ id }: { id: string }) {
                 {r.why && <span className="shrink-0 text-[9px] text-mute">{r.why}</span>}
                 {/* A disabled switch that cannot be turned on is a dead control; the row keeps its
                     switch off and says why instead. */}
-                <Switch on={r.on} onChange={() => useStore.getState().toggleVideoLink(id, r.id)} disabled={!r.on && !r.seat} />
+                <Switch on={r.on} onChange={() => useStore.getState().toggleVideoLink(id, r.id)} disabled={!r.on && !r.seat} label={`${r.label}${r.why ? `, ${r.why}` : ""}`} />
               </div>
             ))}
           </div>
@@ -942,6 +1030,7 @@ function NodeInspector({ id }: { id: string }) {
   // A connected Preview owns the display of this node's output — the inspector points at it instead.
   const toPreview = useStore((s) => feedsPreview(s.nodes, s.edges, id));
   const S = useStore.getState;
+  const keyProfiles = useKeyProfiles();
   if (!node) return null;
   const def = node.type === "model" ? getDef(node.data.modelId) : undefined;
   const color: string = node.data.color || (def ? KIND_COLORS[def.kind] : "#38bdf8");
@@ -968,12 +1057,27 @@ function NodeInspector({ id }: { id: string }) {
         </div>
         <div>
           <div className="mb-1 flex justify-between"><Label>Width</Label><span className="font-mono text-[10px] text-ink">{Math.round(node.width ?? node.measured?.width ?? 0)}px</span></div>
-          <input type="range" className="a2e-range w-full" min={220} max={820} step={10} value={node.width ?? node.measured?.width ?? 340} onChange={(e) => S().setNodeSize(id, Number(e.target.value))} />
+          <input type="range" aria-label="Selected node width" className="a2e-range w-full" min={220} max={820} step={10} value={node.width ?? node.measured?.width ?? 340} onChange={(e) => S().setNodeSize(id, Number(e.target.value))} />
         </div>
         {node.type !== "frame" && node.type !== "note" && (
-          <Row label="Collapsed"><Switch on={!!node.data.collapsed} onChange={(v) => S().updateData(id, { collapsed: v })} /></Row>
+          <Row label="Collapsed"><Switch on={!!node.data.collapsed} onChange={(v) => S().updateData(id, { collapsed: v })} label="Collapsed" /></Row>
         )}
-        {node.type === "model" && <Row label="Require approval before sending"><Switch on={!!node.data.approvalRequired} onChange={(v) => S().updateData(id, { approvalRequired: v })} /></Row>}
+        {node.type === "model" && (
+          <div>
+            <Label>API key for this node</Label>
+            <select
+              aria-label="API key profile for selected node"
+              className="a2e-field"
+              value={node.data.apiKeyProfileId ?? ""}
+              onChange={(event) => S().updateData(id, { apiKeyProfileId: event.target.value || undefined }, `api-key-profile:${id}`)}
+            >
+              <option value="">Default API token · {apiGatewayLabel(auth.baseUrl)}</option>
+              {keyProfiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {apiGatewayLabel(profile.baseUrl)}</option>)}
+            </select>
+            <p className="mt-1 text-[9px] leading-relaxed text-mute">The selected profile is used for this node&apos;s submission and polling. Only the profile ID is saved with the workflow; keys stay in local/session storage.</p>
+          </div>
+        )}
+        {node.type === "model" && <Row label="Require approval before sending"><Switch on={!!node.data.approvalRequired} onChange={(v) => S().updateData(id, { approvalRequired: v })} label="Require approval before sending" /></Row>}
         <div className="flex gap-2">
           <Btn variant="subtle" className="flex-1" onClick={() => S().duplicate([id])}><CopyPlus size={13} /> Duplicate</Btn>
           <Btn variant="danger" className="flex-1" onClick={() => S().deleteNode(id)}><Trash2 size={13} /> Delete</Btn>

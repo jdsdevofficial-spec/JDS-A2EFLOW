@@ -3,6 +3,9 @@
 import { Save, FolderOpen, X } from "lucide-react";
 import { Modal, Btn } from "./ui";
 import { library, useStore } from "../lib/store";
+import { DEMO_PRESETS } from "../lib/demo-presets";
+import { isDemoRoute } from "../lib/demoMode";
+import { setActualOutputs } from "../lib/demoRun";
 
 /**
  * Shown before another workflow replaces the canvas while the current one is not
@@ -19,7 +22,13 @@ export function UnsavedModal() {
       library.save(st.exportWf());
       st.toast(`Saved “${st.name}” to your Library`, "ok");
     }
-    if (pending) st.load(pending, { force: true });
+    if (pending) {
+      if (isDemoRoute()) {
+        const preset = DEMO_PRESETS.find((item) => item.build().name === pending.name);
+        setActualOutputs(preset?.outputs ?? null);
+      }
+      st.load(pending, { force: true });
+    }
     st.set({ modal: null, pendingLoad: null });
   };
 

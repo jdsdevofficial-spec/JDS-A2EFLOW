@@ -16,7 +16,7 @@ export default function SetupPage() {
           <p className="text-sm leading-relaxed text-mute">
             {configured
               ? "This deployment uses Supabase sign-in for account-backed canvas access and cloud saves. The canvas also autosaves locally in this browser."
-              : "Supabase is not configured for this install, so no account or sign-in is required. Your canvas runs locally and autosaves in this browser."} Real generations use your own Cheap.dev API token and are billed separately.
+              : "Supabase is not configured for this install, so no account or sign-in is required. Your canvas runs locally and autosaves in this browser."} Real generations use your own Cheap.dev or compatible A2E.ai API token and are billed separately by the selected provider.
           </p>
         </div>
         <div className="a2e-card p-4 text-sm">
@@ -37,7 +37,7 @@ export default function SetupPage() {
           </>
         )}
         <p className="text-center text-xs leading-relaxed text-mute">
-          {configured ? "Sign-in controls account access, not model usage." : "No account is needed to use this self-hosted canvas."} Cheap.dev bills real generations against your balance.
+          {configured ? "Sign-in controls account access, not model usage." : "No account is needed to use this self-hosted canvas."} The selected API provider bills real generations against its account.
         </p>
         <div className="flex flex-col gap-3 sm:flex-row">
           {configured ? (

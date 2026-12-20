@@ -1,8 +1,32 @@
-// Cheap.dev REST client (browser). Auth: Authorization: Bearer <sk_...>
-export const DEFAULT_BASE = "https://cheap.dev";
+import { clearKeyProfiles } from "./keyProfiles";
 
-/** Hosts an API token is safe to be sent to: Cheap.dev's official API + local dev. */
-export const TRUSTED_HOSTS = ["cheap.dev", "localhost", "127.0.0.1"];
+// Browser-side media API client. The default is Cheap.dev; the compatible A2E API remains an explicit option.
+export const DEFAULT_BASE = "https://cheap.dev";
+export const A2E_BASE = "https://api.a2e.ai";
+
+/** Official API hosts plus local development. Custom origins still require explicit acknowledgement. */
+export const TRUSTED_HOSTS = ["cheap.dev", "api.a2e.ai", "localhost", "127.0.0.1"];
+
+export type ApiGateway = "cheapdev" | "a2e" | "custom";
+
+export function apiGateway(baseUrl: string): ApiGateway {
+  const host = parseHost(baseUrl);
+  return host === "cheap.dev" ? "cheapdev" : host === "api.a2e.ai" ? "a2e" : "custom";
+}
+
+export function apiGatewayLabel(baseUrl: string): string {
+  const gateway = apiGateway(baseUrl);
+  return gateway === "cheapdev" ? "Cheap.dev" : gateway === "a2e" ? "A2E.ai" : "Custom API";
+}
+
+export function isCheapDevBaseUrl(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    return url.hostname === "cheap.dev" && url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 /** The hostname inside a base URL, or null when it is not a valid absolute URL. */
 export function parseHost(baseUrl: string): string | null {
@@ -13,16 +37,11 @@ export function parseHost(baseUrl: string): string | null {
   }
 }
 
-/**
- * True when a key sent to this base URL stays on a host we trust.
- * A spoofed look-alike ("cheap.dev.evil.com") is NOT trusted — the check is
- * on the parsed hostname, never on substring matching. A garbage URL is not
- * trusted either.
- */
+/** True only for the official HTTPS API origins (local development is also permitted). */
 export function isTrustedHost(baseUrl: string): boolean {
   try {
     const url = new URL(baseUrl);
-    if (url.hostname === "cheap.dev") return url.protocol === "https:";
+    if (url.hostname === "cheap.dev" || url.hostname === "api.a2e.ai") return url.protocol === "https:";
     return TRUSTED_HOSTS.includes(url.hostname);
   } catch {
     return false;
@@ -30,6 +49,19 @@ export function isTrustedHost(baseUrl: string): boolean {
 }
 
 const LS_TRUSTED_API_ORIGIN = "a2e-flow:trusted-api-origin";
+const LS_ACCOUNT_BALANCE = "a2e-flow:account-balance";
+const ACCOUNT_BALANCE_CACHE_VERSION = 1;
+const LS_KEYS_BY_ORIGIN = "a2e-flow:api-keys-v1";
+const SS_KEYS_BY_ORIGIN = "a2e-flow:api-keys-session-v1";
+const SS_KEY = "a2e-flow:key-session";
+
+const lsGet = (k: string, fallback = "") => {
+  try { return localStorage.getItem(k) || fallback; } catch { return fallback; }
+};
+const ssGet = (k: string, fallback = "") => {
+  try { return sessionStorage.getItem(k) || fallback; } catch { return fallback; }
+};
+
 function apiOrigin(baseUrl: string): string | null {
   try {
     const url = new URL(baseUrl);
@@ -37,6 +69,51 @@ function apiOrigin(baseUrl: string): string | null {
   } catch {
     return null;
   }
+}
+
+function readKeyMap(storage: Storage, key: string): Record<string, string> {
+  try {
+    const value = JSON.parse(storage.getItem(key) || "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeKeyMap(storage: Storage, key: string, map: Record<string, string>) {
+  try {
+    if (Object.keys(map).length) storage.setItem(key, JSON.stringify(map));
+    else storage.removeItem(key);
+  } catch { /* storage unavailable or full */ }
+}
+
+function credentialFor(baseUrl: string): { key: string; mode: "device" | "session" | null } {
+  const origin = apiOrigin(baseUrl);
+  if (!origin) return { key: "", mode: null };
+  try {
+    const sessionKey = readKeyMap(sessionStorage, SS_KEYS_BY_ORIGIN)[origin];
+    if (sessionKey) return { key: sessionKey, mode: "session" };
+    const deviceKey = readKeyMap(localStorage, LS_KEYS_BY_ORIGIN)[origin];
+    if (deviceKey) return { key: deviceKey, mode: "device" };
+  } catch { /* storage unavailable */ }
+  return { key: "", mode: null };
+}
+
+function setCredential(baseUrl: string, key: string, persist: boolean) {
+  const origin = apiOrigin(baseUrl);
+  if (!origin) return;
+  try {
+    const local = readKeyMap(localStorage, LS_KEYS_BY_ORIGIN);
+    const session = readKeyMap(sessionStorage, SS_KEYS_BY_ORIGIN);
+    delete local[origin];
+    delete session[origin];
+    if (key) (persist ? local : session)[origin] = key;
+    writeKeyMap(localStorage, LS_KEYS_BY_ORIGIN, local);
+    writeKeyMap(sessionStorage, SS_KEYS_BY_ORIGIN, session);
+    // Remove the pre-profile single-key slots after the selected profile has been saved.
+    localStorage.removeItem("a2e-flow:key");
+    sessionStorage.removeItem(SS_KEY);
+  } catch { /* storage may be unavailable — the live client still holds the key */ }
 }
 
 /** A custom API host is usable only after explicit acknowledgement for that origin. */
@@ -59,56 +136,29 @@ export function acknowledgeApiHost(baseUrl: string): boolean {
   }
 }
 
-const LS_ACCOUNT_BALANCE = "a2e-flow:account-balance";
-const ACCOUNT_BALANCE_CACHE_VERSION = 1;
-
-const lsGet = (k: string, fallback = "") => {
-  try { return localStorage.getItem(k) || fallback; } catch { return fallback; }
-};
-
-/** Session-only home of the token — the temporary-storage option (see setAuth). */
-const SS_KEY = "a2e-flow:key-session";
-
-const ssGet = (k: string, fallback = "") => {
-  try { return sessionStorage.getItem(k) || fallback; } catch { return fallback; }
-};
-
 /**
- * Where the browser currently keeps the token: "device" (localStorage),
- * "session" (sessionStorage — temporary storage, gone when the browser
- * session ends), or null when there is no stored token. The key itself never
- * leaves the browser except to the configured API host; this only says which
- * of the two local stores holds it.
+ * Upgrade the former single-token storage into origin-scoped credentials. Old installs without
+ * a saved base used api.a2e.ai, so preserve that token there rather than forwarding it to Cheap.dev.
  */
-export function keyStorageMode(): "device" | "session" | null {
-  try {
-    if (sessionStorage.getItem(SS_KEY)) return "session";
-    if (localStorage.getItem("a2e-flow:key")) return "device";
-  } catch { /* storage unavailable */ }
-  return null;
-}
-
-/** The stored token, from whichever local store holds it. Never leaves this module's callers' control. */
-export function readStoredKey(): string {
-  return ssGet(SS_KEY) || lsGet("a2e-flow:key");
-}
-
-export function clearAccountBalanceCache() {
-  try { localStorage.removeItem(LS_ACCOUNT_BALANCE); } catch { /* storage may be unavailable */ }
-}
-
-// Existing installs held an A2E-issued credential. It must never be forwarded to
-// Cheap.dev, so discard it when upgrading from the old default host and ask for a
-// Cheap.dev token on the next API operation.
 const savedBase = lsGet("a2e-flow:base");
-const hasSavedLegacyKey = !savedBase && !!lsGet("a2e-flow:key");
-const isLegacyA2EBase = hasSavedLegacyKey || (() => {
-  try { return new URL(savedBase).hostname === "api.a2e.ai"; } catch { return false; }
-})();
-if (isLegacyA2EBase) {
+const hasLegacyDeviceKey = !!lsGet("a2e-flow:key");
+const hasLegacySessionKey = !!ssGet(SS_KEY);
+const legacyBase = savedBase || (hasLegacyDeviceKey || hasLegacySessionKey ? A2E_BASE : DEFAULT_BASE);
+const legacyDeviceKey = lsGet("a2e-flow:key");
+const legacySessionKey = ssGet(SS_KEY);
+if (legacyDeviceKey || legacySessionKey) {
+  const origin = apiOrigin(legacyBase);
+  if (origin) {
+    const local = readKeyMap(localStorage, LS_KEYS_BY_ORIGIN);
+    const session = readKeyMap(sessionStorage, SS_KEYS_BY_ORIGIN);
+    if (legacySessionKey && !session[origin] && !local[origin]) session[origin] = legacySessionKey;
+    if (legacyDeviceKey && !local[origin] && !session[origin]) local[origin] = legacyDeviceKey;
+    writeKeyMap(localStorage, LS_KEYS_BY_ORIGIN, local);
+    writeKeyMap(sessionStorage, SS_KEYS_BY_ORIGIN, session);
+  }
   try {
     localStorage.removeItem("a2e-flow:key");
-    localStorage.setItem("a2e-flow:base", DEFAULT_BASE);
+    sessionStorage.removeItem(SS_KEY);
   } catch { /* storage may be unavailable */ }
 }
 
@@ -119,60 +169,52 @@ try {
   localStorage.removeItem("a2e-flow:preferCard");
 } catch { /* storage may be unavailable */ }
 
-const initialBaseUrl = isLegacyA2EBase ? DEFAULT_BASE : savedBase || DEFAULT_BASE;
-const storedKey = isLegacyA2EBase ? "" : readStoredKey();
-// Never start making authenticated calls to a previously saved custom host until the user
-// explicitly acknowledges it under this host-guard policy. Keep the key in localStorage so
-// the settings dialog can show it for re-confirmation, but keep it out of the live client.
+const initialBaseUrl = legacyBase;
+const storedKey = credentialFor(initialBaseUrl).key;
+// Never start authenticated calls to a previously saved custom host until explicitly acknowledged.
 export const auth = {
   apiKey: storedKey && isApiHostAllowed(initialBaseUrl) ? storedKey : "",
   baseUrl: initialBaseUrl,
 };
 
-/**
- * Store the token for this browser.
- *
- * `persist: false` is the temporary-storage option: the key lives in
- * sessionStorage only — it survives a refresh within the tab, is gone when
- * the browser session ends, and never touches localStorage. The default
- * (persist) keeps today's behavior: saved on the device until forgotten.
- * Either way the key is sent only to the configured API host, and an empty
- * key forgets it from both stores.
- */
+export function keyStorageMode(baseUrl = auth.baseUrl): "device" | "session" | null {
+  return credentialFor(baseUrl).mode;
+}
+
+/** The credential scoped to the selected API origin; changing gateways never reuses another host's key. */
+export function readStoredKey(baseUrl = auth.baseUrl): string {
+  return credentialFor(baseUrl).key;
+}
+
+export function clearAccountBalanceCache() {
+  try { localStorage.removeItem(LS_ACCOUNT_BALANCE); } catch { /* storage may be unavailable */ }
+}
+
+/** Store this API token in the browser, scoped to the selected origin. */
 export function setAuth(apiKey: string, baseUrl: string, opts?: { persist?: boolean }) {
   const nextKey = apiKey.trim();
   const nextBase = (baseUrl || DEFAULT_BASE).trim().replace(/\/+$/, "");
   if (auth.apiKey !== nextKey || auth.baseUrl !== nextBase) clearAccountBalanceCache();
   auth.apiKey = nextKey;
   auth.baseUrl = nextBase;
-  try {
-    if (!nextKey) {
-      localStorage.removeItem("a2e-flow:key");
-      sessionStorage.removeItem(SS_KEY);
-    } else if (opts?.persist === false) {
-      sessionStorage.setItem(SS_KEY, nextKey);
-      localStorage.removeItem("a2e-flow:key");
-    } else {
-      localStorage.setItem("a2e-flow:key", nextKey);
-      sessionStorage.removeItem(SS_KEY);
-    }
-    localStorage.setItem("a2e-flow:base", auth.baseUrl);
-  } catch { /* storage may be unavailable — auth still holds the key for this session */ }
+  setCredential(nextBase, nextKey, opts?.persist !== false);
+  try { localStorage.setItem("a2e-flow:base", auth.baseUrl); } catch { /* storage unavailable */ }
 }
 
 /**
  * Clears everything this browser holds about the signed-in user's work — called
- * on sign-out and when a different account signs in on the same browser, so one
- * account can never inherit (or push into the cloud) another's canvas.
- * Theme/visual settings stay: they are device preferences, not user data.
+ * on sign-out and when a different account signs in on the same browser.
  */
 export function wipeLocalWorkspace() {
-  for (const k of ["a2e-flow:key", "a2e-flow:base", LS_TRUSTED_API_ORIGIN, "a2e-flow:prices", "a2e-flow:rates", "a2e-flow:preferCard", LS_ACCOUNT_BALANCE, "a2e-flow:workflow", "a2e-flow:workflow-at", "a2e-flow:library"]) {
+  for (const k of ["a2e-flow:key", "a2e-flow:base", LS_KEYS_BY_ORIGIN, "a2e-flow:key-profiles-v1", LS_TRUSTED_API_ORIGIN, "a2e-flow:prices", "a2e-flow:rates", "a2e-flow:preferCard", LS_ACCOUNT_BALANCE, "a2e-flow:workflow", "a2e-flow:workflow-at", "a2e-flow:library"]) {
     localStorage.removeItem(k);
   }
-  // A session-stored token belongs to the same workspace — one account can
-  // never inherit another's key any more than its canvas.
-  try { sessionStorage.removeItem(SS_KEY); } catch { /* storage may be unavailable */ }
+  try {
+    sessionStorage.removeItem(SS_KEY);
+    sessionStorage.removeItem(SS_KEYS_BY_ORIGIN);
+    sessionStorage.removeItem("a2e-flow:key-profiles-session-v1");
+  } catch { /* storage may be unavailable */ }
+  clearKeyProfiles();
   auth.apiKey = "";
 }
 
@@ -206,8 +248,7 @@ export function extractApiCode(msg: string): string | undefined {
 
 export class TaskFailed extends Error {}
 
-/** Cheap.dev exposes the A2E-compatible API under /api/v1/. Keep model definitions
- * provider-neutral (/v1/...) and add that gateway prefix only for Cheap.dev. */
+/** Keep model definitions provider-neutral (/v1/...). Cheap.dev adds its /api gateway prefix; A2E.ai uses /v1 directly. */
 export function resolveApiUrl(baseUrl: string, path: string): string {
   const base = baseUrl.trim().replace(/\/+$/, "");
   let route = path.startsWith("/") ? path : `/${path}`;
@@ -222,7 +263,7 @@ function shellQuote(value: string): string {
 }
 
 /** Build the exact API cURL command, including the gateway prefix and a safe shell-quoted body. */
-export function buildApiCurl(baseUrl: string, path: string, body: unknown, keyVariable = "CHEAPDEV_API_KEY"): string {
+export function buildApiCurl(baseUrl: string, path: string, body: unknown, keyVariable = apiGateway(baseUrl) === "a2e" ? "A2E_API_KEY" : "CHEAPDEV_API_KEY"): string {
   if (!/^[A-Z_][A-Z0-9_]*$/.test(keyVariable)) throw new Error("API key environment-variable name is invalid.");
   const json = JSON.stringify(body ?? {});
   return `curl -X POST ${shellQuote(resolveApiUrl(baseUrl, path))} \\\n  -H "Authorization: Bearer $${keyVariable}" \\\n  -H "Content-Type: application/json" \\\n  -d ${shellQuote(json)}`;
@@ -230,18 +271,20 @@ export function buildApiCurl(baseUrl: string, path: string, body: unknown, keyVa
 
 export async function a2e(
   path: string,
-  opts: { method?: string; body?: any; signal?: AbortSignal } = {},
+  opts: { method?: string; body?: any; signal?: AbortSignal; credential?: { apiKey: string; baseUrl: string } } = {},
 ): Promise<any> {
-  if (!auth.apiKey) throw new ApiError("No Cheap.dev API token set — click “API token” in the top bar.", 0);
-  if (!isApiHostAllowed(auth.baseUrl)) {
+  const credential = opts.credential ?? auth;
+  const baseUrl = credential.baseUrl;
+  if (!credential.apiKey) throw new ApiError(`No ${apiGatewayLabel(baseUrl)} API token set — choose an API key profile for this node or add the default token.`, 0);
+  if (!isApiHostAllowed(baseUrl)) {
     throw new ApiError("This API host has not been approved. Open API token settings and explicitly acknowledge this host before sending your token.", 0);
   }
   let res: Response;
   try {
-    res = await fetch(resolveApiUrl(auth.baseUrl, path), {
+    res = await fetch(resolveApiUrl(baseUrl, path), {
       method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
       headers: {
-        Authorization: `Bearer ${auth.apiKey}`,
+        Authorization: `Bearer ${credential.apiKey}`,
         ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -261,9 +304,11 @@ export async function a2e(
   const badCode = json && typeof json.code === "number" && json.code !== 0 && json.code !== 200;
   if (!res.ok || badCode) {
     const insufficient = Number(json?.code) === 10000;
-    const msg = insufficient
+    const msg = insufficient && apiGateway(baseUrl) === "cheapdev"
       ? `Cheap.dev balance is too low to complete this request. Add funds at https://cheap.dev/pricing. ${json?.err_message || json?.msg || json?.message || ""}`.trim()
-      : json?.err_message || json?.msg || json?.message || text.slice(0, 240) || res.statusText;
+      : insufficient
+        ? `The ${apiGatewayLabel(baseUrl)} account reports insufficient balance. ${json?.err_message || json?.msg || json?.message || ""}`.trim()
+        : json?.err_message || json?.msg || json?.message || text.slice(0, 240) || res.statusText;
     const symbolic = insufficient ? "INSUFFICIENT_BALANCE" : json?.error_code || json?.err_code || json?.code_str || extractApiCode(String(msg));
     const traceId = typeof json?.trace_id === "string" ? json.trace_id : undefined;
     const e = new ApiError(`${msg}${json?.code && json.code !== res.status ? ` (code ${json.code})` : ""}`, res.status, symbolic, traceId);
@@ -285,7 +330,7 @@ export const sleep = (ms: number, signal?: AbortSignal) =>
 /** Cheap.dev gateway limit for a single upload — mirrors its "1 byte … 30 MiB" rule. */
 export const UPLOAD_MAX_BYTES = 30 * 1024 * 1024;
 
-export async function uploadFile(file: File, signal?: AbortSignal): Promise<string> {
+export async function uploadFile(file: File, signal?: AbortSignal, credential?: { apiKey: string; baseUrl: string }): Promise<string> {
   // The gateway validates the declared byte count on the presign request
   // (INVALID_RUNTIME_UPLOAD_SIZE: "Uploads must be between 1 byte and 30 MiB"),
   // so fail fast with the same rule instead of round-tripping a doomed request.
@@ -307,6 +352,7 @@ export async function uploadFile(file: File, signal?: AbortSignal): Promise<stri
     method: "POST",
     body: { key: `flow/${Date.now()}-${safe}`, contentType, fileSize: file.size, expiresIn: 900 },
     signal,
+    credential,
   });
   const d = r.data ?? r;
   if (!d.uploadUrl || !d.cdnUrl) throw new ApiError("Upload URL response was empty.");
@@ -371,7 +417,7 @@ export function saveAccountBalanceCache(probe: AccountProbe): AccountBalanceCach
   const snapshot: AccountBalanceCache = { balanceUsd, coins, checkedAt: Date.now(), baseUrl: auth.baseUrl };
   try { localStorage.setItem(LS_ACCOUNT_BALANCE, JSON.stringify({ v: ACCOUNT_BALANCE_CACHE_VERSION, ...snapshot })); } catch { /* storage quota */ }
   if (typeof window !== "undefined") {
-    try { window.dispatchEvent(new CustomEvent("cheapdev-account-balance-updated", { detail: snapshot })); } catch { /* non-browser test/runtime */ }
+    try { window.dispatchEvent(new CustomEvent("api-account-balance-updated", { detail: snapshot })); } catch { /* non-browser test/runtime */ }
   }
   return snapshot;
 }

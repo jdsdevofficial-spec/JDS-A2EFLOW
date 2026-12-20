@@ -1,4 +1,5 @@
 import type { Workflow } from "./store";
+import type { EncryptedKeyVault } from "./keyVaultCrypto";
 
 /**
  * Cloud mirror for the canvas.
@@ -251,6 +252,46 @@ export async function pushSettings(data: Record<string, unknown>): Promise<void>
     if (error) console.warn("[a2e-sync] pushSettings failed:", { code: error.code, message: error.message });
   } catch (e) {
     console.warn("[a2e-sync] pushSettings threw:", e);
+  }
+}
+
+export async function pushCredentialVault(envelope: EncryptedKeyVault): Promise<boolean> {
+  if (!client) return false;
+  const authRes = await resolveUser();
+  if (!authRes.ok) return false;
+  try {
+    const { error } = await client.from("credential_vault").upsert(
+      { user_id: authRes.userId, data: envelope, updated_at: new Date().toISOString() },
+      { onConflict: "user_id" },
+    );
+    if (error) {
+      lastError = formatError(error);
+      console.warn("[a2e-sync] encrypted key-vault write failed:", { code: error.code, message: error.message });
+      return false;
+    }
+    lastError = undefined;
+    return true;
+  } catch (error) {
+    lastError = error instanceof Error ? error.message : String(error);
+    console.warn("[a2e-sync] encrypted key-vault write threw:", error);
+    return false;
+  }
+}
+
+export async function pullCredentialVault(): Promise<EncryptedKeyVault | null> {
+  if (!client) return null;
+  try {
+    const { data, error } = await client.from("credential_vault").select("data").maybeSingle();
+    if (error) {
+      lastError = formatError(error);
+      console.warn("[a2e-sync] encrypted key-vault read failed:", { code: error.code, message: error.message });
+      return null;
+    }
+    return data?.data as EncryptedKeyVault | null;
+  } catch (error) {
+    lastError = error instanceof Error ? error.message : String(error);
+    console.warn("[a2e-sync] encrypted key-vault read threw:", error);
+    return null;
   }
 }
 

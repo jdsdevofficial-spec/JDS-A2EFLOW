@@ -95,7 +95,7 @@ export interface WorkflowRunSnapshot {
     nodes: FlowNode[];
     edges: { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }[];
   };
-  outcomes?: Record<string, { status: RunStatus; assetIds: string[]; error?: string }>;
+  outcomes?: Record<string, { status: RunStatus; assetIds: string[]; error?: string; failedOutputs?: string[]; totalOutputs?: number }>;
 }
 
 export interface ModelDef {
@@ -148,7 +148,10 @@ export interface NodeTake {
   params: Params;
   results: Result[];
   quoteUsd?: number;
+  quoteCredits?: number;
+  quoteUnit?: "usd" | "credits";
   coins?: number;
+  runGateway?: "cheapdev" | "a2e" | "custom";
   durationMs?: number;
   starred?: boolean;
 }
@@ -158,6 +161,9 @@ export interface RuntimeState {
   message?: string;
   serverStatus?: string;
   taskIds?: string[];
+  /** Individual submitted outputs that failed while sibling outputs succeeded. */
+  failedOutputs?: string[];
+  totalOutputs?: number;
   startedAt?: number;
   finishedAt?: number;
   results?: Result[];
@@ -169,6 +175,10 @@ export interface RuntimeState {
   coins?: number;
   error?: string;
   quote?: number | null;
+  /** Currency/denomination of quote: provider credits or USD. */
+  quoteUnit?: "usd" | "credits";
+  /** Gateway that submitted the current/last task, for correctly labeling reported charges. */
+  runGateway?: "cheapdev" | "a2e" | "custom";
   quoting?: boolean;
   /** Why a live USD catalog estimate could not be matched or built. */
   quoteError?: string;

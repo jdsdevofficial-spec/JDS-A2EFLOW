@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, Box, Clapperboard, ClipboardList, DollarSign, ShieldCheck, Sparkles, Check, Eraser, FileDown, FolderDown, FolderOpen, History, Keyboard, KeyRound, LayoutTemplate, Loader2, MoreHorizontal, PanelLeftOpen, PanelRight, Receipt, Redo2, Square, Undo2, Upload, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Clapperboard, ClipboardList, Coins, DollarSign, ShieldCheck, Sparkles, Check, Eraser, FileDown, Film, FolderDown, FolderOpen, History, Keyboard, KeyRound, LayoutTemplate, Loader2, MoreHorizontal, PanelLeftOpen, PanelRight, Receipt, Redo2, Square, Undo2, Upload, Wallet } from "lucide-react";
 import { saveStatus, subscribeSaveStatus, useStore } from "../lib/store";
-import { auth, clearAccountBalanceCache, probeAccount, readAccountBalanceCache, saveAccountBalanceCache } from "../lib/api";
+import { apiGateway, apiGatewayLabel, auth, clearAccountBalanceCache, probeAccount, readAccountBalanceCache, saveAccountBalanceCache } from "../lib/api";
 import { resetSize } from "../lib/reset";
 import { isDemoRoute } from "../lib/demoMode";
 import { quoteAll, stopAll } from "../lib/engine";
@@ -10,9 +10,10 @@ import { AccountMenu } from "./AccountMenu";
 import { Btn, IconBtn, cx } from "./ui";
 import { CaretSafeInput } from "./inputs";
 import { parseWorkflow, serializeWorkflow, type WorkflowFormat } from "../lib/workflowFormat";
-import { formatUsd } from "../lib/usdPricing";
+import { creditsToUsdAtRate, formatEstimate, formatUsd } from "../lib/usdPricing";
+import { useKeyProfiles } from "./useKeyProfiles";
 
-type BalanceView = { loading: boolean; balanceUsd?: number; checkedAt?: number; error?: string };
+type BalanceView = { loading: boolean; balanceUsd?: number; coins?: number; checkedAt?: number; error?: string };
 
 export function TopBar() {
   const backHref = isDemoRoute() ? "/" : "/dashboard";
@@ -29,9 +30,29 @@ export function TopBar() {
   const canRedo = useStore((s) => s.future.length > 0);
   const running = useStore((s) => Object.values(s.runtime).filter((r) => ["queued", "awaitingApproval", "submitting", "processing", "uploading", "resuming"].includes(r.status)).length);
   const finished = useStore((s) => Object.values(s.runtime).filter((r) => r.status === "done").length);
-  const total = useStore((s) => s.nodes.filter((n) => n.type === "model").reduce((a, n) => a + (s.runtime[n.id]?.quote ?? 0), 0));
-  const models = useStore((s) => s.nodes.filter((n) => n.type === "model").length);
-  const priced = useStore((s) => s.nodes.filter((n) => n.type === "model" && s.runtime[n.id]?.quote != null).length);
+  const nodes = useStore((s) => s.nodes);
+  const runtimes = useStore((s) => s.runtime);
+  const keyProfiles = useKeyProfiles();
+  const modelNodes = nodes.filter((node) => node.type === "model");
+  const models = modelNodes.length;
+  const quoteableNodes = modelNodes.filter((node) => !node.data?.apiKeyProfileId || keyProfiles.some((profile) => profile.id === node.data.apiKeyProfileId));
+  const priced = quoteableNodes.filter((node) => runtimes[node.id]?.quote != null).length;
+  const quoteTotals = quoteableNodes.reduce((totals, node) => {
+    const runtime = runtimes[node.id];
+    if (runtime?.quoteUnit === "usd") totals.usd += runtime.quote ?? 0;
+    if (runtime?.quoteUnit === "credits" && typeof runtime.quote === "number") {
+      totals.credits += runtime.quote;
+      const profile = keyProfiles.find((item) => item.id === node.data?.apiKeyProfileId);
+      totals.creditUsd += creditsToUsdAtRate(runtime.quote, profile?.usdPerCredit) ?? 0;
+    }
+    return totals;
+  }, { usd: 0, credits: 0, creditUsd: 0 });
+  const hasEstimate = priced > 0;
+  const estimateLabels = [
+    quoteTotals.usd + quoteTotals.creditUsd > 0 ? `≈ ${formatUsd(quoteTotals.usd + quoteTotals.creditUsd)}${quoteTotals.creditUsd > 0 ? " (incl. credit equivalent)" : ""}` : "",
+    quoteTotals.credits > 0 ? `≈ ${formatEstimate(quoteTotals.credits, "credits")}` : "",
+  ].filter(Boolean);
+  const estimateText = estimateLabels.join(" + ");
   const quoting = useStore((s) => Object.values(s.runtime).some((r) => r.quoting));
   const file = useRef<HTMLInputElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
@@ -68,6 +89,16 @@ export function TopBar() {
     };
   }, [moreOpen]);
   const S = useStore.getState;
+  const openLibraryPanel = () => {
+    // Below the drawer breakpoint the detail panel covers the canvas (and at
+    // phone widths the library is a drawer too), so never leave both open.
+    if (window.innerWidth < 1100) S().setPanel({ open: false });
+    S().set({ sidebar: true });
+  };
+  const openRightPanel = (next: { open: boolean; tab?: typeof panel.tab }) => {
+    if (window.innerWidth < 1100 && next.open) S().set({ sidebar: false });
+    S().setPanel(next);
+  };
 
   const refreshAccountBalance = useCallback(async (force = false) => {
     if (!apiToken) return;
@@ -84,7 +115,7 @@ export function TopBar() {
       if (auth.apiKey !== apiToken || auth.baseUrl !== baseUrl) return;
       const saved = saveAccountBalanceCache(result);
       if (saved) setAccountBalance({ ...saved, loading: false });
-      else setAccountBalance((current) => ({ ...current, loading: false, error: result.tried.find((t) => !t.ok)?.detail ?? "The API did not return a balance." }));
+      else setAccountBalance((current) => ({ ...current, loading: false, error: result.tried.find((t) => !t.ok)?.detail ?? `The ${apiGatewayLabel(baseUrl)} API did not report a recognized balance.` }));
     } catch (e: any) {
       if (auth.apiKey === apiToken && auth.baseUrl === baseUrl) {
         setAccountBalance((current) => ({ ...current, loading: false, error: e?.message ?? String(e) }));
@@ -93,6 +124,14 @@ export function TopBar() {
       if (balanceRequest.current === identity) balanceRequest.current = null;
     }
   }, [apiToken, baseUrl]);
+
+  // The first-run checklist can request an explicit balance refresh without duplicating
+  // provider/auth logic or coupling itself to this header's button implementation.
+  useEffect(() => {
+    const onBalanceRefreshRequest = () => void refreshAccountBalance(true);
+    window.addEventListener("api-account-balance-refresh-request", onBalanceRefreshRequest);
+    return () => window.removeEventListener("api-account-balance-refresh-request", onBalanceRefreshRequest);
+  }, [refreshAccountBalance]);
 
   useEffect(() => {
     lastBalanceCheck.current = null;
@@ -111,12 +150,12 @@ export function TopBar() {
       if (snapshot?.baseUrl === baseUrl) setAccountBalance({ ...snapshot, loading: false, error: undefined });
     };
     window.addEventListener("focus", onFocus);
-    window.addEventListener("cheapdev-account-balance-updated", onBalanceUpdate);
+    window.addEventListener("api-account-balance-updated", onBalanceUpdate);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
-      window.removeEventListener("cheapdev-account-balance-updated", onBalanceUpdate);
+      window.removeEventListener("api-account-balance-updated", onBalanceUpdate);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [apiToken, baseUrl, refreshAccountBalance]);
@@ -142,39 +181,44 @@ export function TopBar() {
   const importWf = async (f: File) => {
     try {
       const wf = parseWorkflow(await f.text(), f.name);
-      S().load(wf);
+      if (!S().load(wf)) return;
       S().toast(`Workflow imported · schema v${wf.schemaVersion}`, "ok");
     } catch (e: any) {
       S().toast(`Import failed: ${e.message}`, "err");
     }
   };
-  const balanceLabel = accountBalance.balanceUsd != null ? formatUsd(accountBalance.balanceUsd) : "—";
+  const gatewayLabel = apiGatewayLabel(baseUrl);
+  const estimateUnit = apiGateway(baseUrl) === "a2e" ? "credits" as const : "usd" as const;
+  const balanceLabel = accountBalance.balanceUsd != null
+    ? formatUsd(accountBalance.balanceUsd)
+    : accountBalance.coins != null
+      ? `${accountBalance.coins.toLocaleString()} ${apiGateway(baseUrl) === "a2e" ? "credits" : "coins"}`
+      : "—";
   const balanceTitle = !apiToken
-    ? "Add a Cheap.dev API token to check your account balance."
+    ? `Add a ${gatewayLabel} API token to check your account balance.`
     : accountBalance.checkedAt
-      ? `Cheap.dev USD balance · last checked ${new Date(accountBalance.checkedAt).toLocaleString()}${accountBalance.error ? ` · refresh failed: ${accountBalance.error}` : ""}`
-      : accountBalance.error ?? "Click to refresh your Cheap.dev wallet balance.";
+      ? `${gatewayLabel} reported balance · last checked ${new Date(accountBalance.checkedAt).toLocaleString()}${accountBalance.error ? ` · refresh failed: ${accountBalance.error}` : ""}`
+      : accountBalance.error ?? `Click to refresh your ${gatewayLabel} account balance.`;
+  const saveLabel = (save.at ? `Saved to this browser at ${new Date(save.at).toLocaleTimeString()}` : "Saved automatically in this browser") +
+    (save.cloud === "saved" ? " · synced to your account" : save.cloudSyncing ? " · syncing to your account" : save.cloud === "failed" ? " · account sync failed; local save is safe" : "");
 
   return (
     <header className="a2e-topbar relative z-40 flex h-12 min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-panel px-2 sm:gap-2 sm:px-3">
       <a href={backHref} title={backLabel} aria-label={backLabel} className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-line px-2 text-[10px] font-medium text-mute transition hover:bg-panel2 hover:text-ink"><ArrowLeft size={14}/><span className="hidden xl:inline">{backLabel}</span></a>
-      {!sidebar && <IconBtn onClick={() => S().set({ sidebar: true })} title="Show library"><PanelLeftOpen size={16} /></IconBtn>}
+      {!sidebar && <IconBtn className="a2e-topbar-library" onClick={openLibraryPanel} title="Show library" aria-label="Show model library"><PanelLeftOpen size={16} /></IconBtn>}
       <div className="flex items-center gap-2 pr-1">
         <div className="a2e-brand-mark grid h-7 w-7 place-items-center rounded-lg"><Sparkles size={15} /></div>
         <div className="a2e-brand-title hidden text-[13px] sm:block">A2E Flow</div>
       </div>
-      <div className="mx-1 h-5 w-px bg-line" />
+      <div className="a2e-topbar-divider mx-1 h-5 w-px bg-line" />
       <CaretSafeInput className="hidden w-44 truncate rounded-md bg-transparent px-2 py-1 text-xs font-medium outline-none hover:bg-panel2 focus:bg-panel2 lg:block" value={name} onValue={setName} spellCheck={false} aria-label="Workflow name" />
 
       {save.ok ? (
         <span className="flex items-center gap-1 text-[10px] text-mute">
-          <span
-            className="hidden items-center gap-1 whitespace-nowrap md:flex"
-            title={
-              (save.at ? `Saved to this browser at ${new Date(save.at).toLocaleTimeString()}` : "Saved automatically in this browser") +
-              (save.cloud === "saved" ? " · synced to your account" : save.cloudSyncing ? " · syncing to your account…" : "")
-            }
-          >
+          <span role="status" aria-label={saveLabel} title={saveLabel} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-panel2 md:hidden">
+            {save.cloudSyncing ? <Loader2 size={12} className="animate-spin text-mute" aria-hidden="true" /> : <Check size={12} className="text-ok" aria-hidden="true" />}
+          </span>
+          <span className="hidden items-center gap-1 whitespace-nowrap md:flex" title={saveLabel}>
             {save.cloudSyncing ? <Loader2 size={11} className="animate-spin text-mute" /> : <Check size={11} className="text-ok" />}
             {save.cloud === "saved" ? "Synced" : save.cloudSyncing ? "Syncing…" : "Saved"}
           </span>
@@ -199,7 +243,7 @@ export function TopBar() {
         </button>
       )}
 
-      <div className="mx-1 h-5 w-px bg-line" />
+      <div className="a2e-topbar-divider mx-1 h-5 w-px bg-line" />
       <IconBtn className="hidden lg:grid" onClick={() => S().undo()} disabled={!canUndo} title="Undo (Ctrl Z)" aria-label="Undo"><Undo2 size={15} /></IconBtn>
       <IconBtn className="hidden lg:grid" onClick={() => S().redo()} disabled={!canRedo} title="Redo (Ctrl Shift Z)" aria-label="Redo"><Redo2 size={15} /></IconBtn>
 
@@ -209,21 +253,21 @@ export function TopBar() {
         variant="subtle"
         className="hidden px-2.5 sm:inline-flex"
         onClick={() => S().set({ modal: "previz" })}
-        title="Open 3D Director Desk (previz white-box blocking, cameras & A→B animatics)"
-        aria-label="Open 3D Previz Creator"
+        title="Open Director Studio: block scenes, compose shots, plan camera moves, and build a storyboard"
+        aria-label="Open Director Studio"
       >
-        <Box size={13} /> <span className="hidden md:inline">3D Previz</span>
+        <Clapperboard size={13} /> <span className="hidden md:inline">Director</span>
       </Btn>
 
       <Btn
         variant="subtle"
-        className="px-2 tabular-nums sm:px-3"
+        className="a2e-topbar-estimate px-2 tabular-nums sm:px-3"
         onClick={() => void quoteAll()}
-        disabled={!models}
-        title={priced > 0 && priced < models ? `Refresh live USD estimates (${priced}/${models} model nodes priced)` : "Refresh estimates from Cheap.dev's live USD price catalog"}
-        aria-label="Estimate workflow cost"
+        disabled={!models || apiGateway(baseUrl) === "custom"}
+        title={apiGateway(baseUrl) === "custom" ? `${gatewayLabel} has no verified price catalog integrated.` : apiGateway(baseUrl) === "a2e" ? `Refresh A2E published credit estimates (${priced}/${models} model nodes priced).` : priced > 0 && priced < models ? `Refresh live USD estimates (${priced}/${models} model nodes priced)` : "Refresh estimates from Cheap.dev's live USD price catalog"}
+        aria-label={apiGateway(baseUrl) === "custom" ? `No price estimate available for ${gatewayLabel}` : `Estimate workflow cost in ${estimateUnit}`}
       >
-        {quoting ? <Loader2 size={13} className="animate-spin" /> : <DollarSign size={13} />} <span className="hidden sm:inline">{total ? `≈ ${formatUsd(total)}` : quoting ? "Estimating…" : "Estimate USD"}</span><span className="sm:hidden">{total ? `≈${formatUsd(total)}` : quoting ? "…" : "USD"}</span>
+        {quoting ? <Loader2 size={13} className="animate-spin" /> : quoteTotals.credits > 0 && quoteTotals.usd + quoteTotals.creditUsd === 0 ? <Coins size={13} /> : <DollarSign size={13} />} <span className="hidden sm:inline">{hasEstimate ? estimateText : quoting ? "Estimating…" : estimateUnit === "credits" ? "Estimate credits" : "Estimate USD"}</span><span className="sm:hidden">{hasEstimate ? estimateText : quoting ? "…" : estimateUnit === "credits" ? "Credits" : "USD"}</span>
       </Btn>
       {running > 0 ? (
         <>
@@ -236,7 +280,7 @@ export function TopBar() {
         <RunScope />
       )}
 
-      <div className="mx-1 hidden h-5 w-px bg-line xl:block" />
+      <div className="a2e-topbar-divider mx-1 hidden h-5 w-px bg-line xl:block" />
       <Btn className="hidden xl:inline-flex" onClick={() => S().set({ modal: "templates" })}><LayoutTemplate size={14} />Templates</Btn>
       <Btn className="hidden xl:inline-flex" onClick={() => S().set({ modal: "library" })}><FolderOpen size={14} />Library</Btn>
       <input ref={file} type="file" hidden accept="application/json,application/yaml,application/x-yaml,.json,.yaml,.yml" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importWf(f); e.target.value = ""; }} />
@@ -258,7 +302,9 @@ export function TopBar() {
             </label>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 lg:hidden" onClick={() => { S().undo(); setMoreOpen(false); }} disabled={!canUndo}><Undo2 size={14} /> Undo <span className="ml-auto text-[10px] text-mute">Ctrl Z</span></button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 lg:hidden" onClick={() => { S().redo(); setMoreOpen(false); }} disabled={!canRedo}><Redo2 size={14} /> Redo <span className="ml-auto text-[10px] text-mute">Ctrl Shift Z</span></button>
-            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "previz" }); setMoreOpen(false); }}><Box size={14} /> 3D Director Desk (Previz)</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "previz" }); setMoreOpen(false); }}><Clapperboard size={14} /> Director Studio · shot planning</button>
+            <button className="a2e-mobile-library-menu hidden w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { openLibraryPanel(); setMoreOpen(false); }}><PanelLeftOpen size={14} /> Open model library</button>
+            <button className="a2e-mobile-estimate-menu hidden w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { void quoteAll(); setMoreOpen(false); }} disabled={!models || apiGateway(baseUrl) === "custom"}><DollarSign size={14} /> Estimate workflow cost</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "storyboard" }); setMoreOpen(false); }}><Clapperboard size={14} /> Storyboard &amp; export</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "audit" }); setMoreOpen(false); }}><ShieldCheck size={14} /> Audit wiring &amp; cost</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "optimize" }); setMoreOpen(false); }}><Sparkles size={14} /> Optimize routes (USD)</button>
@@ -273,9 +319,10 @@ export function TopBar() {
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { exportWf("json"); setMoreOpen(false); }}><FileDown size={14} /> Export workflow JSON</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { exportWf("yaml"); setMoreOpen(false); }}><FileDown size={14} /> Export workflow YAML</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { file.current?.click(); setMoreOpen(false); }}><Upload size={14} /> Import workflow JSON or YAML</button>
-            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().setPanel(panel.open && panel.tab === "downloads" ? { open: false } : { open: true, tab: "downloads" }); setMoreOpen(false); }}><FolderDown size={14} /> Finished files</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { openRightPanel({ open: true, tab: "videos" }); setMoreOpen(false); }}><Film size={14} /> Generated videos</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { openRightPanel(panel.open && panel.tab === "downloads" ? { open: false } : { open: true, tab: "downloads" }); setMoreOpen(false); }}><FolderDown size={14} /> All finished files</button>
             <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2" onClick={() => { S().set({ modal: "shortcuts" }); setMoreOpen(false); }}><Keyboard size={14} /> Keyboard shortcuts</button>
-            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 sm:hidden" onClick={() => { S().setPanel({ open: !panel.open }); setMoreOpen(false); }}><PanelRight size={14} /> Toggle side panel</button>
+            <button className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-panel2 sm:hidden" onClick={() => { openRightPanel({ open: !panel.open }); setMoreOpen(false); }}><PanelRight size={14} /> Toggle side panel</button>
             <div className="my-1 h-px bg-line" />
             <div className="px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-mute">Appearance</div>
             <div className="grid grid-cols-3 gap-1 px-2 pb-1.5 pt-0.5">
@@ -304,22 +351,22 @@ export function TopBar() {
       <button
         type="button"
         onClick={() => apiToken ? void refreshAccountBalance(true) : S().set({ modal: "key" })}
-        aria-label={`Cheap.dev balance ${balanceLabel}${accountBalance.loading ? ", refreshing" : ""}. ${apiToken ? "Click to refresh." : "Add an API token to check."}`}
+        aria-label={`${gatewayLabel} balance ${balanceLabel}${accountBalance.loading ? ", refreshing" : ""}${accountBalance.error ? `. Refresh failed: ${accountBalance.error}` : ""}. ${apiToken ? "Click to refresh." : "Add an API token to check."}`}
         title={balanceTitle}
-        className="a2e-glass-pill inline-flex h-7 min-w-0 items-center gap-1 rounded-lg border border-line bg-panel2 px-1.5 text-[11px] font-mono tabular-nums text-ink transition hover:border-accent sm:px-2"
+        className="a2e-topbar-balance a2e-glass-pill inline-flex h-7 min-w-0 items-center gap-1 rounded-lg border border-line bg-panel2 px-1.5 text-[11px] font-mono tabular-nums text-ink transition hover:border-accent sm:px-2"
       >
-        {accountBalance.loading ? <Loader2 size={12} className="animate-spin" /> : <Wallet size={12} className="hidden sm:block" />}
-        <span>{balanceLabel}</span>
+        {accountBalance.loading ? <Loader2 size={12} className="animate-spin" /> : accountBalance.error ? <AlertTriangle size={12} className="text-warn" aria-hidden="true" /> : <Wallet size={12} />}
+        <span className="a2e-topbar-balance-label">{balanceLabel}</span>
       </button>
       <button
         onClick={() => S().set({ modal: "key" })}
-        aria-label={keySet ? "Cheap.dev API token set" : "Add Cheap.dev API token"}
-        title={keySet ? "Cheap.dev API token set — click to manage" : "Add Cheap.dev API token"}
-        className={cx("flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 sm:px-2.5 text-xs font-medium transition", keySet ? "border-ok/35 bg-ok-soft text-ok hover:brightness-110" : "animate-pulse border-warn/40 bg-warn-soft text-warn")}
+        aria-label={keySet ? `${gatewayLabel} default API token set` : keyProfiles.length ? `${keyProfiles.length} API key profile${keyProfiles.length === 1 ? "" : "s"} configured; add a default ${gatewayLabel} token for balance checks` : `Add ${gatewayLabel} API token`}
+        title={keySet ? `${gatewayLabel} default API token set — click to manage` : keyProfiles.length ? `${keyProfiles.length} API key profile${keyProfiles.length === 1 ? "" : "s"} configured; add a default ${gatewayLabel} token for balance checks` : `Add ${gatewayLabel} API token`}
+        className={cx("flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 sm:px-2.5 text-xs font-medium transition", keySet ? "border-ok/35 bg-ok-soft text-ok hover:brightness-110" : keyProfiles.length ? "border-accent/40 bg-accent/10 text-accent hover:brightness-110" : "animate-pulse border-warn/40 bg-warn-soft text-warn")}
       >
-        <KeyRound size={13} /> <span className="hidden sm:inline">{keySet ? "Token set" : "Add token"}</span>
+        <KeyRound size={13} /> <span className="hidden sm:inline">{keySet ? "Token set" : keyProfiles.length ? "Profiles" : "Add token"}</span>
       </button>
-      <IconBtn className="hidden sm:grid" active={panel.open} onClick={() => S().setPanel({ open: !panel.open })} title="Toggle side panel" aria-label="Toggle side panel"><PanelRight size={16} /></IconBtn>
+      <IconBtn className="hidden sm:grid" active={panel.open} onClick={() => openRightPanel({ open: !panel.open })} title="Toggle side panel" aria-label="Toggle side panel"><PanelRight size={16} /></IconBtn>
     </header>
   );
 }

@@ -88,6 +88,8 @@ export function TextInputPort({ nodeId, portId, label, hint }: { nodeId: string;
               )}
               {c.cnt > 1 && <span className="font-mono text-mute">×{c.cnt}</span>}
               <button
+                type="button"
+                aria-label={`Remove connection from ${c.title}`}
                 className="nodrag grid h-4 w-4 place-items-center rounded text-mute hover:bg-red-500/20 hover:text-red-400"
                 onClick={() => useStore.getState().deleteEdge(c.eid)}
               >

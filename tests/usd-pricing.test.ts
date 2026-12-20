@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { estimateFromUsdCatalog, formatUsd, gatewayCoinsToUsd, usdEstimateBasis } from "../src/lib/usdPricing";
+import { creditsToUsdAtRate, estimateFromUsdCatalog, formatUsd, gatewayCoinsToUsd, usdEstimateBasis } from "../src/lib/usdPricing";
+
+describe("user-entered provider credit equivalents", () => {
+  it("converts credits only with a positive finite per-profile USD rate", () => {
+    expect(creditsToUsdAtRate(250, 0.012)).toBeCloseTo(3);
+    expect(creditsToUsdAtRate(10, undefined)).toBeNull();
+    expect(creditsToUsdAtRate(10, 0)).toBeNull();
+    expect(creditsToUsdAtRate(10, Number.NaN)).toBeNull();
+  });
+});
 
 describe("reported gateway charges", () => {
   it("converts legacy coin amounts to the observed USD charge without using them as estimates", () => {

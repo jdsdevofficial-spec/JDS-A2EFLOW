@@ -80,15 +80,14 @@ export function DemoFallback({ onRetry }: { onRetry: () => void }) {
         >
           Retry loading
         </button>
-        {/* Plain anchor on purpose: after a failed chunk a full reload is the
-            recovery, and the fallback must render even outside the Next
-            runtime (error-boundary tests, a half-initialized route). */}
-        <a
-          href="/"
+        {/* Use a hard navigation so the fallback also works outside an initialized Next runtime. */}
+        <button
+          type="button"
+          onClick={() => window.location.assign("/")}
           className="rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink transition hover:border-ink"
         >
           Back to landing
-        </a>
+        </button>
       </div>
     </div>
   );

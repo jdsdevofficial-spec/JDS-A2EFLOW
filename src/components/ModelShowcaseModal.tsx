@@ -1,25 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Film, Loader2, Plus } from "lucide-react";
-import { showcaseForFamily } from "@/lib/modelShowcases";
+import { MODEL_SHOWCASES, showcaseForFamily } from "@/lib/modelShowcases";
 import { useStore } from "@/lib/store";
 import { useAddNode } from "./Canvas";
 import { Btn, Modal } from "./ui";
 
 export function ModelShowcaseModal({ family }: { family: string | null }) {
   const addNode = useAddNode();
-  const clip = family ? showcaseForFamily(family) : null;
+  const [activeFamily, setActiveFamily] = useState(family);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const clip = activeFamily ? showcaseForFamily(activeFamily) : null;
+
+  useEffect(() => { setActiveFamily(family); }, [family]);
+  useEffect(() => { setLoading(true); setFailed(false); }, [clip?.file]);
 
   const close = () => useStore.getState().set({ modal: null, showcaseFamily: null });
   if (!clip) return null;
 
   return (
     <Modal title={`${clip.title} showcase`} width={680} onClose={close}>
-      <div className="space-y-4">
+      <div className="space-y-4 p-3 sm:p-4">
+        <div role="tablist" aria-label="Choose a model showcase" className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-line bg-panel2/50 p-1">
+          {MODEL_SHOWCASES.map((item) => <button key={item.family} type="button" role="tab" aria-selected={activeFamily === item.family} onClick={() => setActiveFamily(item.family)} className={`shrink-0 rounded-md px-3 py-2 text-[10px] font-semibold transition ${activeFamily === item.family ? "bg-accent text-accent-ink" : "text-mute hover:bg-panel2 hover:text-ink"}`}>{item.family}</button>)}
+        </div>
         <figure className="overflow-hidden rounded-xl border border-line bg-black">
           <div className="relative aspect-video w-full bg-black">
             {!failed && loading && <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/75 text-white/80"><Loader2 size={22} className="animate-spin text-accent" /><span className="text-[11px] font-medium">Loading showcase clip…</span></div>}

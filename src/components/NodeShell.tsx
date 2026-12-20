@@ -60,6 +60,7 @@ export function NodeShell(p: Props) {
     useStore.setState((s) => ({
       nodes: s.nodes.map((n) => ({ ...n, selected: n.id === p.id })),
     }));
+    if (window.innerWidth < 860) S.set({ sidebar: false });
     S.setPanel({ open: true, tab: "inspect" });
   };
   return (

@@ -93,6 +93,35 @@ describe("guided welcome tour", () => {
     dom.window.close();
   });
 
+  it("is a labelled, focus-trapped dialog and announces each changed tour step", async () => {
+    const dom = makeDom();
+    const { TutorialModal } = await import("../src/components/TutorialModal");
+    const { useStore } = await import("../src/lib/store");
+    useStore.setState({ newAccount: false, modal: "tutorial" });
+
+    const r = render(createElement(TutorialModal));
+    await r.mount();
+    const dialog = r.container.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog.getAttribute("aria-labelledby")).toBeTruthy();
+    expect(r.container.querySelector('[aria-live="polite"]')?.textContent).toContain("Your ideas, wired together.");
+
+    const next = buttonWith(r.container, "Next")!;
+    next.focus();
+    await act(async () => {
+      next.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    });
+    expect(dom.window.document.activeElement).toBe(r.container.querySelector('[aria-label="Close dialog"]'));
+
+    await click(buttonWith(r.container, "Next")!);
+    expect(r.container.querySelector('[aria-live="polite"]')?.textContent).toContain("Start with words.");
+    await act(async () => {
+      dom.window.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(useStore.getState().modal).toBeNull();
+    await r.unmount();
+    dom.window.close();
+  });
+
   it("closes from Skip without opening anything else when the browser already has a key", async () => {
     const dom = makeDom();
     const { TutorialModal } = await import("../src/components/TutorialModal");

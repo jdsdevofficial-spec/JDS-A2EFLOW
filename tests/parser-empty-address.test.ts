@@ -11,6 +11,7 @@ import { textsForEdge } from "../src/lib/build";
 const starts: string[] = [];
 
 vi.mock("../src/lib/api", () => ({
+  apiGateway: () => "cheapdev",
   DEFAULT_BASE: "https://cheap.dev",
   auth: { apiKey: "k", baseUrl: "https://cheap.dev" },
   setAuth: () => undefined,

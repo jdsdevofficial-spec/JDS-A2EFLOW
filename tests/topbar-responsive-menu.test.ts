@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 async function mountTopBar() {
-  const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
+  const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost/canvas", pretendToBeVisual: true });
   const g = globalThis as any;
   g.window = dom.window;
   g.document = dom.window.document;
@@ -60,15 +60,131 @@ describe("responsive workflow actions", () => {
     expect(dom.window.document.activeElement).toBe(trigger);
   });
 
+  it("switches between the model library and detail drawer on phone-width screens", async () => {
+    const { useStore } = await import("../src/lib/store");
+    useStore.getState().set({ sidebar: false });
+    useStore.getState().setPanel({ open: true, tab: "videos" });
+    const { container, dom } = await mountTopBar();
+    Object.defineProperty(dom.window, "innerWidth", { configurable: true, value: 375 });
+
+    const library = container.querySelector<HTMLButtonElement>('[aria-label="Show model library"]')!;
+    await act(async () => { library.click(); });
+    expect(useStore.getState().sidebar).toBe(true);
+    expect(useStore.getState().panel.open).toBe(false);
+
+    const more = container.querySelector<HTMLButtonElement>('[aria-label="More workflow actions"]')!;
+    await act(async () => { more.click(); });
+    const videos = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Generated videos"))!;
+    await act(async () => { videos.click(); });
+    expect(useStore.getState().sidebar).toBe(false);
+    expect(useStore.getState().panel).toMatchObject({ open: true, tab: "videos" });
+  });
+
+  it("keeps the tablet detail drawer and model library from covering each other", async () => {
+    const { useStore } = await import("../src/lib/store");
+    useStore.getState().set({ sidebar: false });
+    useStore.getState().setPanel({ open: false });
+    const { container, dom } = await mountTopBar();
+    Object.defineProperty(dom.window, "innerWidth", { configurable: true, value: 900 });
+
+    const detail = container.querySelector<HTMLButtonElement>('[aria-label="Toggle side panel"]')!;
+    await act(async () => { detail.click(); });
+    expect(useStore.getState().sidebar).toBe(false);
+    expect(useStore.getState().panel.open).toBe(true);
+
+    const library = container.querySelector<HTMLButtonElement>('[aria-label="Show model library"]')!;
+    await act(async () => { library.click(); });
+    expect(useStore.getState().sidebar).toBe(true);
+    expect(useStore.getState().panel.open).toBe(false);
+  });
+
+  it("closes the library when any feature opens the inspector at tablet widths", async () => {
+    const { useStore } = await import("../src/lib/store");
+    const { dom } = await mountTopBar();
+    Object.defineProperty(dom.window, "innerWidth", { configurable: true, value: 900 });
+    await act(async () => {
+      useStore.getState().set({ sidebar: true });
+      useStore.getState().setPanel({ open: true, tab: "inspect" });
+    });
+    expect(useStore.getState().sidebar).toBe(false);
+    expect(useStore.getState().panel).toMatchObject({ open: true, tab: "inspect" });
+  });
+
+  it("keeps local-save confirmation available to mobile users", async () => {
+    const { container } = await mountTopBar();
+    const saveStatus = container.querySelector<HTMLElement>('[role="status"][aria-label*="Saved"]');
+    expect(saveStatus).not.toBeNull();
+    expect(saveStatus?.className).toContain("md:hidden");
+    expect(saveStatus?.getAttribute("title")).toMatch(/Saved to this browser|Saved automatically in this browser/);
+  });
+
+  it("distinguishes configured node profiles from a missing default token", async () => {
+    const { clearKeyProfiles, saveKeyProfile } = await import("../src/lib/keyProfiles");
+    const { DEFAULT_BASE } = await import("../src/lib/api");
+    const { useStore } = await import("../src/lib/store");
+    clearKeyProfiles();
+    useStore.setState({ apiKeySet: false, baseUrl: DEFAULT_BASE, runtime: {} });
+    useStore.getState().setApi("", DEFAULT_BASE);
+    saveKeyProfile({ id: "node-profile", name: "A2E image", baseUrl: "https://api.a2e.ai", apiKey: "sk_profile" });
+    const { container } = await mountTopBar();
+
+    const keyButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.getAttribute("aria-label")?.includes("API key profile configured"))!;
+    expect(keyButton).toBeTruthy();
+    expect(keyButton.title).toContain("default Cheap.dev token for balance checks");
+    expect(keyButton.className).not.toContain("animate-pulse");
+    await act(async () => { clearKeyProfiles(); });
+  });
+
+  it("omits deleted-profile prices from the workflow estimate summary", async () => {
+    const { clearKeyProfiles } = await import("../src/lib/keyProfiles");
+    const { DEFAULT_BASE } = await import("../src/lib/api");
+    const { useStore } = await import("../src/lib/store");
+    clearKeyProfiles();
+    useStore.setState({
+      apiKeySet: false,
+      baseUrl: DEFAULT_BASE,
+      nodes: [{ id: "stale", type: "model", position: { x: 0, y: 0 }, data: { modelId: "a2e-image", apiKeyProfileId: "deleted-profile" } }] as any,
+      runtime: { stale: { status: "idle", quote: 42, quoteUnit: "credits", quoteBasis: "old profile rate" } } as any,
+    });
+    const { container } = await mountTopBar();
+
+    const estimate = container.querySelector<HTMLButtonElement>('button[aria-label^="Estimate workflow cost"]')!;
+    expect(estimate.textContent).toContain("USD");
+    expect(estimate.textContent).not.toContain("42");
+    expect(estimate.textContent).not.toContain("credits");
+    await act(async () => { clearKeyProfiles(); });
+  });
+
+  it("makes balance refresh failures visible and accessible", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: "Token rejected" }), { status: 401 })));
+    const { DEFAULT_BASE } = await import("../src/lib/api");
+    const { useStore } = await import("../src/lib/store");
+    useStore.getState().setApi("sk_topbar_rejected", DEFAULT_BASE);
+    const { container } = await mountTopBar();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+
+    const balance = container.querySelector<HTMLButtonElement>('button[aria-label^="Cheap.dev balance"]')!;
+    expect(balance.getAttribute("aria-label")).toContain("Refresh failed:");
+    expect(balance.querySelector("svg")?.getAttribute("class")).toContain("text-warn");
+  });
+
   it("shows a live account balance in the top bar and persists the latest response", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: 0, data: { balance_usd: 2.34, coins: 71 } }), { status: 200 })));
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ code: 0, data: { balance_usd: 2.34, coins: 71 } }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
     const { DEFAULT_BASE, readAccountBalanceCache } = await import("../src/lib/api");
     const { useStore } = await import("../src/lib/store");
     useStore.getState().setApi("sk_topbar_test", DEFAULT_BASE);
-    const { container } = await mountTopBar();
+    const { container, dom } = await mountTopBar();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)); });
     const balance = container.querySelector<HTMLButtonElement>('button[aria-label^="Cheap.dev balance"]')!;
     expect(balance.textContent).toContain("$2.34");
     expect(readAccountBalanceCache()).toMatchObject({ balanceUsd: 2.34, coins: 71 });
+
+    const callsBeforeRequest = fetchMock.mock.calls.length;
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.Event("api-account-balance-refresh-request"));
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBeforeRequest);
   });
 });

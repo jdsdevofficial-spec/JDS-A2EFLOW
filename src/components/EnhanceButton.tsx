@@ -12,7 +12,7 @@ export function EnhanceButton({ onClick, title }: { onClick: () => Promise<void>
     <button
       type="button"
       className="nodrag inline-flex items-center gap-1 rounded border border-line bg-panel px-1.5 py-0.5 text-[10px] text-mute transition hover:border-accent hover:text-accent disabled:opacity-50"
-      title={title ?? "Rewrite this prompt with Cheap.dev's prompt enhancer"}
+      title={title ?? "Rewrite this prompt with the selected API's prompt enhancer"}
       disabled={busy}
       onClick={() => {
         setBusy(true);

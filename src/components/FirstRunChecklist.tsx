@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { KeyRound, Play, Wallet, X } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { readAccountBalanceCache } from "@/lib/api";
+import { isCheapDevBaseUrl, readAccountBalanceCache } from "@/lib/api";
+import { useKeyProfiles } from "./useKeyProfiles";
 
 /**
  * Post-sign-in setup checklist — the three things standing between a fresh
@@ -18,6 +19,10 @@ const DISMISS_KEY = "a2e-flow:first-run-checklist";
 
 export function FirstRunChecklist() {
   const apiKeySet = useStore((s) => s.apiKeySet);
+  const keyProfiles = useKeyProfiles();
+  const hasAnyKey = apiKeySet || keyProfiles.some((profile) => !!profile.apiKey);
+  const baseUrl = useStore((s) => s.baseUrl);
+  const hasModel = useStore((s) => s.nodes.some((node) => node.type === "model"));
   const ranOnce = useStore((s) =>
     s.runSnapshots.some((r) => r.status === "done" || r.status === "partial"),
   );
@@ -29,39 +34,62 @@ export function FirstRunChecklist() {
   useEffect(() => {
     try {
       setDismissed(localStorage.getItem(DISMISS_KEY) === "1");
-      if (readAccountBalanceCache()) setBalanceOk(true);
+      setBalanceOk(!!readAccountBalanceCache(baseUrl));
     } catch {
       /* private mode — stay dismissed rather than nag without memory */
       setDismissed(true);
       return;
     }
-    // TopBar's balance probe announces every snapshot it learns about.
-    const onBalance = () => setBalanceOk(true);
-    window.addEventListener("cheapdev-account-balance-updated", onBalance);
-    return () => window.removeEventListener("cheapdev-account-balance-updated", onBalance);
-  }, []);
+    // Only a verified wallet snapshot for the currently selected API host counts.
+    const onBalance = (event: Event) => {
+      const snapshot = (event as CustomEvent<{ baseUrl?: string; balanceUsd?: number; coins?: number }>).detail;
+      if (snapshot?.baseUrl !== baseUrl) return;
+      setBalanceOk(Number.isFinite(snapshot.balanceUsd) || Number.isFinite(snapshot.coins));
+    };
+    const onCredentialsChanged = (event: Event) => {
+      const identity = (event as CustomEvent<{ baseUrl?: string }>).detail;
+      if (identity?.baseUrl !== baseUrl) return;
+      // A balance is specific to the selected token. setApi clears the cached
+      // snapshot whenever credentials change, including key-to-key on one host.
+      setBalanceOk(false);
+    };
+    window.addEventListener("api-account-balance-updated", onBalance);
+    window.addEventListener("api-account-credentials-changed", onCredentialsChanged);
+    return () => {
+      window.removeEventListener("api-account-balance-updated", onBalance);
+      window.removeEventListener("api-account-credentials-changed", onCredentialsChanged);
+    };
+  }, [baseUrl, apiKeySet]);
 
   const items = [
     {
-      done: apiKeySet,
+      done: hasAnyKey,
       icon: KeyRound,
-      label: "Add your Cheap.dev API token",
-      hint: "cheap.dev/account/token → create one, then paste it here",
-      action: { label: "Add token", run: () => useStore.getState().set({ modal: "key" }) },
+      label: "Add an API token or key profile",
+      hint: keyProfiles.length && !apiKeySet
+        ? "A profile can run assigned nodes; add a default token to check the selected gateway balance"
+        : apiKeySet
+          ? "Your default token is ready; profiles can route individual nodes to other gateways"
+          : isCheapDevBaseUrl(baseUrl) ? "cheap.dev/account/token → create one, then paste it here" : "Choose this gateway in API token settings, then paste its API token here",
+      action: hasAnyKey ? null : { label: "Add token", run: () => useStore.getState().set({ modal: "key" }) },
     },
     {
       done: balanceOk,
       icon: Wallet,
       label: "Check your prepaid balance",
-      hint: "shown in the top bar — generation bills against it",
-      action: null,
+      hint: apiKeySet ? "shown in the top bar — generation bills against it" : "balance checks use the default API token for the selected gateway",
+      action: apiKeySet
+        ? { label: "Check balance", run: () => window.dispatchEvent(new window.Event("api-account-balance-refresh-request")) }
+        : { label: "Set default token", run: () => useStore.getState().set({ modal: "key" }) },
     },
     {
       done: ranOnce,
       icon: Play,
-      label: "Run your first workflow",
-      hint: "press ▶ on any node — the estimate was already on screen",
-      action: null,
+      label: hasModel ? "Run your first workflow" : "Choose a starter workflow",
+      hint: hasModel ? "review the scope and estimate before anything is sent" : "start with a template, then customize it before you run",
+      action: hasModel
+        ? { label: "Run workflow", run: () => window.dispatchEvent(new window.Event("workflow-run-request")) }
+        : { label: "Choose template", run: () => useStore.getState().set({ modal: "templates" }) },
     },
   ];
   const allDone = items.every((i) => i.done);
@@ -79,7 +107,7 @@ export function FirstRunChecklist() {
   return (
     <aside
       aria-label="Setup checklist"
-      className="absolute bottom-4 left-1/2 z-40 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line bg-panel/95 p-4 shadow-[0_18px_60px_-16px_rgba(0,0,0,.7)] backdrop-blur"
+      className="a2e-first-run-checklist absolute bottom-16 left-1/2 z-40 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line bg-panel/95 p-4 shadow-[0_18px_60px_-16px_rgba(0,0,0,.7)] backdrop-blur"
     >
       <div className="flex items-center gap-2">
         <h3 className="flex-1 text-xs font-semibold uppercase tracking-wider text-mute">
@@ -89,7 +117,7 @@ export function FirstRunChecklist() {
           type="button"
           onClick={dismiss}
           aria-label="Dismiss setup checklist"
-          className="rounded-md p-1 text-mute transition hover:bg-panel2 hover:text-ink"
+          className="a2e-icon-btn rounded-md p-1 text-mute transition hover:bg-panel2 hover:text-ink"
         >
           <X size={13} />
         </button>
@@ -121,7 +149,7 @@ export function FirstRunChecklist() {
                 <button
                   type="button"
                   onClick={item.action.run}
-                  className="shrink-0 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white transition hover:opacity-90"
+                  className="a2e-btn shrink-0 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white transition hover:opacity-90"
                 >
                   {item.action.label}
                 </button>

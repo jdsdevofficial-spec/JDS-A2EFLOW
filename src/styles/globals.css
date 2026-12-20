@@ -119,13 +119,14 @@
 }
 
 html, body { height: 100%; }
+.a2e-app-shell { height: 100vh; height: 100dvh; min-height: 100dvh; }
 body {
   margin: 0;
   background: var(--c-bg);
   color: var(--c-ink);
   font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1.55;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -213,9 +214,9 @@ body.a2e-canvas { overflow: hidden; }
   background: var(--c-field);
   border: 1px solid var(--c-line);
   border-radius: 8px;
-  min-height: 30px;
-  padding: 5px 9px;
-  font-size: 12px;
+  min-height: 34px;
+  padding: 6px 9px;
+  font-size: 13px;
   line-height: 1.4;
   color: var(--c-ink);
   outline: none;
@@ -274,6 +275,22 @@ input[type="range"].a2e-range::-moz-range-thumb {
 .a2e-pop { animation: a2e-pop 0.16s ease-out; }
 
 /* Keyboard focus is always visible — WCAG 2.4.7 */
+.a2e-skip-link {
+  position: fixed;
+  z-index: 200;
+  top: 0.5rem;
+  left: 0.5rem;
+  transform: translateY(calc(-100% - 1rem));
+  border: 2px solid var(--c-accent);
+  border-radius: 0.5rem;
+  background: var(--c-panel);
+  color: var(--c-ink);
+  padding: 0.65rem 0.9rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  box-shadow: var(--c-shadow);
+}
+.a2e-skip-link:focus { transform: translateY(0); }
 :focus-visible {
   outline: 2px solid var(--c-accent);
   outline-offset: 2px;
@@ -287,6 +304,7 @@ a { text-underline-offset: 3px; }
 
 .a2e-public-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   line-height: 1.5;
   background:
     radial-gradient(ellipse at 92% -8%, var(--c-accent-soft), transparent 42%),
@@ -377,6 +395,27 @@ a { text-underline-offset: 3px; }
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Shared modal sizing uses ordered fallbacks for browsers without dynamic viewport units. */
+.a2e-modal-size { max-height: 88vh; max-height: 88dvh; }
+.a2e-modal-scroll { max-height: calc(88vh - 52px); max-height: calc(88dvh - 52px); }
+
+/* Shared status colors keep notification meaning consistent across all three themes. */
+.a2e-toast[data-kind="ok"] {
+  color: var(--c-ok);
+  border-color: color-mix(in srgb, var(--c-ok) 38%, var(--c-line));
+  background: color-mix(in srgb, var(--c-ok-soft) 78%, var(--c-panel));
+}
+.a2e-toast[data-kind="err"] {
+  color: var(--c-danger);
+  border-color: color-mix(in srgb, var(--c-danger) 38%, var(--c-line));
+  background: color-mix(in srgb, var(--c-danger-soft) 78%, var(--c-panel));
+}
+.a2e-toast[data-kind="info"] {
+  color: var(--c-ink);
+  border-color: var(--c-line);
+  background: color-mix(in srgb, var(--c-panel) 96%, transparent);
 }
 
 /* ── Cross-theme craft & subtle elevation ── */
@@ -753,3 +792,170 @@ a { text-underline-offset: 3px; }
     inset 0 1px 0 rgb(255 251 244 / 0.26),
     0 10px 24px -14px rgb(0 0 0 / 0.72);
 }
+
+/* Desktop side-panel resizing; the 10px hit target remains easy to drag and keyboard accessible. */
+.a2e-right-panel { width: var(--a2e-panel-width, 318px); flex-basis: var(--a2e-panel-width, 318px); }
+.a2e-panel-resize {
+  position: absolute;
+  z-index: 3;
+  inset-block: 0;
+  left: -5px;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.a2e-panel-resize::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 4px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.a2e-panel-resize:hover::after,
+.a2e-panel-resize:focus-visible::after { background: var(--c-accent); }
+.a2e-panel-resize:focus-visible { outline: 2px solid var(--c-accent); outline-offset: -2px; }
+
+/* On narrow canvases, side panels are drawers rather than fixed-width flex columns.
+   This keeps the graph usable on phones and gives the dismissible panel a clear edge. */
+.a2e-panels-backdrop { display: none; }
+@media (max-width: 1099px) {
+  .a2e-panels-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    border: 0;
+    background: rgb(0 0 0 / 48%);
+    backdrop-filter: blur(1px);
+  }
+  .a2e-right-panel {
+    position: absolute;
+    flex-basis: auto;
+    inset-block: 0;
+    right: 0;
+    z-index: 40;
+    width: min(318px, calc(100vw - 2rem));
+    height: auto;
+    box-shadow: -18px 0 48px -24px rgb(0 0 0 / 58%);
+  }
+  .a2e-panel-resize { display: none; }
+}
+@media (max-width: 859px) {
+  .a2e-sidebar {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    z-index: 40;
+    width: min(286px, calc(100vw - 2rem));
+    height: auto;
+    box-shadow: 18px 0 48px -24px rgb(0 0 0 / 58%);
+  }
+
+  /* Small controls stay reachable with a thumb; keep the canvas tool strip scrollable
+     rather than shrinking its actions into ambiguous icon slivers. */
+  .a2e-icon-btn, .a2e-btn { min-width: 40px; min-height: 40px; }
+  .a2e-switch-control { min-width: 44px; min-height: 40px; }
+  .a2e-swatch { min-width: 40px; min-height: 40px; }
+  .a2e-field { min-height: 40px; font-size: 13px; }
+  .a2e-range { min-height: 40px; }
+  .a2e-segment-option, .a2e-panel-tab, .a2e-sidebar-jump, .a2e-section-head { min-height: 40px; }
+  .a2e-family-reorder { min-width: 40px; min-height: 40px; opacity: 1; }
+  .a2e-tour-step { min-width: 40px; min-height: 40px; }
+  .a2e-toast { max-width: calc(100vw - 2rem); }
+  .a2e-floating-bar { max-width: calc(100vw - 1rem); overflow-x: auto; overscroll-behavior-inline: contain; }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .a2e-app-shell { height: 100dvh; min-height: 100dvh; }
+  .a2e-topbar { height: 40px; }
+  .a2e-first-run-checklist { bottom: 3rem; max-height: calc(100dvh - 3.5rem); overflow-y: auto; }
+}
+
+/* Canvas controls on narrow touch screens: keep the primary run action visible,
+   move secondary toolbar actions into More, and respect the device safe area. */
+@media (max-width: 480px) {
+  .a2e-topbar {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+  .a2e-topbar-divider,
+  .a2e-topbar-library,
+  .a2e-topbar-estimate {
+    display: none !important;
+  }
+  .a2e-topbar-balance {
+    width: 36px;
+    justify-content: center;
+    padding-inline: 0;
+  }
+  .a2e-topbar-balance-label { display: none; }
+  .a2e-mobile-library-menu,
+  .a2e-mobile-estimate-menu { display: flex !important; }
+  .a2e-topbar .a2e-icon-btn,
+  .a2e-topbar .a2e-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .a2e-topbar .a2e-btn { padding-inline: 0.5rem; }
+}
+
+.a2e-canvas-tools-panel {
+  bottom: max(0.75rem, env(safe-area-inset-bottom)) !important;
+}
+
+@media (max-width: 480px) {
+  .a2e-canvas-tools-panel { max-width: calc(100vw - 0.75rem); }
+  .a2e-floating-bar { max-width: calc(100vw - 0.75rem); }
+}
+
+/* Shared small-screen safeguards for every route, not just the canvas. */
+html, body { max-width: 100%; }
+body { overflow-x: clip; }
+.a2e-public-shell,
+.a2e-auth-shell { min-height: 100vh; min-height: 100dvh; }
+.a2e-page-content,
+.a2e-doc,
+.a2e-help-page,
+.a2e-card,
+.a2e-modal-surface { min-width: 0; }
+.a2e-doc p,
+.a2e-doc li,
+.a2e-help-page p,
+.a2e-help-page li,
+.a2e-help-page a,
+.a2e-page-content code { overflow-wrap: anywhere; }
+.a2e-model-list { max-height: min(42dvh, 26rem); }
+.a2e-public-header { padding-top: env(safe-area-inset-top, 0px); }
+
+@media (min-width: 768px) {
+  .a2e-model-list { max-height: calc(100vh - 17rem); }
+}
+
+@media (max-width: 640px) {
+  .a2e-public-header-inner { width: min(100% - 1.25rem, 72rem); }
+  .a2e-page-content { width: min(100% - 1.5rem, 48rem); padding-block: 2rem; }
+  .a2e-help-page > section { padding: 1rem; }
+  .a2e-doc { gap: 1.15rem; }
+  .a2e-modal-scroll input:not([type="checkbox"]),
+  .a2e-modal-scroll select,
+  .a2e-modal-scroll textarea,
+  .a2e-auth-shell input:not([type="checkbox"]),
+  .a2e-public-shell input:not([type="checkbox"]),
+  .a2e-public-shell select,
+  .a2e-public-shell textarea { font-size: 16px; }
+}
+
+@media (max-width: 480px) {
+  .a2e-modal-scroll > :is(.p-5, .p-6) { padding: 0.75rem; }
+  .a2e-model-list { max-height: min(40dvh, 22rem); }
+}
+
+@media (max-height: 520px) and (max-width: 860px) {
+  .a2e-model-list { max-height: 34dvh; }
+}
+
+body.a2e-canvas .a2e-app-shell { padding-top: env(safe-area-inset-top, 0px); }
+.a2e-public-shell { padding-bottom: env(safe-area-inset-bottom, 0px); }

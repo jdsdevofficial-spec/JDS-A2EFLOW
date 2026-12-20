@@ -99,6 +99,19 @@ describe("collapsed nodes", () => {
     await err.unmount();
   });
 
+  it("hides a stale quote and billing basis when an assigned key profile was deleted", async () => {
+    const { ModelNode } = await import("../src/components/ModelNode");
+    const m = await mountNode(
+      ModelNode,
+      { id: "missing-profile-node", type: "model", position: { x: 0, y: 0 }, data: { modelId: "a2e-image", params: {}, manual: {}, collapsed: true, apiKeyProfileId: "deleted-profile" } },
+      { "missing-profile-node": { status: "idle", quote: 42, quoteUnit: "credits", quoteBasis: "A2E published price · image v3" } },
+    );
+    expect(m.text).toContain("Key profile missing");
+    expect(m.text).not.toContain("≈ 42 credits");
+    expect(m.text).not.toContain("A2E published price · image v3");
+    await m.unmount();
+  });
+
   it("hides the CharacterNode body when collapsed and shows it when expanded", async () => {
     const { CharacterNode } = await import("../src/components/CharacterNode");
     const collapsed = await mountNode(

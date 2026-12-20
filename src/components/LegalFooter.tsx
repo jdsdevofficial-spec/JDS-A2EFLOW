@@ -12,10 +12,10 @@ export function LegalFooter() {
         <Link href="/privacy" className="hover:text-ink">Privacy Policy</Link>
         <Link href="/refunds" className="hover:text-ink">Refund Policy</Link>
         <Link href="/support" className="hover:text-ink">Support</Link>
-        <span>Free canvas · API usage billed by Cheap.dev</span>
+        <span>Free canvas · API usage billed by your selected provider</span>
       </div>
       <p className="max-w-xl text-center leading-relaxed">
-        A2E Flow is powered by A2E and Cheap.dev. You bring your own Cheap.dev API token.
+        A2E Flow is powered by A2E and Cheap.dev. Bring your own compatible Cheap.dev or A2E.ai API token.
       </p>
     </footer>
   );

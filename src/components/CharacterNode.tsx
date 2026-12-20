@@ -113,7 +113,7 @@ export const CharacterNode = memo(function CharacterNode({ id, selected }: NodeP
         </div>
 
         <p className="rounded-lg border border-line bg-field/70 p-2 text-[10px] leading-relaxed text-mute">
-          To keep the description and scene prompt together, connect this profile to a Prompt node, type the scene there, then connect that Prompt node to the model. Also connect this profile to a compatible image/reference input. This forwards text and images; it is not a native trained Soul ID. Real runs are billed by Cheap.dev.
+          To keep the description and scene prompt together, connect this profile to a Prompt node, type the scene there, then connect that Prompt node to the model. Also connect this profile to a compatible image/reference input. This forwards text and images; it is not a native trained Soul ID. Real runs are billed by your selected API provider.
         </p>
       </div>
       )}

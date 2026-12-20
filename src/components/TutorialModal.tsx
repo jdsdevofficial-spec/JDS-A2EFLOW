@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, X } from "lucide-react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { useStore } from "../lib/store";
 import { markTutorialDone } from "../lib/onboarding";
 import { isDemoRoute } from "../lib/demoMode";
-import { Btn, cx } from "./ui";
+import { Btn, Modal, cx } from "./ui";
 
 /**
  * Guided first-visit tour — six fullscreen cards walking a canvas newcomer from an empty
@@ -60,7 +60,6 @@ const PromptArt: Art = () => (
     <rect x="62" y="76" width="150" height="7" rx="3.5" fill="#64748b" />
     <rect x="62" y="90" width="92" height="7" rx="3.5" fill="#475569" />
     <rect x="160" y="88" width="4" height="12" rx="2" fill="#fbbf24">
-      <animate attributeName="opacity" values="1;0;1" dur="1.1s" repeatCount="indefinite" />
     </rect>
     <path d="M262 40 l3 7 7 3 -7 3 -3 7 -3 -7 -7 -3 7 -3 z" fill="#fbbf24" />
   </svg>
@@ -114,7 +113,6 @@ const WireArt: Art = () => (
     <rect x="210" y="70" width="40" height="6" rx="3" fill="#64748b" />
     <circle cx="198" cy="70" r="7" fill="#0b1220" stroke="#f59e0b" strokeWidth="3" />
     <path d="M129 70 C 158 70, 168 70, 191 70" stroke="#fbbf24" strokeWidth="4" fill="none" strokeLinecap="round">
-      <animate attributeName="stroke-dasharray" values="0 100; 70 100" dur="1.4s" repeatCount="indefinite" />
     </path>
     <path d="M160 34 l3 7 7 3 -7 3 -3 7 -3 -7 -7 -3 7 -3 z" fill="#e2e8f0" opacity=".8" />
     <text x="160" y="122" textAnchor="middle" fontSize="11" fill="#94a3b8" fontFamily="ui-sans-serif, system-ui">drag ● → ◐</text>
@@ -211,7 +209,7 @@ const STEPS: Step[] = [
   {
     kicker: "Step 5 of 5 · Live prices",
     title: "Dollars, before you commit.",
-    body: "Every node carries a live USD estimate from Cheap.dev's price catalog before it runs, and the Log compares each estimate with the actual charge. No credits, no guessing — just the number.",
+    body: "Cheap.dev nodes show live USD estimates when its catalog has an exact match. Direct A2E.ai nodes show published credit rates only for exact supported variants; other requests remain unpriced. Named profiles can optionally show an approximate USD equivalent using a rate you enter.",
     Art: PriceArt,
   },
 ];
@@ -242,7 +240,6 @@ export function TutorialModal() {
       if (el && /input|textarea|select/i.test(el.tagName) || el?.isContentEditable) return;
       if (e.key === "ArrowRight") { e.preventDefault(); setI((v) => (v >= STEPS.length - 1 ? v : v + 1)); }
       else if (e.key === "ArrowLeft") { e.preventDefault(); setI((v) => (v <= 0 ? v : v - 1)); }
-      else if (e.key === "Escape") { e.preventDefault(); complete(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -257,23 +254,15 @@ export function TutorialModal() {
       ? " On the demo canvas every run is simulated — no API call, no charge."
       : "";
   return (
-    <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label="Welcome tour">
-      <div className="w-full max-w-[680px] overflow-hidden rounded-2xl border border-line bg-panel shadow-[0_24px_80px_-12px_rgba(0,0,0,.8)]">
-        <div className="relative h-40 w-full overflow-hidden sm:h-48">
+    <Modal title="Welcome tour" onClose={complete} width={680}>
+      <div className="overflow-hidden">
+        <div className="h-32 w-full overflow-hidden sm:h-48">
           <Art />
-          <button
-            type="button"
-            onClick={complete}
-            aria-label="Skip tutorial"
-            className="absolute right-2 top-2 rounded-md border border-white/15 bg-black/40 p-1.5 text-white/70 transition hover:text-white"
-          >
-            <X size={14} />
-          </button>
         </div>
-        <div className="px-6 pb-5 pt-4">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">{step.kicker}</div>
+        <div className="px-4 pb-5 pt-4 sm:px-6" aria-live="polite" aria-atomic="true">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">{step.kicker}</div>
           <h2 className="mt-1 text-lg font-semibold leading-snug text-ink">{step.title}</h2>
-                <p className="mt-1.5 min-h-[66px] text-[13px] leading-relaxed text-mute">{step.body}{demoNote}</p>
+          <p className="mt-1.5 min-h-[66px] text-[14px] leading-relaxed text-mute">{step.body}{demoNote}</p>
 
           <div className="mt-3 flex items-center gap-1.5" aria-label={`Step ${i + 1} of ${STEPS.length}`}>
             {STEPS.map((s, idx) => (
@@ -281,9 +270,10 @@ export function TutorialModal() {
                 key={s.kicker}
                 type="button"
                 aria-label={`Go to step ${idx + 1}`}
+                aria-current={idx === i ? "step" : undefined}
                 onClick={() => setI(idx)}
                 className={cx(
-                  "h-1.5 rounded-full transition-all",
+                  "a2e-tour-step h-1.5 rounded-full transition-all",
                   idx === i ? "w-6 bg-accent" : idx < i ? "w-3 bg-accent/45" : "w-3 bg-line hover:bg-mute/50",
                 )}
               />
@@ -305,6 +295,6 @@ export function TutorialModal() {
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

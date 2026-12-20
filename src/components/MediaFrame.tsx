@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Play } from "lucide-react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, Loader2, Play } from "lucide-react";
 import { cx } from "./ui";
 import { aspectMismatch, fitBox, fitInBox } from "../lib/fit";
 
@@ -10,7 +10,7 @@ import { aspectMismatch, fitBox, fitInBox } from "../lib/fit";
  * lightweight poster frame and only mount the real `<video>` element once visible and hovered or
  * clicked — keeping 20–60 video-node canvases smooth to pan and zoom.
  */
-export function MediaFrame({
+export const MediaFrame = memo(function MediaFrame({
   src,
   kind,
   max,
@@ -45,9 +45,12 @@ export function MediaFrame({
 }) {
   const [ratio, setRatio] = useState<number | undefined>(undefined);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
+  const [loadState, setLoadState] = useState<"idle" | "loading" | "ready" | "error">("loading");
+  const [retryKey, setRetryKey] = useState(0);
   const [inView, setInView] = useState(!deferVideo);
   const [activated, setActivated] = useState(!deferVideo);
   const hostRef = useRef<HTMLDivElement>(null);
+  const mountVideo = kind === "video" && (!deferVideo || (inView && activated));
 
   useEffect(() => {
     if (!deferVideo || kind !== "video") return;
@@ -63,6 +66,12 @@ export function MediaFrame({
     io.observe(el);
     return () => io.disconnect();
   }, [deferVideo, kind]);
+
+  useEffect(() => {
+    setLoadState(kind === "video" && !mountVideo ? "idle" : "loading");
+    setRatio(undefined);
+    setDims(null);
+  }, [src, kind, mountVideo, retryKey]);
 
   const budget = box ? fitInBox(ratio, box) : max ?? 260;
   const b = fitBox(ratio, budget);
@@ -81,8 +90,6 @@ export function MediaFrame({
     }
   };
 
-  const mountVideo = kind === "video" && (!deferVideo || (inView && activated));
-
   return (
     <div
       ref={hostRef}
@@ -95,19 +102,25 @@ export function MediaFrame({
       {kind === "image" ? (
         // eslint-disable-next-line @next/next/no-img-element -- dynamic canvas media: arbitrary remote/blob URLs with runtime sizing, not LCP candidates
         <img
+          key={`${src}:${retryKey}`}
           src={src}
           alt=""
           loading="lazy"
+          decoding="async"
+          fetchPriority="low"
           draggable={false}
           className={cx("nodrag block h-full w-full", fit === "cover" ? "object-cover" : "object-contain")}
-          onLoad={(e) => measure(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+          onLoad={(e) => { measure(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight); setLoadState("ready"); }}
+          onError={() => setLoadState("error")}
         />
       ) : mountVideo ? (
         <video
+          key={`${src}:${retryKey}`}
           src={src}
           preload="metadata"
           className={cx("nodrag block h-full w-full", fit === "cover" ? "object-cover" : "object-contain")}
-          onLoadedMetadata={(e) => measure(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
+          onLoadedMetadata={(e) => { measure(e.currentTarget.videoWidth, e.currentTarget.videoHeight); setLoadState("ready"); }}
+          onError={() => setLoadState("error")}
           {...videoProps}
           loop={false}
           onEnded={(e) => {
@@ -130,6 +143,8 @@ export function MediaFrame({
               src={videoProps.poster}
               alt=""
               loading="lazy"
+              decoding="async"
+              fetchPriority="low"
               draggable={false}
               className={cx("block h-full w-full opacity-90 transition group-hover/poster:opacity-100", fit === "cover" ? "object-cover" : "object-contain")}
               onLoad={(e) => measure(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
@@ -149,6 +164,27 @@ export function MediaFrame({
           </span>
         </button>
       )}
+      {loadState === "loading" && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 bg-black/35 text-[10px] text-white/80" aria-live="polite">
+          <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+          <span>Loading preview…</span>
+        </div>
+      )}
+      {loadState === "error" && (
+        <div role="group" aria-label={`${kind} preview unavailable`} onClick={(event) => event.stopPropagation()} className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/80 px-3 text-center text-white">
+          <AlertTriangle size={17} className="text-amber-300" aria-hidden="true" />
+          <span className="text-[11px] font-medium">Couldn&apos;t load this {kind} preview.</span>
+          <div className="flex items-center gap-2 text-[10px]">
+            <button type="button" onClick={() => setRetryKey((key) => key + 1)} className="rounded-md border border-white/25 px-2 py-1 hover:bg-white/10">Retry</button>
+            <a href={src} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-white/75">Open original</a>
+          </div>
+        </div>
+      )}
+      {loadState === "ready" && dims && (
+        <span aria-label={`Media dimensions ${dims.w} by ${dims.h}`} title={`${dims.w} × ${dims.h}`} className="pointer-events-none absolute right-1 top-1 z-10 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[9px] text-white/90 backdrop-blur">
+          {dims.w} × {dims.h}
+        </span>
+      )}
       {expectRatio != null && expectLabel && aspectMismatch(ratio, expectRatio) && dims && (
         <span
           className="pointer-events-none absolute left-1 top-1 z-10 rounded bg-amber-400/95 px-1 py-0.5 text-[9px] font-bold text-black shadow"
@@ -160,4 +196,23 @@ export function MediaFrame({
       {overlay}
     </div>
   );
-}
+}, (previous, next) =>
+  previous.src === next.src &&
+  previous.kind === next.kind &&
+  previous.max === next.max &&
+  previous.box?.w === next.box?.w &&
+  previous.box?.h === next.box?.h &&
+  previous.className === next.className &&
+  previous.fit === next.fit &&
+  previous.overlay === next.overlay &&
+  previous.onClick === next.onClick &&
+  previous.title === next.title &&
+  previous.deferVideo === next.deferVideo &&
+  previous.expectRatio === next.expectRatio &&
+  previous.expectLabel === next.expectLabel &&
+  previous.videoProps?.controls === next.videoProps?.controls &&
+  previous.videoProps?.muted === next.videoProps?.muted &&
+  previous.videoProps?.autoPlay === next.videoProps?.autoPlay &&
+  previous.videoProps?.playsInline === next.videoProps?.playsInline &&
+  previous.videoProps?.poster === next.videoProps?.poster,
+);

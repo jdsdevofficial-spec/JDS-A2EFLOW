@@ -59,7 +59,7 @@ function Shots({ value, max, onChange }: { value: { prompt: string; duration: st
           <span className="mt-1.5 w-4 text-[10px] font-semibold text-mute">{i + 1}</span>
           <CaretSafeTextarea className="a2e-field nodrag nowheel min-h-[44px] flex-1 resize-none" maxLength={512} placeholder="Shot prompt…" value={s.prompt} onValue={(v) => set(i, { prompt: v })} />
           <CaretSafeInput className="a2e-field nodrag !w-12 text-center" type="number" min={1} max={15} value={s.duration} onValue={(v) => set(i, { duration: v })} title="seconds" />
-          <button type="button" className="nodrag mt-1 text-mute hover:text-red-400" onClick={() => onChange(value.filter((_, j) => j !== i))}><Trash2 size={13} /></button>
+          <button type="button" aria-label={`Remove shot ${i + 1}`} className="nodrag mt-1 text-mute hover:text-red-400" onClick={() => onChange(value.filter((_, j) => j !== i))}><Trash2 size={13} /></button>
         </div>
       ))}
       {value.length < max && (
@@ -138,7 +138,7 @@ export function FieldInput({ field, params, onChange, mark }: { field: Field; pa
     case "toggle":
       control = (
         <div className="flex min-h-[26px] items-center gap-2">
-          <Switch on={!!v} onChange={set} color="var(--nc)" disabled={locked} />
+          <Switch on={!!v} onChange={set} color="var(--nc)" disabled={locked} label={field.label} />
           {hint && <span className="min-w-0 text-[10px] leading-tight text-mute">{hint}</span>}
         </div>
       );

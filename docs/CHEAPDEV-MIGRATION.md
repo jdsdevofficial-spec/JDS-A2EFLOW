@@ -1,25 +1,37 @@
-# Cheap.dev media API integration
+# API gateway setup
 
-A2E Flow uses Cheap.dev as its AI media API gateway. The browser talks directly to `https://cheap.dev`; API tokens are not sent to this app's Next.js/Supabase backend.
+A2E Flow uses **Cheap.dev by default** and also supports the compatible **A2E.ai API** for users who already have A2E API access. Choose the gateway in the API-token dialog. The canvas and model workflow stay the same; credentials are stored separately for each API origin and are never silently sent to another gateway.
 
-## Configure a token
+## Cheap.dev (default)
 
-1. Create an API token at [cheap.dev/account/token](https://cheap.dev/account/token).
+1. Create a token at [cheap.dev/account/token](https://cheap.dev/account/token).
 2. Add funds to the prepaid USD balance at [cheap.dev/pricing](https://cheap.dev/pricing).
-3. In A2E Flow, open **API token**, paste the token, keep the base URL at `https://cheap.dev`, and use **Test**.
+3. In A2E Flow, open **API token**, choose **Cheap.dev**, paste the token, and use **Test**.
 
-The app stores the token in that browser's local storage. Do not paste it into source files, deployment variables, or support messages. The request client enforces the host guard: `cheap.dev` over HTTPS and local development hosts are trusted by default; another origin is blocked until the user explicitly acknowledges it in the token dialog. That acknowledgement is stored per origin, and a key loaded for an unapproved saved origin is not activated or sent.
+The browser sends requests directly to Cheap.dev. Its `/dev/pricing` catalog supplies live USD estimates where the selected model, request, and billing unit match unambiguously. Real generations are billed by Cheap.dev, not by A2E Flow.
 
-## API routing
+## A2E.ai API
 
-The model registry keeps provider-compatible `/v1/...` paths. The API client adds Cheap.dev's `/api` gateway prefix for requests to `cheap.dev`, so a model path such as `/v1/userText2Image/start` becomes `/api/v1/userText2Image/start`. Upload URL creation, task submission, polling, history, prompt enhancement, quotes, and account probes all use that same routing layer. The copied cURL preview uses the same route resolver, shell-quotes its JSON body, and reads the token from `$CHEAPDEV_API_KEY` (set that environment variable before running the command).
+1. Make sure your A2E account has API access and an API token.
+2. In A2E Flow, open **API token**, choose **A2E.ai API**, paste your A2E API token, and use **Test**.
+3. The official base URL is `https://api.a2e.ai`; keep that value unless A2E has instructed you to use a different API endpoint.
 
-The public USD catalog is loaded from `https://cheap.dev/dev/pricing` without sending the user's token. The price modal shows catalog USD amounts and billing units. Per-node and run-scope estimates use a unique match from that live catalog, applying per-image/per-output counts or per-second/per-minute duration as declared. Video duration controls describe valid request options only: requests are sent with the selected duration, while Cheap.dev's catalog unit determines how the estimate is calculated. The retired local credit-rate tables and credit-based duration rounding are not used. Estimates are refreshed from the short-lived catalog cache; a request stays unpriced if the catalog cannot be matched unambiguously. Estimates never fall back to credits. For completed tasks, the compatible API's reported legacy `coins` charge is shown in the log as USD at 100 coins = $1 (for example, 15 coins = $0.15); this is actual response data, not a price estimate.
+The direct A2E API uses the compatible `/v1/...` routes without Cheap.dev's `/api` prefix. Access to individual models and operations depends on the A2E API account and the endpoints it supports. Usage is handled by A2E under A2E's account, pricing, and terms; Cheap.dev's price catalog and balance do not apply. A2E Flow estimates A2E requests in provider credits only for exact model/request matches from A2E’s published pricing page; unsupported or ambiguous combinations remain **unpriced**. Named API profiles can optionally store a user-entered USD-per-credit rate to show an approximate equivalent alongside credits. This is not an official A2E conversion or charge; leave it unset to show credits only. Check A2E's current terms and account billing before generating.
 
-## Upgrading existing browser installs
+## Credential and host safety
 
-When the app finds an existing token saved against the old default host `api.a2e.ai` (or an older token with no saved host), it removes that browser-stored key and switches the base URL to Cheap.dev. This is deliberate: an A2E-issued key must not be forwarded to Cheap.dev. Users need to add a Cheap.dev token before running generation.
+Tokens are kept as named device-saved or session-only profiles in browser storage and scoped to their API origins. Switching between Cheap.dev and A2E.ai loads the profile assigned to that node; one gateway's key is not reused for another. Workflow exports contain profile IDs, not keys; tokens are not included in logs or regular workflow sync. If you explicitly save an encrypted account backup, the browser sends only the encrypted profile payload to Supabase. See [API key profiles](./API-KEY-PROFILES.md) for local JSON export/import and cloud-backup details.
 
-## Other services remain separate
+Only the official HTTPS hosts `cheap.dev` and `api.a2e.ai` are trusted by default (plus local development hosts). A custom API origin requires explicit acknowledgement before a request can send your token to it. Do not enter an endpoint unless you trust its operator.
 
-Cheap.dev is the media API provider, not this app's web host or account database. The Next.js app deployment and optional Supabase authentication/workflow storage remain separate from the media API integration. The old tracked one-file HTML builds were removed because they still targeted `api.a2e.ai`; the legacy packaging scripts now refuse to ship such a stale artifact. See [DEPLOY.md](./DEPLOY.md) for app hosting and database setup.
+## API path and pricing behavior
+
+The model registry uses provider-compatible `/v1/...` paths. For requests to `https://cheap.dev`, the client adds the `/api` gateway prefix; for `https://api.a2e.ai`, it sends `/v1/...` directly. The same routing layer is used for task submission, polling, history, uploads, and account probes where supported by the selected API.
+
+The public USD price catalog is specifically Cheap.dev's catalog and is never used to price direct A2E.ai requests. The A2E pricing page is used for a separately maintained credit-rate map; unsupported, unknown, or ambiguous combinations remain unpriced instead of falling back to another gateway's rate. Any completed-run charge shown by A2E Flow comes from the API task response, not from a pre-run estimate.
+
+## Existing installations
+
+Older installations may have saved an A2E API key as the default token, either with `https://api.a2e.ai` or with no saved base URL. A2E Flow now preserves and scopes that credential to the A2E API instead of deleting it or sending it to Cheap.dev. If you had already upgraded through an earlier version that removed the token, add it again in the A2E.ai API option.
+
+The Next.js app deployment and optional Supabase sign-in/workflow sync remain separate from media API authentication and billing. See [Deployment](./DEPLOY.md) for hosting and database setup.

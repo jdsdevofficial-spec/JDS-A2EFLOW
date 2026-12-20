@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ExternalLink, History, Info, ListOrdered, Loader2, Save, Search, Sparkles, Trash2, X, XCircle } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ExternalLink, FileDown, FolderOpen, History, Info, ListOrdered, Loader2, Save, Search, Sparkles, Trash2, X, XCircle } from "lucide-react";
 import { KIND_COLORS, library, retryCloudSync, saveStatus, subworkflowLibrary, subscribeSaveStatus, useStore } from "../lib/store";
 import { resetSize, resetWorkflow } from "../lib/reset";
-import { acknowledgeApiHost, DEFAULT_BASE, keyStorageMode, readStoredKey, testKey, isTrustedHost, parseHost } from "../lib/api";
+import { acknowledgeApiHost, A2E_BASE, apiGatewayLabel, auth, DEFAULT_BASE, isCheapDevBaseUrl, keyStorageMode, readStoredKey, testKey, isTrustedHost, parseHost } from "../lib/api";
 import { TEMPLATES } from "../lib/templates";
 import { ALL_ITEMS } from "./Sidebar";
 import { MODELS } from "../lib/registry";
 import { useAddNode } from "./Canvas";
-import { Btn, IconBtn, Modal, cx, Kbd } from "./ui";
+import { Btn, EmptyState, IconBtn, Modal, cx, Kbd } from "./ui";
 import { createDryRunPlan } from "../lib/dryRun";
 import { viability } from "../lib/dormant";
 import { diffRunSnapshots, snapshotDeltaCount } from "../lib/runSnapshots";
@@ -16,6 +16,11 @@ import { getDef } from "../lib/registry";
 import { exactModelName } from "../lib/modelName";
 import { formatUsd } from "../lib/usdPricing";
 import { ResultView } from "./MediaView";
+import { deleteKeyProfile, exportKeyProfilesJson, importKeyProfilesJson, replaceKeyProfiles, saveKeyProfile, type ApiKeyProfile } from "../lib/keyProfiles";
+import { useKeyProfiles } from "./useKeyProfiles";
+import { decryptKeyVault, encryptKeyVault } from "../lib/keyVaultCrypto";
+import { pullCredentialVault, pushCredentialVault, syncEnabled } from "../lib/sync";
+import { motionDuration } from "../lib/motion";
 
 /* ───────── API key ───────── */
 export function ApiKeyModal() {
@@ -27,10 +32,22 @@ export function ApiKeyModal() {
   const [ackForeign, setAckForeign] = useState(false);
   // Temporary storage = session-only: the key survives a refresh in this tab
   // but never touches localStorage and is gone when the browser session ends.
-  const [persist, setPersist] = useState(() => keyStorageMode() !== "session");
+  const [persist, setPersist] = useState(() => keyStorageMode(base) !== "session");
   const [state, setState] = useState<{ kind: "idle" | "busy" | "ok" | "err"; msg?: string }>({ kind: "idle" });
-  // The key goes to whatever host is in the box. A foreign host requires an
-  // explicit "I understand"; an invalid URL cannot be saved at all.
+  const profiles = useKeyProfiles();
+  const [profileId, setProfileId] = useState("");
+  const [profileName, setProfileName] = useState("");
+  const [profileUrl, setProfileUrl] = useState(DEFAULT_BASE);
+  const [profileKey, setProfileKey] = useState("");
+  const [profileUsdPerCredit, setProfileUsdPerCredit] = useState("");
+  const [profileSessionOnly, setProfileSessionOnly] = useState(false);
+  const [profileAck, setProfileAck] = useState(false);
+  const profileImportRef = useRef<HTMLInputElement>(null);
+  const [profileFileMessage, setProfileFileMessage] = useState("");
+  const [vaultPassphrase, setVaultPassphrase] = useState("");
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultMessage, setVaultMessage] = useState("");
+  // The selected API host is read-only except for the host dropdown.
   const validUrl = parseHost(url) !== null;
   const needsAck = validUrl && !isTrustedHost(url);
   const blocked = !validUrl || (needsAck && !ackForeign);
@@ -40,12 +57,14 @@ export function ApiKeyModal() {
       setState({ kind: "err", msg: "Could not save this host approval in browser storage." });
       return false;
     }
-    S().setApi(key, url, persist);
+    if (!S().setApi(key, url, persist)) {
+      setState({ kind: "err", msg: "Stop or finish active tasks before changing API credentials or gateway." });
+      return false;
+    }
     return key.trim().length > 0;
   };
   const test = async () => {
-    if (blocked) return;
-    save();
+    if (blocked || !save()) return;
     setState({ kind: "busy" });
     try {
       await testKey();
@@ -54,69 +73,77 @@ export function ApiKeyModal() {
       setState({ kind: "err", msg: e.message });
     }
   };
+  const gatewayLabel = apiGatewayLabel(url);
+  const selectBase = (nextUrl: string) => {
+    if (nextUrl === "custom") {
+      const existingCustom = apiGatewayLabel(url) === "Custom API" ? url : "";
+      setUrl(existingCustom);
+      setKey(existingCustom ? readStoredKey(existingCustom) : "");
+      setPersist(existingCustom ? keyStorageMode(existingCustom) !== "session" : true);
+    } else {
+      setUrl(nextUrl);
+      setKey(readStoredKey(nextUrl));
+      setPersist(keyStorageMode(nextUrl) !== "session");
+    }
+    setAckForeign(false);
+    setState({ kind: "idle" });
+  };
+  const changeCustomUrl = (nextUrl: string) => {
+    const previousOrigin = parseHost(url) ? new URL(url).origin : null;
+    const nextOrigin = parseHost(nextUrl) ? new URL(nextUrl).origin : null;
+    setUrl(nextUrl);
+    if (nextOrigin && nextOrigin !== previousOrigin) {
+      setKey(readStoredKey(nextUrl));
+      setPersist(keyStorageMode(nextUrl) !== "session");
+    }
+    setAckForeign(false);
+    setState({ kind: "idle" });
+  };
+  const exportProfiles = () => {
+    if (!profiles.some((profile) => profile.storage === "device")) return;
+    if (!window.confirm("This JSON backup contains API keys in plaintext. Anyone who gets the file can use those keys. Export it only to a private location.")) return;
+    const blob = new Blob([exportKeyProfilesJson()], { type: "application/json" });
+    const anchor = document.createElement("a");
+    anchor.href = URL.createObjectURL(blob);
+    anchor.download = "a2e-flow-api-key-profiles.json";
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
+    setProfileFileMessage("Device-saved profiles exported. Keep the plaintext JSON file private.");
+  };
+  const importProfiles = async (file?: File) => {
+    if (!file) return;
+    try {
+      const count = importKeyProfilesJson(await file.text());
+      setProfileFileMessage(`Imported ${count} device-saved profile${count === 1 ? "" : "s"}. Matching IDs were updated; custom API hosts still require separate trust approval.`);
+    } catch (error: any) {
+      setProfileFileMessage(error.message ?? "Could not import that API key backup.");
+    } finally {
+      if (profileImportRef.current) profileImportRef.current.value = "";
+    }
+  };
   return (
-    <Modal title="Cheap.dev API token" onClose={() => S().set({ modal: null })} width={480}>
-      <div className="space-y-4 p-5">
-        <p className="text-xs leading-relaxed text-mute">
-          Paste your Cheap.dev API token (starts with <code className="rounded bg-field px-1 py-0.5 font-mono text-ink">sk_</code>). Create one at <a href="https://cheap.dev/account/token" target="_blank" rel="noreferrer" className="text-ink underline">cheap.dev/account/token</a>, where you can also <b className="text-ink">rotate or revoke</b> it any time — a revoked token simply stops working here. The app keeps it only in this browser (below) and sends it only to the API host below; it never appears in logs, exports, or synced data.
+    <Modal title={`${gatewayLabel} API token`} onClose={() => S().set({ modal: null })} width={420}>
+      <div className="space-y-3 p-4">
+        <label className="block text-[10px] font-semibold uppercase tracking-wider text-mute">API host
+          <select aria-label="API host" value={gatewayLabel === "Custom API" ? "custom" : url} onChange={(event) => selectBase(event.target.value)} className="a2e-field mt-1 !h-9 text-xs">
+            <option value={DEFAULT_BASE}>Cheap.dev · default</option>
+            <option value={A2E_BASE}>A2E.ai API</option>
+            <option value="custom">Custom API host…</option>
+          </select>
+        </label>
+        {gatewayLabel === "Custom API" && <div><label className="block text-[10px] font-medium text-mute">API base URL<input aria-label="Custom API base URL" type="url" inputMode="url" autoComplete="url" placeholder="https://api.example.com" value={url} onChange={(event) => changeCustomUrl(event.target.value)} className="a2e-field mt-1 font-mono text-xs" /></label><p className="mt-1 text-[9px] leading-relaxed text-mute">The host must support the same API endpoints and request format as Cheap.dev/A2E.</p></div>}
+        {gatewayLabel === "Custom API" && !validUrl && <p className="text-[10px] text-red-300">Enter a valid absolute API URL.</p>}
+        {needsAck && <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-2 text-[10px] leading-relaxed text-amber-200"><p>This token will be sent to <span className="font-mono">{parseHost(url)}</span>. Only continue if you trust this host.</p><label className="mt-1.5 flex items-start gap-2 text-mute"><input type="checkbox" checked={ackForeign} onChange={(event) => setAckForeign(event.target.checked)} /><span>I understand and trust this API host.</span></label></div>}
+        <p className="text-[11px] leading-relaxed text-mute">
+          {gatewayLabel === "Cheap.dev" ? <>Use your <a href="https://cheap.dev/account/token" target="_blank" rel="noreferrer" className="text-ink underline">Cheap.dev token</a>. Usage is billed by Cheap.dev.</> : gatewayLabel === "A2E.ai" ? <>Use your A2E.ai token. API access requires an eligible Pro or Ultra plan.</> : <>Use a token issued for your custom API host. Check the host under advanced settings.</>} Your token stays in this browser and is sent directly to the selected API.
         </p>
         <div>
           <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-mute">API token</div>
           <div className="relative">
-            <input autoFocus type={show ? "text" : "password"} className="a2e-field !h-10 !pr-10 font-mono" placeholder="sk_…" value={key} onChange={(e) => { setKey(e.target.value); setState({ kind: "idle" }); }} onKeyDown={(e) => e.key === "Enter" && void test()} spellCheck={false} />
-            <button className="absolute right-2 top-1/2 -translate-y-1/2 text-mute hover:text-ink" onClick={() => setShow(!show)}>{show ? <EyeOff size={15} /> : <Eye size={15} />}</button>
+            <input autoFocus aria-label="API token" autoComplete="off" type={show ? "text" : "password"} className="a2e-field !h-10 !pr-10 font-mono" placeholder="Paste your API token" value={key} onChange={(e) => { setKey(e.target.value); setState({ kind: "idle" }); }} onKeyDown={(e) => e.key === "Enter" && void test()} spellCheck={false} />
+            <button type="button" aria-label={show ? "Hide API token" : "Show API token"} aria-pressed={show} className="a2e-icon-btn absolute right-2 top-1/2 -translate-y-1/2 text-mute hover:text-ink" onClick={() => setShow(!show)}>{show ? <EyeOff size={15} /> : <Eye size={15} />}</button>
           </div>
-          <label className="mt-2 flex items-start gap-2 text-[10px] leading-snug text-mute">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={persist}
-              onChange={(e) => setPersist(e.target.checked)}
-            />
-            <span>
-              <b className="text-ink">Remember on this device.</b> Uncheck for temporary storage: the token
-              then lives in this tab&apos;s session only — it survives a refresh, never touches localStorage,
-              and is gone when the browser closes.
-            </span>
-          </label>
-        </div>
-        <div>
-          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-mute">API base URL</div>
-          <input className="a2e-field font-mono" value={url} onChange={(e) => { setUrl(e.target.value); setAckForeign(false); }} spellCheck={false} />
-          <button className="mt-1 text-[10px] text-mute underline hover:text-ink" onClick={() => { setUrl(DEFAULT_BASE); setAckForeign(false); }}>Reset to {DEFAULT_BASE}</button>
-          {(() => {
-            // The key is sent to whatever host is in this box — say so loudly
-            // when it is not Cheap.dev's official API, and require an explicit ack.
-            const host = parseHost(url);
-            if (!host) {
-              return (
-                <p className="mt-1.5 text-[10px] leading-snug text-red-400">
-                  Enter a valid absolute URL (for example {DEFAULT_BASE}).
-                </p>
-              );
-            }
-            if (!needsAck) return null;
-            return (
-              <>
-                <p className="mt-1.5 text-[10px] leading-snug text-amber-400">
-                  ⚠ This is not Cheap.dev&apos;s official API host (cheap.dev). Your API token
-                  will be sent there — only continue if you trust it.
-                </p>
-                <label className="mt-1.5 flex items-start gap-2 text-[10px] leading-snug text-mute">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={ackForeign}
-                    onChange={(e) => setAckForeign(e.target.checked)}
-                  />
-                  <span>
-                    I understand my API key will be sent to{" "}
-                    <span className="font-mono text-ink">{host}</span> and I trust this host.
-                  </span>
-                </label>
-              </>
-            );
-          })()}
+          <label className="mt-2 flex items-center gap-2 text-[10px] text-mute"><input type="checkbox" className="accent-accent" checked={persist} onChange={(e) => setPersist(e.target.checked)} /><span>Remember on this device</span></label>
         </div>
         {state.kind !== "idle" && (
           <div className={cx("flex items-start gap-2 rounded-lg border p-2.5 text-xs", state.kind === "ok" && "border-emerald-500/30 bg-emerald-500/10 text-emerald-300", state.kind === "err" && "border-red-500/30 bg-red-500/10 text-red-300", state.kind === "busy" && "border-line text-mute")}>
@@ -125,20 +152,114 @@ export function ApiKeyModal() {
           </div>
         )}
         <div className="flex items-center gap-2">
-          <a href="https://cheap.dev/model" target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-mute hover:text-ink">API docs <ExternalLink size={11} /></a>
+          {gatewayLabel !== "Custom API" && <a href={gatewayLabel === "Cheap.dev" ? "https://cheap.dev/model" : "https://a2e.ai/"} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-mute hover:text-ink">{gatewayLabel} {gatewayLabel === "A2E.ai" ? "site" : "API docs"} <ExternalLink size={11} /></a>}
           <span className="flex-1" />
-          {keyStorageMode() && (
+          {keyStorageMode(url) && (
             <Btn
               variant="danger"
-              title="Forget the stored token on this browser — it is removed from both local stores and the app stops authenticating until you save a new one"
-              onClick={() => { S().setApi("", url); setKey(""); setPersist(true); setState({ kind: "idle" }); S().toast("API token forgotten on this browser", "ok"); }}
+              title={`Forget the stored ${gatewayLabel} token on this browser — it is removed from persistent and session storage for this API host`}
+              onClick={() => { if (S().setApi("", url)) { setKey(""); setPersist(true); setState({ kind: "idle" }); S().toast(`${gatewayLabel} API token forgotten on this browser`, "ok"); } else setState({ kind: "err", msg: "Stop or finish active tasks before forgetting the active API token." }); }}
             >
               Forget key
             </Btn>
           )}
           <Btn variant="subtle" onClick={() => void test()} disabled={!key.trim() || blocked}>Test</Btn>
-          <Btn variant="primary" onClick={() => { if (save()) { S().set({ modal: null }); S().toast("Cheap.dev token saved", "ok"); } }} disabled={!key.trim() || blocked}><Check size={13} /> Save</Btn>
+          <Btn variant="primary" onClick={() => { if (save()) { S().set({ modal: null }); S().toast(`${gatewayLabel} token saved`, "ok"); } }} disabled={!key.trim() || blocked}><Check size={13} /> Save</Btn>
         </div>
+        <details className="rounded-lg border border-line bg-field px-3 py-2">
+          <summary className="cursor-pointer text-[10px] font-semibold text-mute">Named API key profiles</summary>
+          <div className="mt-3">
+        <section className="space-y-2 border-t border-line pt-4">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-mute">Named API key profiles</div>
+            <p className="mt-1 text-[10px] leading-relaxed text-mute">Keep multiple keys and assign one to each model node in its Inspector. Plaintext keys stay in this browser and are never included in workflow exports or regular cloud saves. You can back up device-saved profiles as a local JSON file, or opt into an encrypted account backup below.</p>
+          </div>
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[10px] leading-relaxed text-amber-100">
+            JSON exports contain API keys in plaintext. Store the file securely and delete it when no longer needed. Session-only profiles are not exported; imported profiles are saved on this device.
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <input ref={profileImportRef} className="hidden" type="file" accept=".json,application/json" aria-label="Import API key profiles JSON" onChange={(event) => void importProfiles(event.target.files?.[0])} />
+            <Btn variant="subtle" size="sm" onClick={exportProfiles} disabled={!profiles.some((profile) => profile.storage === "device")}><FileDown size={12} /> Export local JSON</Btn>
+            <Btn variant="subtle" size="sm" onClick={() => profileImportRef.current?.click()}><FolderOpen size={12} /> Import JSON</Btn>
+          </div>
+          {profileFileMessage && <p role="status" className="text-[10px] leading-relaxed text-mute">{profileFileMessage}</p>}
+          {profiles.length > 0 && (
+            <div className="space-y-1">
+              {profiles.map((profile) => (
+                <div key={profile.id} className="flex items-center gap-2 rounded-lg border border-line bg-field px-2.5 py-2">
+                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => { setProfileId(profile.id); setProfileName(profile.name); setProfileUrl(profile.baseUrl); setProfileKey(profile.apiKey); setProfileUsdPerCredit(profile.usdPerCredit == null ? "" : String(profile.usdPerCredit)); setProfileSessionOnly(profile.storage === "session"); setProfileAck(false); }}>
+                    <span className="block truncate text-[11px] font-semibold text-ink">{profile.name}</span>
+                    <span className="block truncate text-[9px] text-mute">{apiGatewayLabel(profile.baseUrl)} · {profile.storage === "session" ? "this session" : "saved on device"}{profile.usdPerCredit ? ` · $${profile.usdPerCredit}/credit` : ""}</span>
+                  </button>
+                  <button type="button" aria-label={`Delete ${profile.name}`} title="Delete profile" className="rounded p-1 text-mute hover:text-red-300" onClick={() => { deleteKeyProfile(profile.id); if (profileId === profile.id) { setProfileId(""); setProfileName(""); setProfileKey(""); setProfileUsdPerCredit(""); } }}><Trash2 size={13} /></button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <input className="a2e-field" aria-label="Profile name" placeholder="Profile name (e.g. Production)" value={profileName} onChange={(e) => setProfileName(e.target.value)} />
+            <input className="a2e-field font-mono" type="url" aria-label="Profile API base URL" placeholder="https://api.example.com" value={profileUrl} onChange={(e) => { setProfileUrl(e.target.value); setProfileId(""); setProfileAck(false); }} />
+          </div>
+          <div className="flex gap-2 text-[9px] text-mute"><button type="button" className="underline hover:text-ink" onClick={() => { setProfileUrl(DEFAULT_BASE); setProfileAck(false); }}>Use Cheap.dev</button><button type="button" className="underline hover:text-ink" onClick={() => { setProfileUrl(A2E_BASE); setProfileAck(false); }}>Use A2E.ai</button></div>
+          <input className="a2e-field font-mono" type="password" aria-label="API key for this profile" placeholder="API key for this profile" value={profileKey} onChange={(e) => setProfileKey(e.target.value)} spellCheck={false} />
+          <label className="block space-y-1 text-[10px] text-mute">
+            <span>Optional USD value per provider credit</span>
+            <input className="a2e-field font-mono" type="number" min="0" step="any" inputMode="decimal" placeholder="e.g. 0.01 USD per credit" value={profileUsdPerCredit} onChange={(e) => setProfileUsdPerCredit(e.target.value)} aria-label="USD per credit for this profile" />
+            <span className="block leading-snug">Use your plan or credit-pack cost ÷ credits purchased. This is your own approximate conversion, not an A2E quote; leave blank to show credits only.</span>
+          </label>
+          <label className="flex items-start gap-2 text-[10px] leading-snug text-mute"><input type="checkbox" className="mt-0.5" checked={!profileSessionOnly} onChange={(e) => setProfileSessionOnly(!e.target.checked)} /><span>Remember this profile on this device. Uncheck to keep it only until the browser session closes.</span></label>
+          {!isTrustedHost(profileUrl) && <label className="flex items-start gap-2 text-[10px] leading-snug text-amber-300"><input type="checkbox" className="mt-0.5" checked={profileAck} onChange={(e) => setProfileAck(e.target.checked)} /><span>I trust this custom host with the profile&apos;s API key.</span></label>}
+          <div className="flex justify-end gap-2">
+            {profileId && <Btn variant="subtle" onClick={() => { setProfileId(""); setProfileName(""); setProfileKey(""); setProfileUsdPerCredit(""); setProfileUrl(DEFAULT_BASE); }}>New profile</Btn>}
+            <Btn variant="primary" disabled={!profileName.trim() || !profileKey.trim() || !parseHost(profileUrl) || (profileUsdPerCredit.trim() !== "" && (!Number.isFinite(Number(profileUsdPerCredit)) || Number(profileUsdPerCredit) <= 0)) || (!isTrustedHost(profileUrl) && !profileAck)} onClick={() => {
+              if (!isTrustedHost(profileUrl) && !acknowledgeApiHost(profileUrl)) return;
+              try {
+                saveKeyProfile({ id: profileId || undefined, name: profileName, baseUrl: profileUrl, apiKey: profileKey, usdPerCredit: profileUsdPerCredit.trim() ? Number(profileUsdPerCredit) : undefined, storage: profileSessionOnly ? "session" : "device" });
+                setState({ kind: "ok", msg: "API key profile saved. Assign it to a model node in the Inspector." });
+                setProfileId(""); setProfileName(""); setProfileKey(""); setProfileUsdPerCredit("");
+              } catch (e: any) { setState({ kind: "err", msg: e.message }); }
+            }}><Check size={13} /> Save profile</Btn>
+          </div>
+        </section>
+          </div>
+        </details>
+        <details className="rounded-lg border border-line bg-field px-3 py-2">
+          <summary className="cursor-pointer text-[10px] font-semibold text-mute">Encrypted account backup</summary>
+          <div className="mt-3 space-y-4">
+        <section className="space-y-2 border-t border-line pt-4">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-mute">Optional encrypted account backup</div>
+            <p className="mt-1 text-[10px] leading-relaxed text-mute">Back up device-saved profiles to your signed-in account. Keys are encrypted in this browser with your own passphrase before upload; the database stores ciphertext only. Temporary session profiles are excluded. If you lose the passphrase, the backup cannot be recovered.</p>
+          </div>
+          <input className="a2e-field" type="password" autoComplete="new-password" placeholder="Vault passphrase (12+ characters)" value={vaultPassphrase} onChange={(e) => setVaultPassphrase(e.target.value)} />
+          <div className="flex gap-2">
+            <Btn variant="subtle" className="flex-1" disabled={vaultBusy || vaultPassphrase.length < 12 || !syncEnabled()} onClick={async () => {
+              setVaultBusy(true); setVaultMessage("");
+              try {
+                const encrypted = await encryptKeyVault(profiles.filter((profile) => profile.storage === "device"), vaultPassphrase);
+                const ok = await pushCredentialVault(encrypted);
+                setVaultMessage(ok ? "Encrypted key vault saved to your account database." : "Could not save the vault. Sign in and ensure the credential_vault table is installed from supabase/schema.sql.");
+              } catch (error: any) { setVaultMessage(error.message ?? "Could not encrypt the key vault."); }
+              finally { setVaultBusy(false); }
+            }}>{vaultBusy ? "Working…" : "Save encrypted backup"}</Btn>
+            <Btn variant="subtle" className="flex-1" disabled={vaultBusy || vaultPassphrase.length < 12 || !syncEnabled()} onClick={async () => {
+              setVaultBusy(true); setVaultMessage("");
+              try {
+                const encrypted = await pullCredentialVault();
+                if (!encrypted) throw new Error("No encrypted backup was found. Sign in and check the credential_vault table setup.");
+                const restored = await decryptKeyVault(encrypted, vaultPassphrase);
+                const merged = new Map<string, Omit<ApiKeyProfile, "storage">>(profiles.filter((profile) => profile.storage === "device").map(({ id, name, baseUrl, apiKey, usdPerCredit }) => [id, { id, name, baseUrl, apiKey, usdPerCredit }]));
+                restored.forEach((profile) => merged.set(profile.id, profile));
+                replaceKeyProfiles([...merged.values()], "device");
+                setVaultMessage(`Unlocked ${restored.length} profile${restored.length === 1 ? "" : "s"} from the encrypted account backup.`);
+              } catch (error: any) { setVaultMessage(error.message ?? "Could not restore the key vault."); }
+              finally { setVaultBusy(false); }
+            }}>{vaultBusy ? "Working…" : "Unlock & restore"}</Btn>
+          </div>
+          {vaultMessage && <p role="status" className="text-[10px] leading-relaxed text-mute">{vaultMessage}</p>}
+        </section>
+          </div>
+        </details>
       </div>
     </Modal>
   );
@@ -161,7 +282,7 @@ export function TemplatesModal() {
       if (n.type !== "model") continue;
       modelCount++;
       const def = getDef(n.data.modelId);
-      const est = def ? estimateModelUsd(def, n.data.params ?? {}) : null;
+      const est = def && isCheapDevBaseUrl(auth.baseUrl) ? estimateModelUsd(def, n.data.params ?? {}) : null;
       if (est) { estUsd += est.totalUsd; pricedCount++; }
     }
     return { t, category: t.category ?? "Multi-model", estUsd: pricedCount > 0 ? estUsd : null, complete: modelCount > 0 && pricedCount === modelCount, modelCount };
@@ -200,14 +321,28 @@ export function TemplatesModal() {
           </div>
         </div>
         <div className="grid max-h-[60vh] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
-          {filtered.map(({ t, category: cat, estUsd, complete, modelCount }) => (
+          {!filtered.length ? (
+            <div className="rounded-xl border border-dashed border-line px-4 py-8 text-center sm:col-span-2">
+              <p className="text-sm font-medium text-ink">No templates match those filters.</p>
+              <p className="mt-1 text-xs text-mute">Try another search, or show the full template catalog again.</p>
+              <Btn
+                type="button"
+                size="sm"
+                variant="subtle"
+                className="mt-3"
+                onClick={() => { setQuery(""); setCategory("All"); }}
+              >
+                Clear search &amp; filters
+              </Btn>
+            </div>
+          ) : filtered.map(({ t, category: cat, estUsd, complete, modelCount }) => (
             <button
               key={t.id}
               onClick={() => {
                 if (S().nodes.length && !confirm("Replace the current canvas with this template?")) return;
-                S().load(t.build());
+                if (!S().load(t.build())) return;
                 S().set({ modal: null });
-                setTimeout(() => rf.fitView({ padding: 0.15, duration: 500 }), 80);
+                setTimeout(() => rf.fitView({ padding: 0.15, duration: motionDuration(500) }), 80);
               }}
               className="group rounded-xl border border-line bg-panel2 p-4 text-left transition hover:border-accent"
             >
@@ -295,15 +430,15 @@ export function LibraryModal() {
           )}
         </p>
         <div className="space-y-1.5">
-          {Object.values(list).length === 0 && <div className="py-6 text-center text-xs text-mute">No saved workflows yet.</div>}
+          {Object.values(list).length === 0 && <EmptyState title="No saved workflows yet" description="Save a workflow from the canvas to keep a copy in this library." className="border-0 bg-transparent py-8" />}
           {Object.values(list).map((wf) => (
             <div key={wf.name} className="flex items-center gap-2 rounded-lg border border-line bg-panel2 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-semibold">{wf.name}</div>
                 <div className="text-[10px] text-mute">{wf.nodes.length} nodes · {wf.edges.length} connections</div>
               </div>
-              <Btn variant="subtle" size="sm" onClick={() => { S().load(wf); S().set({ modal: null }); setTimeout(() => rf.fitView({ padding: 0.15, duration: 500 }), 80); }}>Open</Btn>
-              <IconBtn onClick={() => { library.remove(wf.name); setList(library.list()); }}><Trash2 size={13} /></IconBtn>
+              <Btn variant="subtle" size="sm" onClick={() => { if (!S().load(wf)) return; S().set({ modal: null }); setTimeout(() => rf.fitView({ padding: 0.15, duration: motionDuration(500) }), 80); }}>Open</Btn>
+              <IconBtn onClick={() => { library.remove(wf.name); setList(library.list()); }} aria-label={`Delete workflow ${wf.name}`}><Trash2 size={13} /></IconBtn>
             </div>
           ))}
         </div>
@@ -392,6 +527,7 @@ export function WorkflowPlanModal() {
                   </span>
                   <button className="shrink-0 text-[10px] text-mute underline hover:text-ink" onClick={() => {
                     useStore.setState((state) => ({ nodes: state.nodes.map((node) => ({ ...node, selected: node.id === step.id })) }));
+                    if (window.innerWidth < 860) S().set({ sidebar: false });
                     S().setPanel({ open: true, tab: "inspect" });
                     S().set({ modal: null });
                   }}>Inspect</button>
@@ -425,7 +561,7 @@ export function WorkflowRunsModal() {
       <div className="space-y-3 p-4">
         <p className="text-xs leading-relaxed text-mute">Each execution records the graph definition used and its per-node outcomes. Consecutive snapshots are diffed by node configuration and connections. The latest 20 are kept with the workflow.</p>
         {!ordered.length ? (
-          <div className="rounded-lg border border-dashed border-line py-8 text-center text-xs text-mute">No runs recorded yet. Start a model run to create the first snapshot.</div>
+          <EmptyState title="No runs recorded yet" description="Start a model run to create the first snapshot." className="rounded-lg py-8" />
         ) : (
           <div className="max-h-[58vh] space-y-2 overflow-y-auto pr-1">
             {ordered.map((run, index) => {
@@ -445,7 +581,8 @@ export function WorkflowRunsModal() {
                   </div>
                   <div className="mt-1 text-[10px] text-mute">{run.nodeIds.map((id) => {
                     const outcome = run.outcomes?.[id];
-                    return `${label(id, run)}: ${outcome?.status ?? "pending"}${outcome?.error ? ` (${outcome.error})` : ""}`;
+                    const partial = outcome?.failedOutputs?.length ? ` (${outcome.failedOutputs.length} of ${outcome.totalOutputs ?? "?"} task outputs failed)` : "";
+                    return `${label(id, run)}: ${outcome?.status ?? "pending"}${outcome?.error ? ` (${outcome.error})` : ""}${partial}`;
                   }).join(" · ")}</div>
                   {older && diff && (
                     <div className="mt-2 border-t border-line pt-2">
@@ -484,7 +621,7 @@ export function CompareModelsModal() {
       <div className="space-y-3 p-4">
         <p className="text-xs leading-relaxed text-mute">Compare the selected model nodes and their current outputs. Each column keeps its own model settings, status, cost, and lineage; no requests are started from this view.</p>
         {models.length < 2 ? (
-          <div className="rounded-lg border border-dashed border-line py-8 text-center text-xs text-mute">Select at least two model nodes on the canvas, then choose Compare results in the Inspector.</div>
+          <EmptyState title="Select at least two model nodes" description="Then choose Compare results in the Inspector." className="rounded-lg py-8" />
         ) : (
           <div className="grid max-h-[65vh] gap-2 overflow-auto" style={{ gridTemplateColumns: `repeat(${Math.min(models.length, 3)}, minmax(0, 1fr))` }}>
             {models.map((node) => {
@@ -500,7 +637,7 @@ export function CompareModelsModal() {
                     <div className="mt-1 flex flex-wrap gap-x-2 text-[9px] text-mute"><span>{result?.status ?? "not run"}</span>{typeof result?.quote === "number" && <span>≈ {formatUsd(result.quote)}</span>}{result?.finishedAt && <span>{new Date(result.finishedAt).toLocaleTimeString()}</span>}</div>
                   </div>
                   <div className="min-h-24 py-2">
-                    {result?.results?.length ? <ResultView results={result.results} color={color} compact /> : <div className="py-8 text-center text-[10px] text-mute">No output yet</div>}
+                    {result?.results?.length ? <ResultView results={result.results} color={color} compact /> : <EmptyState title="No output yet" description="Run this model to see its generated media." className="border-0 bg-transparent py-6" />}
                   </div>
                   {result?.results?.some((asset) => asset.lineage) && (
                     <details className="border-t border-line pt-2 text-[9px] text-mute">
@@ -540,74 +677,83 @@ export function QuickAdd() {
     S().set({ modal: null });
   };
   return (
-    <div className="fixed inset-0 z-[100] grid place-items-start justify-items-center bg-black/50 p-4 pt-[14vh] backdrop-blur-sm" onMouseDown={() => S().set({ modal: null })}>
-      <div className="a2e-pop a2e-modal-surface w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="relative border-b border-line">
-          <Search size={15} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-mute" />
+    <Modal title="Add a node" onClose={() => S().set({ modal: null })} width={520}>
+      <div className="border-b border-line">
+        <div className="relative">
+          <Search size={15} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-mute" aria-hidden="true" />
           <input
-            autoFocus className="h-12 w-full bg-transparent pl-11 pr-4 text-sm outline-none placeholder:text-mute" placeholder="Add a node — try “seedance”, “kling”, “upscale”…" value={q} onChange={(e) => setQ(e.target.value)}
+            autoFocus
+            aria-label="Search nodes to add"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={list.length > 0}
+            aria-controls="quick-add-options"
+            aria-activedescendant={list[i] ? `quick-add-option-${i}` : undefined}
+            className="h-12 w-full bg-transparent pl-11 pr-4 text-sm outline-none placeholder:text-mute"
+            placeholder="Try a model, “kling”, “upscale”…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); setI((x) => Math.min(list.length - 1, x + 1)); }
               else if (e.key === "ArrowUp") { e.preventDefault(); setI((x) => Math.max(0, x - 1)); }
               else if (e.key === "Enter") pick(i);
-              else if (e.key === "Escape") S().set({ modal: null });
             }}
           />
         </div>
-        <div ref={ref} className="max-h-[48vh] overflow-y-auto p-1.5">
-          {list.map((it, n) => (
-            <button key={it.key} data-i={n} onMouseEnter={() => setI(n)} onClick={() => pick(n)} className={cx("flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left", n === i && "bg-panel2")}>
-              <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg" style={{ background: `${it.color}24`, color: it.color }}>{it.icon}</div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-xs font-medium">{it.label}{it.badge && <span className="rounded-full px-1.5 text-[9px] font-semibold" style={{ background: `${it.color}22`, color: it.color }}>{it.badge}</span>}</div>
-                <div className="truncate text-[11px] text-mute">{it.desc}</div>
-              </div>
-              {n === i && <span className="text-[10px] text-mute">↵</span>}
-            </button>
-          ))}
-          {!list.length && <div className="py-8 text-center text-xs text-mute">Nothing matches.</div>}
-        </div>
       </div>
-    </div>
+      <div ref={ref} id="quick-add-options" className="max-h-[48vh] overflow-y-auto p-1.5">
+        {list.length ? (
+          <div role="listbox" aria-label="Matching nodes">
+            {list.map((it, n) => (
+              <button key={it.key} id={`quick-add-option-${n}`} role="option" aria-selected={n === i} type="button" data-i={n} onMouseEnter={() => setI(n)} onClick={() => pick(n)} className={cx("flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left", n === i && "bg-panel2")}>
+                <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg" style={{ background: `${it.color}24`, color: it.color }}>{it.icon}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-xs font-medium">{it.label}{it.badge && <span className="rounded-full px-1.5 text-[9px] font-semibold" style={{ background: `${it.color}22`, color: it.color }}>{it.badge}</span>}</div>
+                  <div className="truncate text-[11px] text-mute">{it.desc}</div>
+                </div>
+                {n === i && <span aria-hidden="true" className="text-[10px] text-mute">↵</span>}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <EmptyState title="No matching nodes" description="Try a model name, media type, or utility." className="rounded-lg border-0 bg-transparent py-8" />
+        )}
+      </div>
+    </Modal>
   );
 }
 
 /* ───────── Lightbox ───────── */
 export function Lightbox() {
   const v = useStore((s) => s.viewer);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && useStore.getState().set({ viewer: null });
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, []);
   if (!v) return null;
   const close = () => useStore.getState().set({ viewer: null });
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/90 p-4 backdrop-blur sm:p-10" onClick={close}>
-      <button className="absolute right-4 top-4 z-10 grid h-9 w-9 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20" onClick={close}><X size={18} /></button>
-      {/*
-        `max-h-full` resolves against a grid/flex track, which is how a 9:16 clip ended up
-        taller than the window. This sizes against the viewport itself, minus the padding and
-        the space the controls need, so a portrait video always fits with its controls visible.
-      */}
-      {v.type === "image" ? (
-        // eslint-disable-next-line @next/next/no-img-element -- dynamic preview media: arbitrary remote/blob URLs with runtime sizing, not LCP candidates
-        <img
-          src={v.url}
-          alt=""
-          className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] rounded-lg object-contain shadow-2xl sm:max-h-[calc(100dvh-5rem)] sm:max-w-[calc(100vw-5rem)]"
-          onClick={(e) => e.stopPropagation()}
-        />
-      ) : (
-        <video
-          src={v.url}
-          controls
-          autoPlay
-          className="max-h-[calc(100dvh-4.5rem)] max-w-[calc(100vw-2rem)] rounded-lg sm:max-h-[calc(100dvh-6rem)] sm:max-w-[calc(100vw-5rem)]"
-          onClick={(e) => e.stopPropagation()}
-        />
-      )}
-    </div>
+    <Modal title={`${v.type === "image" ? "Image" : "Video"} preview`} onClose={close} width={1600}>
+      <div className="flex min-h-[12rem] items-center justify-center bg-black/90 p-2 sm:min-h-[16rem]">
+        {/*
+          `max-h-full` resolves against a grid/flex track, which is how a 9:16 clip ended up
+          taller than the window. These viewport-relative limits keep portrait media and its
+          controls in view on small and landscape screens.
+        */}
+        {v.type === "image" ? (
+          // eslint-disable-next-line @next/next/no-img-element -- dynamic preview media: arbitrary remote/blob URLs with runtime sizing, not LCP candidates
+          <img
+            src={v.url}
+            alt="Enlarged image preview"
+            className="max-h-[calc(100dvh-7rem)] max-w-[calc(100vw-3rem)] rounded-lg object-contain shadow-2xl sm:max-h-[calc(100dvh-9rem)] sm:max-w-[calc(100vw-7rem)]"
+          />
+        ) : (
+          <video
+            src={v.url}
+            aria-label="Video preview"
+            controls
+            autoPlay
+            className="max-h-[calc(100dvh-7rem)] max-w-[calc(100vw-3rem)] rounded-lg sm:max-h-[calc(100dvh-9rem)] sm:max-w-[calc(100vw-7rem)]"
+          />
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -615,11 +761,12 @@ export function Lightbox() {
 export function Toasts() {
   const t = useStore((s) => s.toasts);
   return (
-    <div className="pointer-events-none fixed bottom-16 left-1/2 z-[130] flex -translate-x-1/2 flex-col items-center gap-2">
+    <div className="pointer-events-none fixed bottom-16 left-1/2 z-[130] flex -translate-x-1/2 flex-col items-center gap-2" aria-relevant="additions text">
       {t.map((x) => (
-        <div key={x.id} className={cx("a2e-pop a2e-toast pointer-events-auto flex max-w-md items-center gap-2 rounded-xl border px-3.5 py-2 text-xs shadow-2xl backdrop-blur", x.kind === "ok" && "border-emerald-500/30 bg-emerald-950/90 text-emerald-200", x.kind === "err" && "border-red-500/30 bg-red-950/90 text-red-200", x.kind === "info" && "border-line bg-panel/95 text-ink")}>
-          {x.kind === "ok" ? <CheckCircle2 size={14} /> : x.kind === "err" ? <XCircle size={14} /> : <Info size={14} />}
-          <span className="break-words">{x.msg}</span>
+        <div key={x.id} role={x.kind === "err" ? "alert" : "status"} aria-atomic="true" data-kind={x.kind} className="a2e-pop a2e-toast pointer-events-auto flex max-w-md items-center gap-2 rounded-xl border px-3.5 py-2 text-xs shadow-2xl backdrop-blur">
+          {x.kind === "ok" ? <CheckCircle2 size={14} aria-hidden="true" /> : x.kind === "err" ? <XCircle size={14} aria-hidden="true" /> : <Info size={14} aria-hidden="true" />}
+          <span className="min-w-0 flex-1 break-words">{x.msg}</span>
+          <button type="button" aria-label={`Dismiss notification: ${x.msg}`} className="ml-1 grid h-7 w-7 shrink-0 place-items-center rounded-md opacity-75 transition hover:bg-black/10 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current" onClick={() => useStore.setState((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== x.id) }))}><X size={13} aria-hidden="true" /></button>
         </div>
       ))}
     </div>
@@ -710,7 +857,7 @@ export function ShortcutsModal() {
         </div>
         <p className="mt-3 border-t border-line pt-3 text-[11px] leading-relaxed text-mute">
           Every estimate, cost and request preview is computed locally before anything is sent — press
-          <Kbd>Ctrl</Kbd> + <Kbd>K</Kbd> to search the {MODELS.length} models available through Cheap.dev.
+          <Kbd>Ctrl</Kbd> + <Kbd>K</Kbd> to search the {MODELS.length} models in the current registry; model access varies by API gateway.
         </p>
         <button
           type="button"

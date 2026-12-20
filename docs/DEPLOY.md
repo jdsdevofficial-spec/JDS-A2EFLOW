@@ -1,10 +1,10 @@
 # Deploying A2E Flow
 
-A2E Flow is a free visual canvas; there is no product purchase, subscription, trial, or paid-access gate. Model generation is separate and **not free**: each user supplies a Cheap.dev API token, and Cheap.dev bills API usage against that user's balance.
+A2E Flow is a free visual canvas; there is no product purchase, subscription, trial, or paid-access gate. Model generation is separate and **not free**: each user supplies a token for Cheap.dev (default) or compatible A2E.ai API access, and the selected provider bills usage to that user's account.
 
 ## Canvas and account modes
 
-The hosted A2E Flow deployment uses Supabase authentication for `/dashboard` and account-backed cloud saves. Self-hosted installs without Supabase environment variables run in local-only mode: `/dashboard` opens without sign-in and the canvas autosaves in that browser. The landing page and simulated `/demo` are public in either mode. The API token is stored in browser local storage and sent directly to Cheap.dev for API requests, not to the A2E Flow app server.
+The hosted A2E Flow deployment uses Supabase authentication for `/dashboard` and account-backed cloud saves. Self-hosted installs without Supabase environment variables run in local-only mode: `/dashboard` opens without sign-in and the canvas autosaves in that browser. The landing page and simulated `/demo` are public in either mode. API tokens are stored in browser storage and sent directly to the selected API provider, not to the A2E Flow app server.
 
 ## Optional account setup
 
@@ -20,9 +20,9 @@ Configure Supabase when you want account sign-in and cross-device workflow sync:
 
 `ADMIN_SECRET`, access-code tables, and referral migrations are not needed for current product access. Legacy billing-related database data can be retained; it no longer gates the canvas.
 
-## Cheap.dev API usage
+## API gateways and usage
 
-Users create/manage their own API tokens and balance at [cheap.dev](https://cheap.dev). The canvas keeps the token in browser local storage and sends requests to Cheap.dev. Cheap.dev controls its own pricing, billing, balances, and API availability. Keep run estimates, the live USD pricing catalog, balance visibility in the top bar, and links to Cheap.dev pricing intact. Never imply that real generations are free.
+Cheap.dev is the default API gateway and supplies the live USD catalog used for estimates. Users may also select the compatible A2E.ai API if they have A2E API access. Multiple named profiles can be stored in the browser and selected per model node; keys are scoped to their API origins and sent directly to the selected provider. The selected provider controls model access, pricing, balance, billing, and API availability. Direct A2E.ai estimates use A2E-published credits only for exact supported variants; unmapped variants remain unpriced. A profile may optionally display an approximate USD equivalent using a user-entered rate, but this is not an official provider price and is excluded from USD budget enforcement. Never imply that real generations are free.
 
 ## Verify before launch
 

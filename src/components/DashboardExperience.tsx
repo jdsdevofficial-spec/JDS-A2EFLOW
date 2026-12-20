@@ -312,7 +312,7 @@ export function DashboardExperience({
     <main className="min-h-screen overflow-hidden bg-[#0d0e11] text-white selection:bg-violet-400/30">
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-0 bg-[radial-gradient(ellipse_at_48%_-18%,rgba(104,72,199,.15),transparent_43%),radial-gradient(ellipse_at_100%_60%,rgba(27,73,109,.08),transparent_42%)]" />
       <header className="sticky top-0 z-40 border-b border-white/[.07] bg-[#0d0e11]/85 backdrop-blur-2xl">
-        <div className="mx-auto flex h-[68px] max-w-[1480px] items-center gap-5 px-4 sm:px-6 lg:px-10">
+        <div className="mx-auto flex h-14 max-w-[1480px] items-center gap-2 px-3 sm:h-[68px] sm:gap-5 sm:px-6 lg:px-10">
           <Link href="/dashboard" aria-label="A2E Studio home" className="group flex shrink-0 items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300">
             <span className="grid h-9 w-9 place-items-center rounded-[12px] bg-gradient-to-br from-violet-300 via-violet-500 to-fuchsia-600 text-white shadow-[0_0_28px_-8px_rgba(167,139,250,.8)] transition group-hover:rotate-3"><Sparkles size={17} /></span>
             <span className="text-[12px] font-bold tracking-[.13em]">A2E <span className="text-white/45">STUDIO</span></span>
@@ -327,7 +327,7 @@ export function DashboardExperience({
           <Link href="/models" className="hidden items-center gap-2 rounded-full border border-white/10 bg-white/[.035] px-3.5 py-2 text-[10px] font-semibold text-white/65 transition hover:border-violet-300/35 hover:bg-white/[.07] hover:text-white sm:flex"><Compass size={13} /> Explore {modelCount}+ models <ArrowUpRight size={12} /></Link>
           <button type="button" aria-haspopup="dialog" aria-expanded={profileOpen} aria-label="Open profile settings" onClick={() => setProfileOpen(true)} className="group flex max-w-[175px] items-center gap-2 rounded-full border border-white/10 bg-white/[.035] py-1 pl-1 pr-2.5 transition hover:border-violet-300/35 hover:bg-white/[.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300">
             <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-gradient-to-br from-violet-300 to-fuchsia-500 text-[10px] font-bold uppercase text-white">{displayName.trim().charAt(0).toUpperCase() || "C"}</span>
-            <span className="truncate text-[10px] text-white/75">{displayName}</span>
+            <span className="hidden max-w-[110px] truncate text-[10px] text-white/75 sm:inline">{displayName}</span>
             <ChevronRight size={12} className="shrink-0 rotate-90 text-white/35 transition group-hover:text-white/75" />
           </button>
         </div>

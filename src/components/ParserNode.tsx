@@ -19,14 +19,10 @@ const EXAMPLES = `1. A neon-lit Tokyo street at night, rain on the pavement, cin
 
 function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (v: boolean) => void }) {
   return (
-    <button
-      className="nodrag flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-[10px] text-mute transition hover:bg-panel2 hover:text-ink"
-      onClick={() => onChange(!on)}
-      title={`${label}: ${on ? "on" : "off"}`}
-    >
+    <div className="nodrag flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-[10px] text-mute transition hover:bg-panel2 hover:text-ink">
       <span className="truncate">{label}</span>
-      <Switch on={on} onChange={onChange} color={COLOR} />
-    </button>
+      <Switch on={on} onChange={onChange} color={COLOR} label={label} />
+    </div>
   );
 }
 

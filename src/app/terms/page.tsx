@@ -15,8 +15,9 @@ export default function TermsPage() {
           <h2 className="text-base font-semibold text-ink">1. The service and access</h2>
           <p>
             A2E Flow is a free visual node canvas for building AI media workflows. No purchase,
-            subscription, access code, or account is required to use the canvas. Optional account
-            sign-in enables cloud sync for workflows and settings.
+            subscription, or access code is required. The public demo needs no account. The hosted
+            canvas uses free Supabase sign-in for access and account-backed workflow sync; self-hosted
+            installs without Supabase run in local-only mode without sign-in.
           </p>
         </section>
 
@@ -24,10 +25,12 @@ export default function TermsPage() {
           <h2 className="text-base font-semibold text-ink">2. Third-party API usage and charges</h2>
           <p>
             A2E Flow does not provide free model generations. To run real generations, you provide
-            your own Cheap.dev API token. Requests are sent from your browser to Cheap.dev, and API
-            usage is billed by Cheap.dev against your account under Cheap.dev&apos;s pricing and terms.
-            Check the displayed estimate and Cheap.dev&apos;s current pricing before running a job.
-            A2E Flow does not collect or handle those API charges.
+            a token for the selected compatible API gateway, such as Cheap.dev or A2E.ai. Requests
+            are sent from your browser directly to that provider, and usage is billed by that
+            provider under its own pricing and terms. A2E Flow displays live USD estimates only for
+            Cheap.dev requests when its published catalog can be matched unambiguously; direct A2E.ai
+            requests are estimated in A2E credits only when an exact published rate matches; other combinations remain unpriced. Named API profiles may optionally show a USD equivalent using a rate entered by the user; this is an approximation, not an official A2E quote or bill. Check the selected provider&apos;s current pricing before running a job. A2E Flow does not collect
+            or handle those API charges.
           </p>
         </section>
 

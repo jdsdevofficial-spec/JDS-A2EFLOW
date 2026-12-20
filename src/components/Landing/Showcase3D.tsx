@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { MODEL_SHOWCASES } from "@/lib/modelShowcases";
 
 /**
  * The showcase lives behind the entire page now: a 3D plane of scrolling
@@ -11,11 +12,13 @@ import { useEffect, useRef } from "react";
  */
 
 export type ShowcaseModel = {
+  id?: string;
   name: string;
   kind: string;
   badge?: string | null;
   desc?: string | null;
   color?: string;
+  showcaseTag?: string;
 };
 
 const KIND_COLOR: Record<string, string> = {
@@ -120,8 +123,11 @@ function ModelRow({ m }: { m: ShowcaseModel }) {
           {m.badge ? (
             <span className="shrink-0 rounded-full bg-field px-1.5 py-px text-[8px] text-mute">{m.badge}</span>
           ) : null}
+          {m.showcaseTag ? (
+            <span className="shrink-0 rounded-full border border-amber-400/40 bg-amber-400/10 px-1.5 py-px text-[8px] text-amber-200">SHOWCASE</span>
+          ) : null}
         </div>
-        {m.desc ? <div className="truncate text-[10px] text-mute">{m.desc}</div> : null}
+        {m.desc ? <div className="truncate text-[10px] text-mute">{m.desc}</div> : m.showcaseTag ? <div className="truncate text-[10px] text-mute">{m.showcaseTag} · featured output</div> : null}
       </div>
     </div>
   );
@@ -210,13 +216,26 @@ export default function Showcase3D({ models }: { models: ShowcaseModel[] }) {
     return () => window.removeEventListener("mousemove", onMove);
   }, []);
 
-  const half = Math.ceil(models.length / 2);
+  // Mark the model rows that have a real bundled video and include the Seedance
+  // showcase as its own row (its 2.6 clip is newer than the registry IDs here).
+  // The crawler stays lightweight: clips play only in the dashboard and modal.
+  const showcaseByModelId = new Map<string, (typeof MODEL_SHOWCASES)[number]>(
+    MODEL_SHOWCASES.filter((clip) => clip.modelId).map((clip) => [clip.modelId!, clip]),
+  );
+  const featuredModels = models.map((model) => {
+    const clip = model.id ? showcaseByModelId.get(model.id) : undefined;
+    return clip ? { ...model, showcaseTag: clip.tag.toLowerCase() } : model;
+  });
+  const standaloneShowcases: ShowcaseModel[] = MODEL_SHOWCASES
+    .filter((clip) => !clip.modelId)
+    .map((clip) => ({ id: undefined, name: clip.title, kind: "video", showcaseTag: clip.tag.toLowerCase(), color: "#fbbf24" }));
+  const half = Math.ceil(featuredModels.length / 2);
   const colA: ShowcaseModel[] = [
     ...INPUTS.map((i) => ({ name: i.name, kind: "tool", color: i.color })),
-    ...models.slice(0, half),
+    ...featuredModels.slice(0, half),
   ];
   const colB = [...RESULTS, ...RESULTS];
-  const colC = models.slice(half);
+  const colC = [...standaloneShowcases, ...featuredModels.slice(half)];
   const colD = [...RESULTS].reverse();
 
   return (

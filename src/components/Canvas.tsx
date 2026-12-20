@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background, BackgroundVariant, Controls, MiniMap, Panel, ReactFlow, SelectionMode, useReactFlow, useStoreApi, type Connection, type Edge, type OnNodeDrag,
 } from "@xyflow/react";
-import { Box, DollarSign, Copy, ClipboardPaste, Frame, Grid3x3, Group, Hand, LayoutGrid, Magnet, Map as MapIcon, Maximize, Maximize2, MousePointer2, Play, Plus, StickyNote, Trash2, ChevronsUpDown, CopyPlus, Square, Scissors, Workflow } from "lucide-react";
+import { Clapperboard, DollarSign, Copy, ClipboardPaste, Frame, Grid3x3, Group, Hand, LayoutGrid, Magnet, Map as MapIcon, Maximize, Maximize2, MousePointer2, Play, Plus, StickyNote, Trash2, ChevronsUpDown, CopyPlus, Square, Scissors, Workflow } from "lucide-react";
 import type { FlowNode } from "../lib/types";
 import { MEDIA_COLORS, KIND_COLORS, canConnect, makeNode, outTypes, useStore } from "../lib/store";
 import { buildLibraryNode } from "../lib/libraryAdd";
@@ -22,9 +22,14 @@ import { IconBtn, Kbd, Swatches, cx } from "./ui";
 import { heldAtPress, withLock } from "../lib/dragLock";
 import { TEMPLATES } from "../lib/templates";
 import { MODELS } from "../lib/registry";
+import { motionDuration } from "../lib/motion";
 
 const nodeTypes = { model: ModelNode, prompt: PromptNode, parser: ParserNode, media: MediaNode, character: CharacterNode, note: NoteNode, frame: FrameNode, preview: PreviewNode };
 const edgeTypes = { flow: FlowEdge };
+
+// Use the narrow viewport more efficiently on phones; the larger desktop margin
+// otherwise makes multi-node workflows unnecessarily hard to read at first load.
+const fitPadding = () => typeof window !== "undefined" && window.innerWidth <= 640 ? 0.08 : 0.2;
 
 export type NodeSpec = { type: "model"; modelId: string } | { type: "media"; media: "image" | "video" | "audio" } | { type: "prompt" | "parser" | "character" | "note" | "frame" | "preview" };
 
@@ -43,7 +48,8 @@ export function useAddNode() {
       // find a free spot near the viewport centre (shift right until nothing overlaps)
       const w = spec.type === "model" ? S.settings.nodeWidth : spec.type === "character" ? 340 : 320;
       const h = spec.type === "model" ? 420 : spec.type === "character" ? 340 : 240;
-      let x = c.x - w / 2, y = c.y - h / 2;
+      let x = c.x - w / 2;
+      const y = c.y - h / 2;
       const hit = (px: number) => S.nodes.some((n) => n.type !== "frame" && px < n.position.x + (n.measured?.width ?? n.width ?? 300) + 30 && px + w + 30 > n.position.x && y < n.position.y + (n.measured?.height ?? n.height ?? 240) + 30 && y + h + 30 > n.position.y);
       for (let i = 0; i < 24 && hit(x); i++) x += w + 60;
       pos = { x, y };
@@ -331,8 +337,10 @@ export function Canvas() {
   /* keyboard */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if (e.key === "Escape") { setMenu(null); closeHandleMenu(); clearHover(); return; }
+      const el = e.target as HTMLElement | null;
+      if (!el) return;
+      if (el.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], [role='alertdialog'], button, a")) return;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); S().deleteSelected(); }
@@ -353,8 +361,7 @@ export function Canvas() {
       }
       else if (!mod && k === "v") S().set({ tool: "select" });
       else if (!mod && k === "h") S().set({ tool: "hand" });
-      else if (!mod && k === "f") rf.fitView({ padding: 0.2, duration: 400 });
-      else if (e.key === "Escape") { setMenu(null); closeHandleMenu(); clearHover(); }
+      else if (!mod && k === "f") rf.fitView({ padding: fitPadding(), duration: motionDuration(400) });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -370,7 +377,7 @@ export function Canvas() {
     const el = nodes.length;
     if (el === 0 || fitRef.current) return;
     fitRef.current = true;
-    const t = setTimeout(() => rf.fitView({ padding: 0.2, maxZoom: 1, duration: 350 }), 350);
+    const t = setTimeout(() => rf.fitView({ padding: fitPadding(), maxZoom: 1, duration: motionDuration(350) }), 350);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodes.length]);
@@ -449,6 +456,7 @@ export function Canvas() {
       }}
     >
       <ReactFlow
+        aria-label="Workflow editor canvas. Nodes and edges can be selected with Enter or Space; use the shortcut guide for canvas commands."
         style={cursor ? { cursor } : undefined}
         nodes={displayNodes}
         edges={displayEdges}
@@ -471,7 +479,7 @@ export function Canvas() {
         maxZoom={2}
         fitView
         fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
-        onInit={() => { setTimeout(() => rf.fitView({ padding: 0.2, maxZoom: 1, duration: 300 }), 250); }}
+        onInit={() => { setTimeout(() => rf.fitView({ padding: fitPadding(), maxZoom: 1, duration: motionDuration(300) }), 250); }}
         onNodeDragStart={(e, node, ns) => { clearHover(); onNodeDragStart(e, node, ns); }}
         onNodeDrag={onNodeDrag}
         onNodeDragStop={() => { drag.current = null; setP(null); }}
@@ -500,12 +508,12 @@ export function Canvas() {
             nodeStrokeWidth={0}
           />
         )}
-        <Panel position="bottom-center">
+        <Panel position="bottom-center" className="a2e-canvas-tools-panel">
           <div className="a2e-floating-bar flex items-center gap-0.5 rounded-xl border border-line bg-panel/95 p-1 shadow-xl backdrop-blur">
             <IconBtn active={tool === "hand"} onClick={() => S().set({ tool: "hand" })} title="Hand tool — drag empty canvas to pan (H). Objects are selected first, then dragged, in either tool."><Hand size={15} /></IconBtn>
             <IconBtn active={tool === "select"} onClick={() => S().set({ tool: "select" })} title="Select tool — drag to box-select (V)"><MousePointer2 size={15} /></IconBtn>
             <div className="mx-1 h-5 w-px bg-line" />
-            <IconBtn onClick={() => rf.fitView({ padding: 0.2, duration: 400 })} title="Fit view (F)"><Maximize size={15} /></IconBtn>
+            <IconBtn onClick={() => rf.fitView({ padding: fitPadding(), duration: motionDuration(400) })} title="Fit view (F)"><Maximize size={15} /></IconBtn>
             <IconBtn onClick={() => S().autoLayout({ direction: "lr", scope: "all" })} title="Auto-layout left → right (wraps wide fan-out layers)"><Workflow size={15} /></IconBtn>
             <IconBtn onClick={() => S().arrangeGrid()} title="Tidy grid (selection if 2+, otherwise all nodes)"><Grid3x3 size={15} /></IconBtn>
             <IconBtn active={allCollapsed} disabled={!collapsible.length} onClick={toggleAllCollapsed} title={allCollapsed ? "Expand all nodes" : "Collapse all nodes (keeps costs visible)"} aria-label={allCollapsed ? "Expand all nodes" : "Collapse all nodes"}><ChevronsUpDown size={15} /></IconBtn>
@@ -527,7 +535,7 @@ export function Canvas() {
               {TEMPLATES.slice(0, 4).map((t) => (
                 <button
                   key={t.name}
-                  onClick={() => { S().load(t.build()); S().toast(`Opened “${t.name}”`, "ok"); }}
+                  onClick={() => { if (S().load(t.build())) S().toast(`Opened “${t.name}”`, "ok"); }}
                   className="nodrag rounded-lg border border-line bg-field px-2.5 py-2 text-left transition hover:border-accent/50 hover:bg-panel2"
                 >
                   <div className="text-[11px] font-semibold text-ink">{t.name}</div>
@@ -586,14 +594,14 @@ function ContextMenu({ menu, onClose }: { menu: Menu; onClose: () => void }) {
             <MenuItem icon={<Plus size={14} />} label="Add node…" hint="Ctrl K" onClick={go(() => S().set({ modal: "quick", quickPos: menu.flow }))} />
             <MenuItem icon={<StickyNote size={14} />} label="Add note" onClick={go(() => addNode({ type: "note" }, menu.flow))} />
             <MenuItem icon={<Frame size={14} />} label="Add group frame" onClick={go(() => addNode({ type: "frame" }, menu.flow))} />
-            <MenuItem icon={<Box size={14} />} label="Open 3D Director Desk" onClick={go(() => S().set({ modal: "previz" }))} />
+            <MenuItem icon={<Clapperboard size={14} />} label="Open Director Studio" onClick={go(() => S().set({ modal: "previz" }))} />
             <div className="my-1 h-px bg-line" />
             <MenuItem icon={<ClipboardPaste size={14} />} label="Paste" hint="Ctrl V" onClick={go(() => S().paste())} />
             <MenuItem icon={<MousePointer2 size={14} />} label="Select all" hint="Ctrl A" onClick={go(() => S().selectAll())} />
             <MenuItem icon={<Workflow size={14} />} label="Auto-layout left → right" onClick={go(() => S().autoLayout({ direction: "lr" }))} />
             <MenuItem icon={<LayoutGrid size={14} />} label="Auto-layout top → bottom" onClick={go(() => S().autoLayout({ direction: "tb" }))} />
             <MenuItem icon={<Grid3x3 size={14} />} label="Tidy grid" onClick={go(() => S().arrangeGrid())} />
-            <MenuItem icon={<Maximize size={14} />} label="Fit view" hint="F" onClick={go(() => rf.fitView({ padding: 0.2, duration: 400 }))} />
+            <MenuItem icon={<Maximize size={14} />} label="Fit view" hint="F" onClick={go(() => rf.fitView({ padding: fitPadding(), duration: motionDuration(400) }))} />
           </>
         )}
         {menu.kind === "edge" && <MenuItem icon={<Scissors size={14} />} label="Remove connection" danger onClick={go(() => S().deleteEdge(menu.id!))} />}

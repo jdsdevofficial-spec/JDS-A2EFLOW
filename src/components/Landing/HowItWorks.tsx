@@ -22,19 +22,18 @@ const PRIMER = [
   },
   {
     title: "The canvas is your workbench",
-    body: "Everything stays where you put it. Each node shows a pre-run estimate; check the live Cheap.dev catalog for authoritative USD rates before running paid jobs."
+    body: "Everything stays where you put it. Cheap.dev requests show live USD estimates when matched; direct A2E.ai requests use published credit rates only for exact supported variants, with other requests left unpriced."
   },
 ];
 
 const STEPS: { n: number; title: string; do: string; happens: string; detail: string }[] = [
   {
     n: 1,
-    title: "Get your Cheap.dev API token — about 2 minutes",
-    do: "Create or sign in to your Cheap.dev account at cheap.dev/account/token, create a token, then click “Add API token” in the app and paste it.",
-    happens: "The token is stored in your browser only and sent only to Cheap.dev's official API host. We never see it. Signing out wipes it.",
+    title: "Connect an API gateway",
+    do: "Open “API token” and choose Cheap.dev (default) or A2E.ai API if you already have A2E API access. Paste the token issued by that provider and test it.",
+    happens: "Plaintext credentials stay in browser storage, are scoped by API host, and go only to the selected provider. Optional account backup sends an encrypted payload; the app never receives the keys in plaintext.",
     detail:
-      "Generation uses your prepaid USD balance at Cheap.dev. Estimates come from the live USD catalog and its billing units; completed-task logs show the API-reported charge in USD. " +
-      "The token can be rotated or revoked any time at cheap.dev/account/token — revoke it there and this browser's copy stops working immediately; Forget key in the app drops it from this browser.",
+      "Each provider handles its own account and billing. Cheap.dev estimates use its live USD catalog; A2E.ai estimates use its published credit rates only for exact supported variants. Named profiles can optionally show a USD equivalent based on a rate you enter; it is not an official provider quote. Manage or revoke tokens with their issuing provider, or forget them in A2E Flow.",
   },
   {
     n: 2,
@@ -72,15 +71,15 @@ const STEPS: { n: number; title: string; do: string; happens: string; detail: st
     n: 6,
     title: "Check the estimate before anything spends",
     do: "Look at the USD estimate and billing unit on each node, and at the USD total for a frame or the whole workflow.",
-    happens: "The estimate uses Cheap.dev's live USD catalog and recalculates from the selected model, duration, resolution or output count when there is a unique matching price.",
+    happens: "Cheap.dev estimates use its live USD catalog and selected request settings. Direct A2E.ai estimates use the published credit rate only when the model and request match exactly; unsupported variants remain unpriced.",
     detail:
-      "If the live catalog does not identify an unambiguous USD price and unit for a request, the node is marked unpriced and the run panel counts it separately — it never hides inside the total. No credit-based fallback or conversion is shown."
+      "If the selected provider has no verified matching price and billing unit for a request, the node is marked unpriced and the run panel counts it separately — it never hides inside a total or receives a guessed amount. A2E estimates remain in provider credits; any displayed USD equivalent uses a per-profile rate entered by you."
   },
   {
     n: 7,
     title: "Run — one node, a frame, or everything",
     do: "Press the ▶ Run button on a node to run just that step (anything it needs runs first automatically), or “Run workflow” in the top bar for the whole graph.",
-    happens: "Jobs run through Cheap.dev's API gateway and provider network, not in your browser — you can watch progress on the node, or close the tab and come back.",
+    happens: "Jobs run through your selected Cheap.dev or A2E.ai API, not in your browser — you can watch progress on the node, or close the tab and come back.",
     detail:
       "Group frames define run scopes: run one branch, chain several frames, or the entire canvas — each with its own pre-run cost total. The Log tab records every request and response for when something looks off.",
   },
@@ -104,8 +103,8 @@ const VOCAB = [
 ];
 
 const WONT_RUN = [
-  "No Cheap.dev token yet — the app offers the API-token dialog before anything starts.",
-  "Insufficient Cheap.dev balance — generation uses your prepaid USD wallet.",
+  "No API token yet — choose a supported gateway and add its token before a live run.",
+  "Insufficient provider balance — check the account for the API gateway you selected.",
   "A required input (red *) has nothing wired to it — the node names the missing port.",
   "A value the model rejects — duration, resolution or reference counts outside its range; the node says which and what it accepts.",
   "Prompt over the published limit — the counter turns amber before you send.",

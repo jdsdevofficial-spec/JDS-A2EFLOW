@@ -4,12 +4,12 @@ export type ActorSpecies = "human" | "dog" | "cat" | "horse" | "bird" | "bear" |
 export type ActorPose = "idle" | "walk" | "point" | "sit" | "confront" | "fly";
 export type PropShape =
   | "box" | "crate" | "cylinder" | "wall" | "arch" | "table" | "pillar" | "stairs"
-  | "tree" | "pine" | "palm" | "bush" | "rock" | "flower"
-  | "car" | "truck" | "bus"
-  | "house" | "building" | "bridge" | "fence"
+  | "tree" | "oak-tree" | "birch" | "willow" | "pine" | "palm" | "mountain" | "mountain-range" | "bush" | "rock" | "flower"
+  | "car" | "truck" | "bus" | "train" | "boat" | "airplane"
+  | "house" | "building" | "bed" | "church" | "wedding-arch" | "aisle-runner" | "altar" | "pew" | "bridge" | "fence"
   | "bench" | "sign"
   | "lamp" | "neon" | "bulb";
-export type LightPreset = "orbital" | "studio" | "golden" | "neon";
+export type LightPreset = "orbital" | "studio" | "golden" | "neon" | "three-point" | "film-noir" | "cyberpunk" | "soft-commercial" | "horror" | "studio-beauty";
 export type SetPreset = "orbital" | "studio" | "alley" | "tabletop";
 
 export const ACTOR_SCALE_MIN = 0.2;
@@ -49,6 +49,9 @@ export interface PrevizActor {
   scale: number | Vec3;
   pose: ActorPose;
   visible: boolean;
+  costume?: string;
+  expression?: string;
+  appearanceNotes?: string;
   /** Linked canvas Character profile (soul) node — its identity brief rides along in shot prompts. */
   soulId?: string;
 }
@@ -118,18 +121,33 @@ export const PROP_GALLERY: PropGalleryItem[] = [
   { shape: "stairs", label: "Stairs", category: "basic", color: "#64748b", scale: [2.4, 1.2, 1.6], hint: "Four-step staircase" },
   // Nature
   { shape: "tree", label: "Tree", category: "nature", color: "#22c55e", scale: [1.6, 3.2, 1.6], hint: "Leafy deciduous tree" },
+  { shape: "oak-tree", label: "Oak Tree", category: "nature", color: "#3f7d35", scale: [3, 4.2, 3], hint: "Broad crown, branching trunk and clustered leaves" },
+  { shape: "birch", label: "Birch Tree", category: "nature", color: "#65a34a", scale: [1.8, 4.6, 1.8], hint: "Slender pale trunk with an airy crown" },
+  { shape: "willow", label: "Weeping Willow", category: "nature", color: "#5b8f42", scale: [3.2, 4.5, 3.2], hint: "Wide canopy with hanging branch curtains" },
   { shape: "pine", label: "Pine", category: "nature", color: "#16a34a", scale: [1.4, 3.6, 1.4], hint: "Conifer with stacked cones" },
+  { shape: "mountain", label: "Mountain Peak", category: "nature", color: "#64748b", scale: [7, 4.5, 5], hint: "Faceted alpine peak with snow cap" },
+  { shape: "mountain-range", label: "Mountain Range", category: "nature", color: "#475569", scale: [12, 5.5, 6], hint: "Layered multi-peak horizon with snow caps" },
+
   { shape: "palm", label: "Palm", category: "nature", color: "#4ade80", scale: [2.2, 3.4, 2.2], hint: "Palm tree with fronds" },
   { shape: "bush", label: "Bush", category: "nature", color: "#4d7c0f", scale: [1.1, 0.8, 1.1], hint: "Rounded shrub clump" },
   { shape: "rock", label: "Rock", category: "nature", color: "#94a3b8", scale: [1.2, 0.9, 1.4], hint: "Angular boulder" },
   { shape: "flower", label: "Flowers", category: "nature", color: "#f472b6", scale: [0.5, 0.7, 0.5], hint: "Small flower clump" },
   // Vehicles
-  { shape: "car", label: "Car", category: "vehicles", color: "#ef4444", scale: [4.2, 1.4, 1.8], hint: "Sedan with cabin & wheels" },
+  { shape: "car", label: "Car", category: "vehicles", color: "#ef4444", scale: [4.2, 1.4, 1.8], hint: "Sedan with detailed visible cabin, seats, dashboard & steering wheel" },
   { shape: "truck", label: "Truck", category: "vehicles", color: "#3b82f6", scale: [5.5, 2.4, 2.2], hint: "Box truck, six wheels" },
   { shape: "bus", label: "Bus", category: "vehicles", color: "#f59e0b", scale: [8, 2.6, 2.4], hint: "City bus with window strip" },
+  { shape: "train", label: "Passenger Train", category: "vehicles", color: "#2563eb", scale: [12, 3, 2.6], hint: "Passenger carriage with cab, repeated windows and bogie wheels" },
+  { shape: "boat", label: "Harbor Boat", category: "vehicles", color: "#0e7490", scale: [5, 1.8, 2.4], hint: "Small harbor boat with tapered hull, cabin and deck" },
+  { shape: "airplane", label: "Airplane", category: "vehicles", color: "#e2e8f0", scale: [12, 3.2, 10], hint: "Airliner fuselage, swept wings, tailplane, cockpit and engines" },
   // Buildings
-  { shape: "house", label: "House", category: "buildings", color: "#f8fafc", scale: [4.5, 3.2, 4], hint: "Roof, door, windows, chimney" },
-  { shape: "building", label: "Building", category: "buildings", color: "#64748b", scale: [4, 9, 4], hint: "Office block, lit windows" },
+  { shape: "house", label: "House", category: "buildings", color: "#f8fafc", scale: [4.5, 3.2, 4], hint: "Cutaway furnished home interior: living, dining and kitchen zones" },
+  { shape: "bed", label: "Bed", category: "buildings", color: "#cbd5e1", scale: [2.2, 0.9, 2.4], hint: "Made bed with frame, mattress, duvet, pillows and headboard" },
+  { shape: "building", label: "Building", category: "buildings", color: "#64748b", scale: [4, 9, 4], hint: "Open-front multi-floor office with visible desks, floors and elevator core" },
+  { shape: "church", label: "Church / Chapel", category: "buildings", color: "#e7e5e4", scale: [8, 7, 12], hint: "Cutaway chapel nave with pews, center aisle, altar, stained glass and steeple" },
+  { shape: "wedding-arch", label: "Wedding Arch", category: "buildings", color: "#fce7f3", scale: [3.2, 3.2, 0.5], hint: "Ceremony arch dressed in flowers and soft drapery" },
+  { shape: "aisle-runner", label: "Aisle Runner", category: "buildings", color: "#f8fafc", scale: [1.8, 0.04, 8], hint: "Ivory ceremony runner with a rose-petal center line" },
+  { shape: "altar", label: "Altar Table", category: "buildings", color: "#f5f5f4", scale: [2.2, 1.1, 1], hint: "Ceremony altar table with linen, candles and flowers" },
+  { shape: "pew", label: "Church Pew", category: "buildings", color: "#78350f", scale: [1.8, 0.9, 0.65], hint: "Wooden church bench with back and end supports" },
   { shape: "bridge", label: "Bridge", category: "buildings", color: "#94a3b8", scale: [8, 3, 2.4], hint: "Beam bridge, towers & cables" },
   { shape: "fence", label: "Fence", category: "buildings", color: "#a16207", scale: [4, 1.2, 0.2], hint: "Picket fence run" },
   // Street
@@ -194,6 +212,8 @@ export interface CameraPose {
   target: Vec3;
   focalMm: number;
   rollDeg?: number;
+  apertureF?: number;
+  focusDistanceM?: number;
 }
 
 export interface CameraMoveTemplate {
@@ -208,11 +228,23 @@ export interface CameraMoveTemplate {
   buildPoses: (cam: PrevizCamera, center: Vec3) => { poseA: CameraPose; poseB: CameraPose; rollDeg?: number };
 }
 
+export type SensorFormat = "full-frame" | "aps-c" | "micro-four-thirds" | "super-35";
+export type MoveEasing = "ease-in-out" | "linear" | "ease-in" | "ease-out";
+export const SENSOR_FORMATS: Record<SensorFormat, { label: string; widthMm: number }> = {
+  "full-frame": { label: "Full frame · 36mm", widthMm: 36 },
+  "aps-c": { label: "APS-C · 23.6mm", widthMm: 23.6 },
+  "micro-four-thirds": { label: "Micro Four Thirds · 17.3mm", widthMm: 17.3 },
+  "super-35": { label: "Super 35 · 24.9mm", widthMm: 24.9 },
+};
+
 export interface PrevizCamera {
   id: string;
   label: string;
   aspect: PrevizAspect;
   focalMm: number;
+  sensorFormat?: SensorFormat;
+  apertureF?: number;
+  focusDistanceM?: number;
   rollDeg?: number;
   position: Vec3;
   target: Vec3;
@@ -222,6 +254,97 @@ export interface PrevizCamera {
   moveTemplateId?: string;
   movePath?: CameraMovePath;
   moveDurationSec?: number;
+  moveEasing?: MoveEasing;
+  /** Evenly spaced authored in-between poses; A and B remain the endpoints. */
+  waypoints?: CameraPose[];
+}
+
+export type PrevizShotTransition = "cut" | "match-cut" | "cutaway" | "cross-dissolve" | "whip-pan" | "push" | "object-match" | "continuous-move" | "fade-through-black";
+export type PrevizCameraStitchMode = "hard-cut" | "continuous-camera";
+export interface PrevizSequenceTransition {
+  type: PrevizShotTransition;
+  durationSec: number;
+}
+export interface PrevizSequenceAudioTrack {
+  id: string;
+  url: string;
+  label: string;
+  startSec: number;
+  gain: number;
+}
+export interface PrevizSequenceSettings {
+  title?: string;
+  cameraMode?: PrevizCameraStitchMode;
+  matchMotion?: boolean;
+  preserveCharacterContinuity?: boolean;
+  preserveEnvironmentContinuity?: boolean;
+  suggestTransitions?: boolean;
+  syncAudio?: boolean;
+  outputAspect?: PrevizAspect;
+  outputLongSide?: number;
+  frameRate?: 24 | 25 | 30 | 60;
+  transitions?: Record<string, PrevizSequenceTransition>;
+  audioTracks?: PrevizSequenceAudioTrack[];
+}
+
+export type PrevizShotApproval = "draft" | "approved";
+export type PrevizShotWorkflowState = "previsualizing" | "ready-for-review" | "approved" | "generating" | "complete";
+
+export interface PrevizShotComment {
+  id: string;
+  revision: number;
+  author: string;
+  text: string;
+  createdAt: number;
+}
+
+export interface PrevizShotSceneSnapshot {
+  id: string;
+  name: string;
+  setPreset: SetPreset;
+  lightPreset: LightPreset;
+  exposure: number;
+  actors: PrevizActor[];
+  props: PrevizProp[];
+}
+
+export interface PrevizShotRevision {
+  revision: number;
+  label: string;
+  cameraId: string;
+  cameraSnapshot?: PrevizCamera;
+  sceneSnapshot?: PrevizShotSceneSnapshot;
+  dataUrl: string;
+  prompt: string;
+  previewCapturedAt?: number;
+  durationSec?: number;
+  references?: string[];
+  referenceProvenance?: Record<string, string>;
+  modelId?: string;
+  modelParams?: Record<string, unknown>;
+  sceneNumber?: number;
+  shotNumber?: number;
+  shotSize?: "establishing" | "wide" | "full" | "medium" | "close-up" | "extreme-close-up" | "insert";
+  cameraAngle?: "eye-level" | "low" | "high" | "overhead" | "dutch" | "point-of-view";
+  subject?: string;
+  dialogue?: string;
+  soundEffects?: string;
+  timeOfDay?: string;
+  atmosphere?: string;
+  screenDirection?: "left-to-right" | "right-to-left" | "static" | "intentional-reverse";
+  transition?: PrevizShotTransition;
+  transitionDurationSec?: number;
+  videoSourceInSec?: number;
+  lightingNotes?: string;
+  approvalState: PrevizShotApproval;
+  workflowState?: PrevizShotWorkflowState;
+  approvedAt?: number;
+  generatedResults?: { url: string; type?: string; createdAt?: number; modelId?: string; providerId?: string }[];
+  linkedNodeIds?: string[];
+  videoReferenceNodeIds?: string[];
+  runNodeId?: string;
+  comments?: PrevizShotComment[];
+  createdAt: number;
 }
 
 export interface PrevizSnap {
@@ -230,12 +353,62 @@ export interface PrevizSnap {
   cameraId: string;
   dataUrl: string;
   prompt: string;
+  previewCapturedAt?: number;
   durationSec?: number;
   createdAt: number;
+  /** Stable parent scene identity and frozen composition/camera at capture time. */
+  sceneId?: string;
+  sceneSnapshot?: PrevizShotSceneSnapshot;
+  cameraSnapshot?: PrevizCamera;
+  references?: string[];
+  referenceProvenance?: Record<string, string>;
+  modelId?: string;
+  modelParams?: Record<string, unknown>;
+  sceneNumber?: number;
+  shotNumber?: number;
+  shotSize?: "establishing" | "wide" | "full" | "medium" | "close-up" | "extreme-close-up" | "insert";
+  cameraAngle?: "eye-level" | "low" | "high" | "overhead" | "dutch" | "point-of-view";
+  subject?: string;
+  dialogue?: string;
+  soundEffects?: string;
+  timeOfDay?: string;
+  atmosphere?: string;
+  screenDirection?: "left-to-right" | "right-to-left" | "static" | "intentional-reverse";
+  transition?: PrevizShotTransition;
+  transitionDurationSec?: number;
+  videoSourceInSec?: number;
+  lightingNotes?: string;
+  approvalState?: PrevizShotApproval;
+  revision?: number;
+  revisionHistory?: PrevizShotRevision[];
+  approvedAt?: number;
+  workflowState?: PrevizShotWorkflowState;
+  runNodeId?: string;
+  comments?: PrevizShotComment[];
+  /** Populated by the shot-generation loop; kept with this revision, not the live scene. */
+  generatedResults?: { url: string; type?: string; createdAt?: number; modelId?: string; providerId?: string }[];
+  /** Canvas nodes linked to this revision, including prepared shot-generation runs. */
+  linkedNodeIds?: string[];
+  /** Typed video-source nodes created when this rendered shot is handed to another canvas node. */
+  videoReferenceNodeIds?: string[];
+}
+
+export interface PrevizMovePreset {
+  id: string;
+  label: string;
+  path: CameraMovePath;
+  durationSec: number;
+  easing?: MoveEasing;
+  poseA: CameraPose;
+  poseB: CameraPose;
+  waypoints?: CameraPose[];
 }
 
 export interface PrevizScene {
+  /** Stable identity shared by all shots staged in this scene; absent in older saved workflows. */
+  id?: string;
   name: string;
+  movePresets?: PrevizMovePreset[];
   setPreset: SetPreset;
   lightPreset: LightPreset;
   exposure: number;
@@ -244,6 +417,95 @@ export interface PrevizScene {
   props: PrevizProp[];
   cameras: PrevizCamera[];
   snaps: PrevizSnap[];
+  /** Optional sequence-level editorial settings; absent in legacy projects. */
+  sequenceSettings?: PrevizSequenceSettings;
+}
+
+export function snapshotPrevizScene(scene: PrevizScene): PrevizShotSceneSnapshot {
+  return {
+    id: scene.id ?? "legacy-scene",
+    name: scene.name,
+    setPreset: scene.setPreset,
+    lightPreset: scene.lightPreset,
+    exposure: scene.exposure,
+    actors: structuredClone(scene.actors),
+    props: structuredClone(scene.props),
+  };
+}
+
+/** Start an explicit new draft from an approved shot, preserving the exact approved revision. */
+export function reviseApprovedPrevizShot(shot: PrevizSnap, now = Date.now()): PrevizSnap {
+  if ((shot.approvalState ?? "draft") !== "approved") return shot;
+  const revision = shot.revision ?? 1;
+  const archived: PrevizShotRevision = {
+    revision,
+    label: shot.label,
+    cameraId: shot.cameraId,
+    cameraSnapshot: shot.cameraSnapshot ? structuredClone(shot.cameraSnapshot) : undefined,
+    sceneSnapshot: shot.sceneSnapshot ? structuredClone(shot.sceneSnapshot) : undefined,
+    dataUrl: shot.dataUrl,
+    prompt: shot.prompt,
+    previewCapturedAt: shot.previewCapturedAt,
+    durationSec: shot.durationSec,
+    references: [...(shot.references ?? [])],
+    referenceProvenance: structuredClone(shot.referenceProvenance ?? {}),
+    modelId: shot.modelId,
+    modelParams: shot.modelParams ? structuredClone(shot.modelParams) : undefined,
+    sceneNumber: shot.sceneNumber,
+    shotNumber: shot.shotNumber,
+    shotSize: shot.shotSize,
+    cameraAngle: shot.cameraAngle,
+    subject: shot.subject,
+    dialogue: shot.dialogue,
+    soundEffects: shot.soundEffects,
+    timeOfDay: shot.timeOfDay,
+    atmosphere: shot.atmosphere,
+    screenDirection: shot.screenDirection,
+    transition: shot.transition,
+    transitionDurationSec: shot.transitionDurationSec,
+    lightingNotes: shot.lightingNotes,
+    approvalState: "approved",
+    workflowState: shot.workflowState,
+    approvedAt: shot.approvedAt,
+    generatedResults: structuredClone(shot.generatedResults ?? []),
+    linkedNodeIds: [...(shot.linkedNodeIds ?? [])],
+    videoReferenceNodeIds: [...(shot.videoReferenceNodeIds ?? [])],
+    runNodeId: shot.runNodeId,
+    comments: structuredClone(shot.comments ?? []).filter((comment) => comment.revision === revision),
+    createdAt: shot.createdAt,
+  };
+  return {
+    ...shot,
+    revision: revision + 1,
+    approvalState: "draft",
+    workflowState: "previsualizing",
+    approvedAt: undefined,
+    runNodeId: undefined,
+    generatedResults: [],
+    linkedNodeIds: [],
+    videoReferenceNodeIds: [],
+    revisionHistory: [...(shot.revisionHistory ?? []), archived],
+    createdAt: now,
+  };
+}
+
+export function duplicatePrevizShot(shot: PrevizSnap, id: string, now = Date.now()): PrevizSnap {
+  return {
+    ...structuredClone(shot),
+    id,
+    label: `${shot.label} copy`,
+    approvalState: "draft",
+    workflowState: "previsualizing",
+    revision: 1,
+    revisionHistory: [],
+    approvedAt: undefined,
+    comments: [],
+    runNodeId: undefined,
+    generatedResults: [],
+    linkedNodeIds: [],
+    videoReferenceNodeIds: [],
+    createdAt: now,
+  };
 }
 
 export const ASPECT_OPTIONS: PrevizAspect[] = ["16:9", "9:16", "1:1", "2.39:1"];
@@ -267,13 +529,35 @@ export function exportDimensions(aspect: PrevizAspect, longSide = 960): { w: num
  * Convert a 35mm full-frame focal length (mm) into vertical FOV degrees for Three.js PerspectiveCamera.
  * Full-frame sensor is 36mm × 24mm (ratio 1.5); adapt sensor height cleanly to aspect ratio.
  */
-export function focalLengthToFov(focalMm: number, aspect: PrevizAspect = "16:9"): number {
+export function focalLengthToFov(focalMm: number, aspect: PrevizAspect = "16:9", sensorFormat: SensorFormat = "full-frame"): number {
   const mm = Math.max(FOCAL_MIN, Math.min(FOCAL_MAX, focalMm || 35));
   const r = aspectRatioValue(aspect);
+  const sensorWidth = SENSOR_FORMATS[sensorFormat]?.widthMm ?? SENSOR_FORMATS["full-frame"].widthMm;
   // Keep horizontal FOV faithful on wider ratios and vertical framing sensible on 9:16.
-  const sensorHeight = r >= 1 ? 36 / r : 36;
+  const sensorHeight = r >= 1 ? sensorWidth / r : sensorWidth;
   const fovRad = 2 * Math.atan(sensorHeight / (2 * mm));
   return Number(((fovRad * 180) / Math.PI).toFixed(2));
+}
+
+export interface DepthOfFieldEstimate {
+  nearM: number;
+  farM: number | null;
+  totalM: number | null;
+}
+
+/** Thin-lens hyperfocal estimate for a planning guide; the viewport does not apply optical blur. */
+export function estimateDepthOfField(focalMm: number, apertureF: number, focusDistanceM: number, sensorFormat: SensorFormat = "full-frame"): DepthOfFieldEstimate {
+  const f = Math.max(FOCAL_MIN, Math.min(FOCAL_MAX, Number(focalMm) || 35));
+  const n = Math.max(1, Math.min(22, Number(apertureF) || 2.8));
+  const focusMm = Math.max(0.2, Math.min(1000, Number(focusDistanceM) || 5)) * 1000;
+  const coc = (SENSOR_FORMATS[sensorFormat]?.widthMm ?? 36) / 1500;
+  const hyperfocal = (f * f) / (n * coc) + f;
+  const nearMm = (hyperfocal * focusMm) / (hyperfocal + focusMm - f);
+  const farDenominator = hyperfocal - (focusMm - f);
+  const farMm = farDenominator <= 0 ? null : (hyperfocal * focusMm) / farDenominator;
+  const nearM = Number((nearMm / 1000).toFixed(2));
+  const farM = farMm == null ? null : Number((farMm / 1000).toFixed(2));
+  return { nearM, farM, totalM: farM == null ? null : Number((farM - nearM).toFixed(2)) };
 }
 
 export function clampRoll(deg: number | undefined): number {
@@ -289,10 +573,14 @@ export function lerpVec3(a: Vec3, b: Vec3, t: number): Vec3 {
   return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 }
 
-export function interpolatePose(a: CameraPose, b: CameraPose, t: number): CameraPose {
+export function easeProgress(t: number, easing: MoveEasing = "ease-in-out"): number {
   const k = Math.max(0, Math.min(1, t));
-  // Smoothstep easing gives natural cinema dolly acceleration/deceleration.
-  const ease = k * k * (3 - 2 * k);
+  return easing === "linear" ? k : easing === "ease-in" ? k * k : easing === "ease-out" ? 1 - (1 - k) * (1 - k) : k * k * (3 - 2 * k);
+}
+
+export function interpolatePose(a: CameraPose, b: CameraPose, t: number, easing: MoveEasing = "ease-in-out"): CameraPose {
+  const k = Math.max(0, Math.min(1, t));
+  const ease = easeProgress(k, easing);
   const rollA = a.rollDeg ?? 0;
   const rollB = b.rollDeg ?? 0;
   const out: CameraPose = {
@@ -301,6 +589,8 @@ export function interpolatePose(a: CameraPose, b: CameraPose, t: number): Camera
     focalMm: Number(lerp(a.focalMm, b.focalMm, ease).toFixed(1)),
   };
   if (rollA !== 0 || rollB !== 0) out.rollDeg = Number(lerp(rollA, rollB, ease).toFixed(1));
+  if (a.apertureF != null || b.apertureF != null) out.apertureF = Number(lerp(a.apertureF ?? b.apertureF ?? 2.8, b.apertureF ?? a.apertureF ?? 2.8, ease).toFixed(1));
+  if (a.focusDistanceM != null || b.focusDistanceM != null) out.focusDistanceM = Number(lerp(a.focusDistanceM ?? b.focusDistanceM ?? 5, b.focusDistanceM ?? a.focusDistanceM ?? 5, ease).toFixed(2));
   return out;
 }
 
@@ -312,6 +602,12 @@ export const LIGHT_PRESETS: Record<LightPreset, { label: string; bg: string; fog
   studio: { label: "Studio", bg: "#1c2028", fog: "#1c2028", ambient: 0.85, key: "#ffffff", keyInt: 2.1, rim: "#cbd5e1", rimInt: 1.1, fill: "#94a3b8", floor: "#282e3a" },
   golden: { label: "Golden", bg: "#241918", fog: "#241918", ambient: 0.65, key: "#ffcf8c", keyInt: 2.5, rim: "#f97316", rimInt: 1.3, fill: "#fb7185", floor: "#2f2222" },
   neon: { label: "Neon", bg: "#0d0f1e", fog: "#0d0f1e", ambient: 0.45, key: "#38bdf8", keyInt: 2.0, rim: "#f472b6", rimInt: 2.2, fill: "#a855f7", floor: "#17182c" },
+  "three-point": { label: "Hollywood Three-Point", bg: "#11131a", fog: "#11131a", ambient: 0.55, key: "#fff1d6", keyInt: 2.8, rim: "#dbeafe", rimInt: 2.1, fill: "#93a4bd", floor: "#242832" },
+  "film-noir": { label: "Film Noir", bg: "#090a0d", fog: "#090a0d", ambient: 0.22, key: "#f8fafc", keyInt: 3.2, rim: "#cbd5e1", rimInt: 0.45, fill: "#111827", floor: "#101115" },
+  cyberpunk: { label: "Neon Cyberpunk", bg: "#10091b", fog: "#10091b", ambient: 0.3, key: "#22d3ee", keyInt: 2.8, rim: "#ec4899", rimInt: 2.8, fill: "#7c3aed", floor: "#1b1028" },
+  "soft-commercial": { label: "Soft Commercial", bg: "#dce5ef", fog: "#dce5ef", ambient: 1.05, key: "#fff7ed", keyInt: 1.8, rim: "#dbeafe", rimInt: 0.65, fill: "#e2e8f0", floor: "#aebdce" },
+  horror: { label: "Horror Low-Key", bg: "#090d0b", fog: "#090d0b", ambient: 0.18, key: "#b8d5bf", keyInt: 2.5, rim: "#64748b", rimInt: 0.45, fill: "#10251b", floor: "#111713" },
+  "studio-beauty": { label: "Studio Beauty", bg: "#20212a", fog: "#20212a", ambient: 0.95, key: "#fff0df", keyInt: 2.2, rim: "#fff7ed", rimInt: 1.0, fill: "#dbeafe", floor: "#32323b" },
 };
 
 export function createStarterScene(preset: SetPreset = "orbital"): PrevizScene {
@@ -592,6 +888,35 @@ const buildMarketSetting = (_lower: string, count: number): PrevizProp[] => {
 };
 
 /** Room interior: back wall, pillars, counter, hanging bulb and table/bench seating. */
+/** A wedding scene stages either a furnished chapel interior or a complete outdoor ceremony. */
+const buildWeddingSetting = (lower: string, _count: number): PrevizProp[] => {
+  if (/\b(church|chapel|cathedral)\b/.test(lower)) {
+    return [
+      stageProp("church", [0, 0, -1.8], 0, [8, 7, 12]),
+      stageProp("flower", [-3.1, 0, -5.5], 0, [0.8, 1.2, 0.8], "#f9a8d4"),
+      stageProp("flower", [3.1, 0, -5.5], 0, [0.8, 1.2, 0.8], "#f9a8d4"),
+    ];
+  }
+  const props: PrevizProp[] = [
+    stageProp("aisle-runner", [0, 0, 0.5], 0, [1.8, 0.04, 8]),
+    stageProp("wedding-arch", [0, 0, -3.2], 0, [3.2, 3.2, 0.5]),
+    stageProp("altar", [0, 0, -3.9], 0, [2.2, 1.1, 1]),
+    stageProp("flower", [-1.55, 0, -3], 0, [0.8, 1.2, 0.8], "#f9a8d4"),
+    stageProp("flower", [1.55, 0, -3], 0, [0.8, 1.2, 0.8], "#f9a8d4"),
+  ];
+  for (const z of [-1.8, -0.1, 1.6]) {
+    props.push(stageProp("pew", [-2, 0, z], 0, [1.8, 0.9, 0.65]));
+    props.push(stageProp("pew", [2, 0, z], 0, [1.8, 0.9, 0.65]));
+  }
+  return props;
+};
+
+const buildChurchSetting = (_lower: string, _count: number): PrevizProp[] => [
+  stageProp("church", [0, 0, -1.8], 0, [8, 7, 12]),
+  stageProp("flower", [-3.1, 0, -5.5], 0, [0.8, 1.2, 0.8], "#f9a8d4"),
+  stageProp("flower", [3.1, 0, -5.5], 0, [0.8, 1.2, 0.8], "#f9a8d4"),
+];
+
 const buildInteriorSetting = (_lower: string, count: number): PrevizProp[] => {
   const props: PrevizProp[] = [
     stageProp("wall", [0, 0, -4.6], 0, [9, 3.2, 0.3], "#3f3f46"),
@@ -660,6 +985,169 @@ const buildInCarCast = (lower: string, count: number): PrevizActor[] => {
   return out;
 };
 
+const buildMountainSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [
+    stageProp("box", [0, 0, -1], 0, [22, 0.08, 22], "#365314"),
+    stageProp("mountain-range", [0, 0, -10], 0, [23, 10, 10]),
+    stageProp("mountain", [-8, 0, -7], 0.12, [9, 7, 8]),
+    stageProp("mountain", [8, 0, -8], -0.1, [9, 7, 8]),
+  ];
+  const treeCount = Math.max(4, Math.min(10, Math.ceil(count / 2)));
+  for (let i = 0; i < treeCount; i++) {
+    const side = i % 2 ? 1 : -1;
+    const z = -5 + Math.floor(i / 2) * 2.2;
+    props.push(stageProp(i % 3 === 0 ? "pine" : "oak-tree", [side * (5 + layoutSeed(i, 2) * 2), 0, z], side * 0.12));
+  }
+  for (const [x, z] of [[-3, 2], [3.2, 1.5], [0, -2.5]] as const) props.push(stageProp("rock", [x, 0, z], 0.4));
+  return props;
+};
+
+const buildDesertSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [
+    stageProp("box", [0, 0, -1], 0, [24, 0.08, 22], "#d6a75d"),
+    stageProp("mountain-range", [0, 0, -11], 0, [24, 7, 9], "#a16207"),
+    stageProp("arch", [-5, 0, -6], 0.2, [4, 3.5, 1], "#b7793f"),
+  ];
+  for (let i = 0; i < Math.max(5, Math.min(12, count)); i++) {
+    const x = Number((-8 + layoutSeed(i, 4) * 16).toFixed(2));
+    const z = Number((-6 + layoutSeed(i, 9) * 12).toFixed(2));
+    props.push(stageProp(i % 3 === 0 ? "rock" : "bush", [x, 0, z], layoutSeed(i, 1) * 6.2,
+      i % 3 === 0 ? [1.4, 1, 1.4] : [1, 0.65, 1], i % 3 === 0 ? "#a16207" : "#787c3b"));
+  }
+  props.push(stageProp("sign", [5.8, 0, 2.8], 0.3));
+  return props;
+};
+
+const buildFarmSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [
+    stageProp("box", [0, 0, 0], 0, [20, 0.08, 20], "#4d7c0f"),
+    stageProp("house", [-2.8, 0, -4.2], 0, [5, 4, 4.5]),
+    stageProp("building", [4.2, 0, -5], 0, [5, 4.6, 4], "#991b1b"),
+    stageProp("fence", [0, 0, 2.8], 0, [13, 1.3, 0.2]),
+    stageProp("fence", [-6.5, 0, -1], Math.PI / 2, [8, 1.3, 0.2]),
+    stageProp("fence", [6.5, 0, -1], Math.PI / 2, [8, 1.3, 0.2]),
+    stageProp("sign", [0, 0, 3.4], 0.1),
+  ];
+  for (let i = 0; i < Math.max(4, Math.min(9, count)); i++) {
+    const x = -5 + layoutSeed(i, 5) * 10;
+    const z = 4 + layoutSeed(i, 8) * 3;
+    props.push(stageProp(i % 2 ? "tree" : "oak-tree", [Number(x.toFixed(2)), 0, Number(z.toFixed(2))]));
+  }
+  for (let i = 0; i < 4; i++) props.push(stageProp("crate", [-1.2 + i * 0.8, 0, 1.1], i * 0.12, [0.8, 0.8, 0.8], "#a16207"));
+  return props;
+};
+
+const buildHarborSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [
+    stageProp("box", [0, 0, -5], 0, [20, 0.08, 11], "#0369a1"),
+    stageProp("box", [0, 0, 1.5], 0, [16, 0.3, 5], "#78350f"), // broad timber quay
+    stageProp("building", [6.4, 0, 3.5], 0, [5, 7, 4], "#475569"),
+    stageProp("sign", [-6.4, 0, 2.5], 0.2),
+    stageProp("lamp", [-5.5, 0, 0], 0.1),
+    stageProp("lamp", [5.5, 0, 0], -0.1),
+  ];
+  const boats = Math.max(2, Math.min(6, count));
+  for (let i = 0; i < boats; i++) {
+    const x = Number((-6 + (i % 3) * 5.5).toFixed(2));
+    const z = -7 + Math.floor(i / 3) * 3.8;
+    props.push(stageProp("boat", [x, 0, z], i % 2 ? -0.14 : 0.04, [i % 2 ? 4.2 : 6, i % 2 ? 1.5 : 2, i % 2 ? 2 : 3]));
+  }
+  for (let i = 0; i < Math.min(6, Math.max(3, count)); i++) {
+    const x = -6 + i * 2.4;
+    props.push(stageProp("box", [x, 0, 3.5 + (i % 2) * 0.8], 0, [0.9, 0.8, 0.9], "#a16207"));
+  }
+  return props;
+};
+
+const buildTrainStationSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [
+    stageProp("box", [0, 0, 0], 0, [18, 0.08, 18], "#475569"),
+    stageProp("box", [0, 0, 0], 0, [5.5, 0.25, 17], "#cbd5e1"), // raised platform
+    stageProp("train", [0, 0, -0.5], 0, [15, 3.3, 3.2]),
+    stageProp("building", [0, 0, -7], 0, [10, 5, 3], "#64748b"),
+    stageProp("sign", [0, 0, 2.7], 0),
+    stageProp("lamp", [-2.2, 0, 4], 0),
+    stageProp("lamp", [2.2, 0, 4], 0),
+  ];
+  for (let i = 0; i < Math.max(2, Math.min(6, count)); i++) {
+    props.push(stageProp("bench", [-2 + (i % 2) * 4, 0, 1 + Math.floor(i / 2) * 1.5], 0));
+  }
+  for (const z of [-2.2, 2.2]) props.push(stageProp("box", [0, 0, z], 0, [0.12, 0.12, 18], "#1e293b")); // rails
+  return props;
+};
+
+const buildAirportSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [
+    stageProp("box", [0, 0, -1], 0, [18, 0.08, 24], "#334155"), // runway
+    stageProp("building", [7, 0, -7], 0, [8, 8, 5], "#94a3b8"),
+    stageProp("bus", [-7, 0, 1.5], 0, [6, 2, 2]),
+    stageProp("sign", [4.8, 0, 1], 0),
+  ];
+  const planes = Math.max(1, Math.min(4, count));
+  for (let i = 0; i < planes; i++) {
+    const x = planes === 1 ? 0 : (i % 2 === 0 ? -7.2 : 7.2);
+    const z = 2 + Math.floor(i / 2) * 7;
+    props.push(stageProp("airplane", [x, 0, z], 0, [12, 2.8, 10]));
+  }
+  for (let i = 0; i < 5; i++) props.push(stageProp("box", [-8 + i * 4, 0, -10], 0, [0.12, 0.12, 2.4], "#f8fafc"));
+  for (const x of [-8.5, 8.5]) {
+    props.push(stageProp("lamp", [x, 0, -4], 0));
+    props.push(stageProp("lamp", [x, 0, 5], 0));
+  }
+  for (let i = 0; i < Math.min(4, count); i++) props.push(stageProp("crate", [-3 + i * 1.8, 0, 7], 0, [0.7, 0.7, 0.7], "#a16207"));
+  return props;
+};
+
+const buildBedroomSetting = (_lower: string, _count: number): PrevizProp[] => [
+  stageProp("wall", [0, 0, -3.5], 0, [9, 3.4, 0.25], "#d6d3d1"),
+  stageProp("bed", [-0.2, 0, -0.3], 0, [3.2, 1.2, 3.5]),
+  stageProp("table", [-2.7, 0, -0.2], 0, [0.8, 0.65, 0.7], "#78350f"),
+  stageProp("table", [2.4, 0, -0.2], 0, [0.8, 0.65, 0.7], "#78350f"),
+  stageProp("lamp", [-2.7, 0, -0.2], 0, [0.45, 1.1, 0.45]),
+  stageProp("lamp", [2.4, 0, -0.2], 0, [0.45, 1.1, 0.45]),
+  stageProp("box", [0, 1.75, -3.3], 0, [2, 1.4, 0.2], "#7dd3fc"),
+  stageProp("box", [3.7, 0, 1.3], 0, [1.3, 1.1, 1.1], "#78350f"),
+];
+
+const buildClassroomSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [
+    stageProp("wall", [0, 0, -5], 0, [12, 4, 0.3], "#e7e5e4"),
+    stageProp("wall", [0, 1.4, -4.78], 0, [5, 1.3, 0.08], "#166534"), // chalkboard
+    stageProp("table", [0, 0, -3.8], 0, [2.1, 0.8, 0.6], "#a16207"),
+    stageProp("sign", [5.1, 0, -4.1], 0),
+  ];
+  const rows = Math.max(2, Math.min(5, Math.ceil(count / 3)));
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < 3; col++) {
+      const x = (col - 1) * 2.6;
+      const z = -1.8 + row * 2;
+      props.push(stageProp("table", [x, 0, z], 0, [1.5, 0.75, 0.7], "#a16207"));
+      for (const side of [-1, 1]) props.push(stageProp("pew", [x + side * 0.8, 0, z], side < 0 ? Math.PI : 0, [1.1, 0.75, 0.5]));
+    }
+  }
+  props.push(stageProp("bulb", [0, 3.1, 0], 0));
+  props.push(stageProp("lamp", [-5.2, 0, -0.2], 0));
+  return props;
+};
+
+const buildHospitalSetting = (_lower: string, count: number): PrevizProp[] => {
+  const props: PrevizProp[] = [
+    stageProp("wall", [0, 0, -5], 0, [14, 4, 0.3], "#e0f2fe"),
+    stageProp("sign", [0, 2, -4.7], 0),
+    stageProp("box", [0, 0, -4.7], 0, [0.3, 0.3, 0.04], "#22c55e"), // medical cross plaque
+    stageProp("bulb", [0, 3.2, 0], 0),
+    stageProp("lamp", [5.5, 0, -2], 0),
+  ];
+  const beds = Math.max(2, Math.min(5, count));
+  for (let i = 0; i < beds; i++) {
+    const x = (i - (beds - 1) / 2) * 2.6;
+    props.push(stageProp("bed", [x, 0, 0.2], 0, [2.1, 0.8, 2.4], "#bae6fd"));
+    props.push(stageProp("table", [x + 0.95, 0, -0.1], 0, [0.55, 0.6, 0.55], "#f8fafc"));
+    if (i < beds - 1) props.push(stageProp("wall", [x + 1.3, 0, 0.2], 0, [0.08, 2.2, 2.5], "#bae6fd"));
+  }
+  return props;
+};
+
 type SceneSettingDef = {
   key: string;
   label: string;
@@ -673,6 +1161,17 @@ type SceneSettingDef = {
 
 /** Ordered archetype table — first match wins (in-car before street, parking before street, park before forest). */
 const SCENE_SETTINGS: SceneSettingDef[] = [
+  { key: "airport", label: "Airport / Runway", match: /\b(airports?|runways?|airfields?)\b/, nouns: "planes?|airplanes?", qty: [1, 1, 4], build: buildAirportSetting },
+  { key: "trainStation", label: "Train Station", match: /\b(train stations?|railway stations?|subways?|metro stations?)\b/, nouns: "trains?", qty: [1, 1, 2], build: buildTrainStationSetting },
+  { key: "harbor", label: "Harbor", match: /\b(harbors?|harbours?|docks?|marinas?|ports?)\b/, nouns: "boats?|ships?", qty: [2, 3, 6], lightPreset: "golden", build: buildHarborSetting },
+  { key: "hospital", label: "Hospital Ward", match: /\b(hospitals?|wards?|clinics?|emergency rooms?)\b/, nouns: "beds?", qty: [2, 3, 5], lightPreset: "studio", build: buildHospitalSetting },
+  { key: "bedroom", label: "Bedroom", match: /\b(bedrooms?|hotel rooms?|guest rooms?|sleeping quarters?)\b/, nouns: "beds?", qty: [1, 1, 2], lightPreset: "studio", build: buildBedroomSetting },
+  { key: "classroom", label: "Classroom", match: /\b(classrooms?|lecture halls?|schoolrooms?)\b/, nouns: "students?|desks?", qty: [6, 15, 30], lightPreset: "studio", build: buildClassroomSetting },
+  { key: "farm", label: "Farm / Ranch", match: /\b(farms?|ranches?|barns?|farmsteads?)\b/, nouns: "trees?|crates?", qty: [4, 6, 9], build: buildFarmSetting },
+  { key: "desert", label: "Desert", match: /\b(deserts?|dunes?|badlands?|arid wastes?)\b/, nouns: "rocks?|bushes|shrubs?", qty: [5, 8, 12], lightPreset: "golden", build: buildDesertSetting },
+  { key: "mountain", label: "Mountain Vista", match: /\b(mountains?(?!\s+range)|alpine|mountainous|highlands?)\b/, nouns: "trees?|pines?", qty: [5, 8, 12], build: buildMountainSetting },
+  { key: "wedding", label: "Wedding Ceremony", match: /\b(weddings?|nuptials?|marriage ceremony)\b/, nouns: "guests?|people|chairs?", qty: [4, 8, 14], lightPreset: "soft-commercial", build: buildWeddingSetting },
+  { key: "church", label: "Church Interior", match: /\b(church|chapel|cathedral)\b/, nouns: "pews?|benches", qty: [4, 8, 12], lightPreset: "studio", build: buildChurchSetting },
   {
     key: "inCar",
     label: "In Car",
@@ -715,7 +1214,8 @@ export function generateSceneSetting(prompt: string): GeneratedSceneSetting | nu
 export function buildSceneFromPrompt(prompt: string, current?: PrevizScene): PrevizScene {
   const lower = prompt.toLowerCase();
   const preset: SetPreset =
-    /(airlock|orbital|station|spaceship|sci-?fi|cockpit)/.test(lower) ? "orbital"
+    /\b(train stations?|railway stations?|subways?|metro stations?)\b/.test(lower) ? current?.setPreset ?? "studio"
+      : /(airlock|orbital|station|spaceship|sci-?fi|cockpit)/.test(lower) ? "orbital"
       : /(alley|street|rain|cyberpunk|neon|rooftop)/.test(lower) ? "alley"
         : /(bottle|product|table|commercial|tvc|ad\b|can\b)/.test(lower) ? "tabletop"
           : current?.setPreset ?? "studio";
@@ -784,7 +1284,16 @@ export function buildSceneFromPrompt(prompt: string, current?: PrevizScene): Pre
   const isLow = /low[\s-]?angle|worm/.test(lower);
   const isHigh = /high[\s-]?angle|overhead|top[\s-]?down|bird/.test(lower);
   const isClose = /close[\s-]?up|tight/.test(lower);
-  const focalMm = isClose ? 50 : /wide/.test(lower) ? 24 : 35;
+  const parsedFocal = lower.match(/\b(14|18|24|35|50|85|135|200)\s?mm\b/);
+  const focalMm = parsedFocal ? Number(parsedFocal[1]) : isClose ? 50 : /wide/.test(lower) ? 24 : 35;
+  const sensorFormat: SensorFormat = /micro[ -]?four[ -]?thirds|mft/.test(lower) ? "micro-four-thirds"
+    : /aps[ -]?c/.test(lower) ? "aps-c"
+      : /super[ -]?35/.test(lower) ? "super-35" : "full-frame";
+  const apertureMatch = lower.match(/\bf\s*\/\s*(1\.4|2|2\.8|4|5\.6|8|11|16|22)\b/);
+  const apertureF = apertureMatch ? Number(apertureMatch[1]) : /shallow[ -]?depth|bokeh/.test(lower) ? 1.4 : 2.8;
+  const focusMatch = lower.match(/(?:focus(?: distance)?|focused at)\s+(\d+(?:\.\d+)?)\s?m\b/);
+  const focusDistanceM = focusMatch ? Math.max(0.3, Math.min(30, Number(focusMatch[1]))) : 5;
+  const moveEasing: MoveEasing = /constant speed|linear move/.test(lower) ? "linear" : /ease[ -]?in\b/.test(lower) ? "ease-in" : /ease[ -]?out\b/.test(lower) ? "ease-out" : "ease-in-out";
 
   const startPos: Vec3 = isHigh ? [0.4, 3.8, 3.6] : isLow ? [-0.6, 0.55, 5.2] : [0, 1.9, 6.2];
   const endPos: Vec3 = /push[\s-]?in|dolly[\s-]?in|zoom[\s-]?in/.test(lower)
@@ -800,11 +1309,15 @@ export function buildSceneFromPrompt(prompt: string, current?: PrevizScene): Pre
     label: isLow ? "Cam Low angle" : isHigh ? "Cam High angle" : isClose ? "Cam Close-up" : "Cam Wide",
     aspect,
     focalMm,
+    sensorFormat,
+    apertureF,
+    focusDistanceM,
+    moveEasing,
     position: startPos,
     target: [0, 1.2, -0.35],
     visible: true,
-    poseA: { position: startPos, target: [0, 1.2, -0.35], focalMm },
-    poseB: { position: endPos, target: [0, 1.25, -0.35], focalMm: isClose ? 65 : focalMm },
+    poseA: { position: startPos, target: [0, 1.2, -0.35], focalMm, apertureF, focusDistanceM },
+    poseB: { position: endPos, target: [0, 1.25, -0.35], focalMm: isClose ? 65 : focalMm, apertureF, focusDistanceM },
   };
   // Scene-setting generation: lay out a full environment when the prompt names one
   // ("street full of cars" → two lanes of cars between lit buildings, etc.).
@@ -844,9 +1357,23 @@ export function buildSceneFromPrompt(prompt: string, current?: PrevizScene): Pre
 
   // Spawn gallery props for scenery nouns named in the prompt (up to 3).
   const galleryMatchers: [RegExp, PropShape][] = [
-    [/\b(trees?|oaks?|forest|woods)\b/, "tree"],
+    [/\b(churches|church|chapels?|cathedrals?)\b/, "church"],
+    [/\b(wedding arches?|ceremony arches?)\b/, "wedding-arch"],
+    [/\b(aisle runners?|ceremony runners?)\b/, "aisle-runner"],
+    [/\b(altars?|altar tables?)\b/, "altar"],
+    [/\b(pews?|church benches)\b/, "pew"],
+    [/\b(oaks?|oak trees?)\b/, "oak-tree"],
+    [/\b(birch|birches|birch trees?)\b/, "birch"],
+    [/\b(willows?|weeping willows?)\b/, "willow"],
+    [/\b(mountain ranges?|ranges?)\b/, "mountain-range"],
+    [/\b(mountains?|peaks?|alpine peaks?)\b/, "mountain"],
+    [/\b(trees?|forest|woods)\b/, "tree"],
     [/\b(pines?|conifers?|spruce)\b/, "pine"],
     [/\b(palms?)\b/, "palm"],
+    [/\b(airplanes?|aircraft|planes?)\b/, "airplane"],
+    [/\b(trains?|locomotives?)\b/, "train"],
+    [/\b(boats?|ships?)\b/, "boat"],
+    [/\b(beds?|mattresses?)\b/, "bed"],
     [/\b(cars?|sedans?|vehicles?)\b/, "car"],
     [/\b(trucks?|lorries)\b/, "truck"],
     [/\b(buses)\b/, "bus"],
@@ -861,11 +1388,25 @@ export function buildSceneFromPrompt(prompt: string, current?: PrevizScene): Pre
     [/\b(columns?|pillars?)\b/, "pillar"],
   ];
   const settingShapes = new Set(base.props.map((p) => p.shape));
-  const matchedGallery = galleryMatchers.filter(([re, shape]) => re.test(lower) && !settingShapes.has(shape)).slice(0, 3);
+  const matchedGallery = galleryMatchers.filter(([re, shape]) => {
+    if (!re.test(lower) || settingShapes.has(shape)) return false;
+    if (shape === "tree" && /\b(oak|birch|willow)\b/.test(lower)) return false;
+    if (shape === "mountain" && /\bmountain ranges?\b/.test(lower)) return false;
+    return true;
+  }).slice(0, 3);
   matchedGallery.forEach(([, shape], i) => {
     const item = PROP_GALLERY.find((g) => g.shape === shape);
     if (item) base.props = [...base.props, createGalleryProp(item, base.props.length + i)];
   });
+
+  const requestedLight: LightPreset | undefined = /three[ -]?point|key light.*fill.*backlight/.test(lower) ? "three-point"
+    : /film noir|noir/.test(lower) ? "film-noir"
+      : /cyberpunk/.test(lower) ? "cyberpunk"
+        : /soft commercial|high[ -]?key|product soft/.test(lower) ? "soft-commercial"
+          : /horror|low[ -]?key|ominous/.test(lower) ? "horror"
+            : /beauty light|beauty studio|beauty setup/.test(lower) ? "studio-beauty"
+              : undefined;
+  if (requestedLight) base.lightPreset = requestedLight;
 
   base.cameras = [mainCam, ...base.cameras.slice(0, 2)];
   base.name = prompt.trim().slice(0, 32) || base.name;
@@ -892,6 +1433,12 @@ const LIGHT_CUES: Record<LightPreset, string> = {
   studio: "soft neutral key, even falloff across fabric",
   golden: "warm side key, long soft falloff",
   neon: "cyan-magenta rims with colored reflections on surfaces",
+  "three-point": "warm key, controlled fill, and cool backlight separating the subject",
+  "film-noir": "hard high-contrast key with deep shadow and restrained fill",
+  cyberpunk: "saturated cyan and magenta sources with strong colored edge light",
+  "soft-commercial": "broad high-key illumination with gentle fill and low contrast",
+  horror: "very low ambient fill, isolated directional key, and dark negative space",
+  "studio-beauty": "large soft frontal key, clean eye light, and a delicate rim",
 };
 
 /** Shot size for a camera→subject distance, shared by the current pose and a move's landing pose. */
@@ -931,7 +1478,8 @@ export function describeCameraShot(scene: PrevizScene, cam: PrevizCamera, souls?
         .map((a, i, arr) => {
           const side = arr.length === 1 ? "center" : i === 0 ? "left" : i === arr.length - 1 ? "right" : "center";
           const brief = a.soulId ? soulBrief(souls?.[a.soulId] ?? "") : "";
-          return `${a.label} (${side}, ${a.pose})${brief ? ` — ${brief}` : ""}`;
+          const appearance = [a.costume, a.expression, a.appearanceNotes].filter(Boolean).join(", ");
+          return `${a.label} (${side}, ${a.pose})${appearance ? ` [${appearance}]` : ""}${brief ? ` — ${brief}` : ""}`;
         })
         .join(", ")
     : "empty staging set";
@@ -942,7 +1490,8 @@ export function describeCameraShot(scene: PrevizScene, cam: PrevizCamera, souls?
   const lightDesc = `${LIGHT_PRESETS[scene.lightPreset].label.toLowerCase()} lighting — ${LIGHT_CUES[scene.lightPreset]}${practical ? `; practical glow from the ${practical.label.toLowerCase()}` : ""}`;
   // The move rides ahead of the cast so the silent 2,000-char cap trims identity briefs, never
   // the camera instruction — video composers must see "Camera move:" stated exactly once.
-  const text = `${angle} ${cam.focalMm}mm ${shot} (${cam.aspect}), ${scene.name} set with ${lightDesc}.${dutch}${move} Blocking: ${castDesc}.`;
+  const sensorName = SENSOR_FORMATS[cam.sensorFormat ?? "full-frame"]?.label ?? SENSOR_FORMATS["full-frame"].label;
+  const text = `${angle} ${cam.focalMm}mm ${shot} (${cam.aspect}, ${sensorName}, f/${cam.apertureF ?? 2.8}, focus ${cam.focusDistanceM ?? 5}m), ${scene.name} set with ${lightDesc}.${dutch}${move} Blocking: ${castDesc}.`;
   return text.length > SHOT_PROMPT_MAX ? text.slice(0, SHOT_PROMPT_MAX).trimEnd() : text;
 }
 
@@ -1593,6 +2142,7 @@ export function applyCameraMoveTemplate(cam: PrevizCamera, templateId: string): 
     moveTemplateId: tpl.id,
     movePath: tpl.path,
     moveDurationSec: tpl.durationSec,
+    waypoints: undefined,
   };
 }
 
@@ -1623,15 +2173,22 @@ export function setCameraRollDeg(cam: PrevizCamera, rollDeg: number): PrevizCame
 
 /** Sample camera pose at normalized time `t` (0..1), honoring curved paths like orbits, dives & barrel rolls. */
 export function sampleCameraMovePose(cam: PrevizCamera, t: number): CameraPose {
-  const k = Math.max(0, Math.min(1, t));
+  const rawK = Math.max(0, Math.min(1, t));
   if (!cam.poseA || !cam.poseB) {
     return { position: [...cam.position], target: [...cam.target], focalMm: cam.focalMm, rollDeg: clampRoll(cam.rollDeg) };
   }
   const a = cam.poseA;
   const b = cam.poseB;
+  if (cam.waypoints?.length) {
+    const poses = [a, ...cam.waypoints, b];
+    const scaled = rawK * (poses.length - 1);
+    const segment = Math.min(poses.length - 2, Math.floor(scaled));
+    return interpolatePose(poses[segment], poses[segment + 1], scaled - segment, cam.moveEasing);
+  }
   const path = cam.movePath ?? "linear";
+  const k = cam.moveEasing ? easeProgress(rawK, cam.moveEasing) : rawK;
 
-  if (path === "linear") return interpolatePose(a, b, k);
+  if (path === "linear") return interpolatePose(a, b, rawK, cam.moveEasing);
 
   if (path === "whipPan" || path === "whipTilt") {
     // Exponential snap curve: holds, whips rapidly mid-shot, locks crisply.

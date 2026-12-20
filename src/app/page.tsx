@@ -26,7 +26,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "A2E Flow — Build connected AI media workflows",
     description:
-      "One visual studio for AI video, image and audio. Connect models, compare outputs and check current Cheap.dev USD rates before running.",
+      "One visual studio for AI video, image and audio. Connect Cheap.dev or A2E.ai API access, compare outputs and review available pricing before running.",
     url: "https://a2eflow-jdsdev.vercel.app",
     siteName: "A2E Flow",
     images: [{ url: "/og.png", width: 1200, height: 630 }],
@@ -37,7 +37,7 @@ export const metadata: Metadata = {
 const FEATURES = [
   {
     title: "Estimate before you run",
-    body: "Every node shows a pre-run estimate and the run panel totals the scope. Check the live Cheap.dev USD catalog for the authoritative model price and billing unit.",
+    body: "Cheap.dev requests show live USD estimates when its catalog has an exact price and billing-unit match. Direct A2E.ai requests use published credit rates only for exact supported variants; unsupported requests stay unpriced. Named profiles may optionally show an approximate USD equivalent using a rate entered by the user.",
     proof: "Pre-run estimate per node and per run",
     visual: "cost",
   },
@@ -55,7 +55,7 @@ const FEATURES = [
   },
   {
     title: "Close the tab. Your render keeps going.",
-    body: "Generations run through Cheap.dev's media API gateway. Refresh, reopen, come back later — the canvas reattaches to the task and shows the result when it lands.",
+    body: "Generations run through your selected Cheap.dev or compatible A2E.ai API. Refresh, reopen, come back later — the canvas reattaches to the task and shows the result when it lands.",
     proof: "Runs resume automatically after a refresh",
     visual: "resume",
   },
@@ -91,19 +91,19 @@ const TEMPLATES = [
 const FAQ = [
   {
     q: "What does A2E Flow cost?",
-    a: "Explore the demo without login. The main canvas needs a free account — no product purchase, subscription, or access code. Real generations are billed separately through your Cheap.dev API usage against its prepaid USD balance.",
+    a: "Explore the demo without login. The main canvas needs a free account — no product purchase, subscription, or access code. Real generations are billed separately by the selected API provider.",
   },
   {
     q: "Are generations free too?",
-    a: "No. Real model runs use your Cheap.dev API token and are billed by Cheap.dev against your prepaid USD balance. Check the estimate before running and Cheap.dev's pricing catalog for current rates.",
+    a: "No. Real model runs require a token for Cheap.dev or compatible A2E.ai API access and are billed by that provider. A2E Flow shows live USD estimates for matched Cheap.dev requests and published credits for exact supported A2E requests; unsupported A2E variants stay unpriced.",
   },
   {
     q: "Is my API key safe?",
-    a: "It stays in your browser's local storage and is sent only to Cheap.dev's API host (cheap.dev). It never reaches our servers, and signing out wipes it from the browser. We literally cannot see it.",
+    a: "Plaintext API keys stay in your browser and are sent only to the selected provider. Workflow exports contain profile IDs, not keys. If you opt into account backup, the browser sends only an encrypted profile payload to Supabase; we cannot see the keys in plaintext.",
   },
   {
     q: "What powers A2E Flow?",
-    a: "A2E Flow is powered by A2E and Cheap.dev. You bring your own Cheap.dev API token; Cheap.dev's terms cover its API and billing.",
+    a: "A2E Flow supports Cheap.dev by default and compatible A2E.ai API access. You provide your own token, and the selected provider's terms cover API usage and billing.",
   },
 ];
 
@@ -137,7 +137,7 @@ function FeatureVisual({ kind }: { kind: string }) {
     return (
       <div className="rounded-xl border border-line bg-panel2 px-4 py-3">
         <div className="flex items-center gap-2 text-xs text-ink">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" /> rendering via Cheap.dev…
+          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" /> rendering via your API provider…
         </div>
         <div className="mt-2 text-[10px] text-mute">tab closed · reopened · task reattached ✓</div>
       </div>
@@ -192,6 +192,7 @@ export default async function Home() {
       {/* The showcase IS the background: a 3D reel behind the whole page */}
       <Showcase3D
         models={MODELS.map((m) => ({
+          id: m.id,
           name: m.name,
           kind: String(m.kind ?? "tool"),
           badge: m.badge ?? null,
@@ -230,11 +231,11 @@ export default async function Home() {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-[9px] text-mute sm:text-[10px]">
               <span className="inline-flex items-center gap-1.5"><Check className="text-emerald-300" size={12} />Free canvas access</span>
               <span className="hidden h-3 w-px bg-line sm:block" />
-              <span className="inline-flex items-center gap-1.5"><Check className="text-emerald-300" size={12} />Your Cheap.dev key stays in your browser</span>
+              <span className="inline-flex items-center gap-1.5"><Check className="text-emerald-300" size={12} />API tokens stay in your browser</span>
               <span className="hidden h-3 w-px bg-line sm:block" />
               <span className="inline-flex items-center gap-1.5"><Check className="text-emerald-300" size={12} />No A2E subscription</span>
             </div>
-            <p className="max-w-[52ch] text-[9px] leading-4 text-mute/80">Explore without signing in. Real generations use your Cheap.dev balance; see the current provider rates before you run.</p>
+            <p className="max-w-[52ch] text-[9px] leading-4 text-mute/80">Explore without signing in. Real generations are billed by Cheap.dev or your connected A2E.ai API account; check the selected provider&apos;s rates before you run.</p>
           </div>
         </div>
 
@@ -335,8 +336,8 @@ export default async function Home() {
             <strong className="font-medium text-ink">A free account</strong> saves your work and runs
             real generations — no product purchase, subscription, or access code.{" "}
             <strong className="font-medium text-ink">API usage is billed separately</strong> by
-            Cheap.dev against your prepaid USD balance. Current rates and billing units are pulled
-            from Cheap.dev&apos;s live catalog and refreshed automatically on the pricing page.
+            your selected API provider. Cheap.dev&apos;s live USD catalog powers estimates for Cheap.dev
+            requests; direct A2E.ai requests use published credits only for exact supported variants, otherwise they stay unpriced.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
             <Link href="/pricing" className="rounded-xl border border-accent/40 bg-accent/10 px-5 py-2.5 text-sm font-semibold text-ink transition hover:bg-accent/15">View live USD rates →</Link>

@@ -707,6 +707,22 @@ export function formatUsd(amount: number): string {
   }).format(amount);
 }
 
+/** Convert provider credits only using the user-entered per-profile rate; it is not a provider quote. */
+export function creditsToUsdAtRate(credits: number, usdPerCredit?: number): number | null {
+  return Number.isFinite(credits) && credits >= 0 && typeof usdPerCredit === "number" && Number.isFinite(usdPerCredit) && usdPerCredit > 0
+    ? credits * usdPerCredit
+    : null;
+}
+
+/** Provider credits remain the authoritative estimate denomination. */
+export function formatCredits(amount: number): string {
+  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(amount)} credits`;
+}
+
+export function formatEstimate(amount: number, unit: "usd" | "credits" = "usd"): string {
+  return unit === "credits" ? formatCredits(amount) : formatUsd(amount);
+}
+
 export function usdEstimateBasis(estimate: UsdCatalogEstimate): string {
   const unitLabel: Record<UsdBillingUnit, string> = {
     per_image: "image", per_output: "output", per_use: "use", per_request: "request",

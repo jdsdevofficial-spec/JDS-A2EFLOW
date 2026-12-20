@@ -23,7 +23,7 @@ import { TutorialModal } from "./components/TutorialModal";
 import { detectNewAccount, SEEN_KEY } from "./lib/onboarding";
 import { StoryboardModal, AuditModal, RouteOptimizerModal } from "./components/StudioModals";
 
-// Lazy-load the Three.js 3D Director Desk so WebGL stays out of the initial canvas bundle.
+// Lazy-load the Three.js Director Studio so WebGL stays out of the initial canvas bundle.
 const PrevizModal = lazy(() => import("./components/PrevizModal").then((m) => ({ default: m.PrevizModal })));
 
 // Restore the last session (or open a starter template) before first paint.
@@ -45,6 +45,8 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
   const theme = useStore((s) => s.settings.theme);
   const accent = useStore((s) => s.settings.accent);
   const modal = useStore((s) => s.modal);
+  const sidebarOpen = useStore((s) => s.sidebar);
+  const rightPanelOpen = useStore((s) => s.panel.open);
   const showcaseFamily = useStore((s) => s.showcaseFamily);
 
   // A run that was in flight when the page closed is still generating (and billing) on
@@ -66,10 +68,11 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
     const preset = DEMO_PRESETS.find((p) => p.id === id);
     if (!preset) return;
     const S = useStore.getState();
-    setActualOutputs(preset.outputs ?? null);
     // Same path as the demo's preset buttons: unsaved work asks first, a clean
-    // canvas simply becomes the setup the link promised.
-    S.load(preset.build());
+    // canvas simply becomes the setup the link promised. The confirmation flow
+    // applies this preset's demo outputs after the user chooses to switch.
+    if (!S.load(preset.build())) return;
+    setActualOutputs(preset.outputs ?? null);
     S.toast(
       preset.outputs
         ? `Loaded “${preset.name}” — runs land this workflow's actual model outputs`
@@ -122,6 +125,19 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+
+  // Escape closes a drawer just like tapping its scrim; at desktop widths panels
+  // remain ordinary columns and Escape keeps its usual canvas meaning.
+  useEffect(() => {
+    if (window.innerWidth >= 1100 || (!sidebarOpen && !rightPanelOpen)) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      useStore.getState().set({ sidebar: false });
+      useStore.getState().setPanel({ open: false });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sidebarOpen, rightPanelOpen]);
 
   // Leaving the page with work that is not safe yet — edits since the last Library
   // save, or failing local writes — gets the browser's leave warning.
@@ -186,16 +202,28 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
   return (
     <ReactFlowProvider>
       <div className="a2e-app-shell flex h-full w-full flex-col bg-bg text-ink">
+        <a className="a2e-skip-link" href="#workflow-canvas">Skip to workflow canvas</a>
         <TopBar />
-        <div className="flex min-h-0 flex-1">
+        <div className="a2e-canvas-stage relative flex min-h-0 flex-1">
           <Sidebar />
-          <main className="relative min-w-0 flex-1">
+          <main id="workflow-canvas" tabIndex={-1} aria-label="Workflow canvas" className="relative min-w-0 flex-1 outline-none">
             <Canvas />
             {/* Post-sign-in setup checklist — the signed-in canvas only; the
                 demo route never shows it (nothing there needs a token). */}
             {!isDemoRoute() && <FirstRunChecklist />}
           </main>
           <RightPanel />
+          {(sidebarOpen || rightPanelOpen) && (
+            <button
+              type="button"
+              className="a2e-panels-backdrop"
+              aria-label="Close open canvas panel"
+              onClick={() => {
+                useStore.getState().set({ sidebar: false });
+                useStore.getState().setPanel({ open: false });
+              }}
+            />
+          )}
         </div>
       </div>
       {modal === "key" && <ApiKeyModal />}
@@ -217,7 +245,7 @@ export default function App({ supabaseConfig = null }: { supabaseConfig?: Public
       {modal === "audit" && <AuditModal />}
       {modal === "optimize" && <RouteOptimizerModal />}
       {modal === "previz" && (
-        <Suspense fallback={<div className="fixed inset-0 z-[90] grid place-items-center bg-[#0c0e16]/95 text-xs text-mute">Loading 3D Director Desk…</div>}>
+        <Suspense fallback={<div className="fixed inset-0 z-[90] grid place-items-center bg-[#0c0e16]/95 text-xs text-mute">Loading Director Studio…</div>}>
           <PrevizModal />
         </Suspense>
       )}

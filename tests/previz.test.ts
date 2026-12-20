@@ -18,8 +18,12 @@ import {
   createStarterScene,
   describeCameraMove,
   describeCameraShot,
+  duplicatePrevizShot,
+  reviseApprovedPrevizShot,
+  snapshotPrevizScene,
   exportDimensions,
   focalLengthToFov,
+  estimateDepthOfField,
   interpolatePose,
   isLightShape,
   sampleCameraMovePose,
@@ -30,7 +34,11 @@ import {
   soulBrief,
   type PrevizCamera,
 } from "../src/lib/previz";
+import { analyzeShotContinuity, shotGenerationPrompt, totalPlannedDuration } from "../src/lib/previzProduction";
 import { collectStoryboardClips } from "../src/lib/storyboard";
+import { buildPrevizShotNode } from "../src/lib/previzShot";
+import { measurePrevizMetrics } from "../src/lib/previzMetrics";
+import { MODELS } from "../src/lib/registry";
 import { parseWorkflow, serializeWorkflow } from "../src/lib/workflowFormat";
 
 describe("3D Director Desk (previz)", () => {
@@ -55,6 +63,16 @@ describe("3D Director Desk (previz)", () => {
     expect(focalLengthToFov(35, "9:16")).toBeGreaterThan(normal);
   });
 
+  it("uses the selected sensor for field of view and gives a thin-lens depth-of-field estimate", () => {
+    expect(focalLengthToFov(35, "16:9", "aps-c")).toBeLessThan(focalLengthToFov(35, "16:9", "full-frame"));
+    const shallow = estimateDepthOfField(85, 1.4, 3, "full-frame");
+    const deep = estimateDepthOfField(24, 8, 3, "full-frame");
+    expect(shallow.totalM).not.toBeNull();
+    expect(deep.totalM).toBeGreaterThan(shallow.totalM!);
+    expect(shallow.nearM).toBeLessThan(3);
+    expect(shallow.farM).toBeGreaterThan(3);
+  });
+
   it("computes even export dimensions matching requested aspect ratio", () => {
     expect(aspectRatioValue("16:9")).toBeCloseTo(16 / 9, 4);
     expect(exportDimensions("16:9", 960)).toEqual({ w: 960, h: 540 });
@@ -77,6 +95,16 @@ describe("3D Director Desk (previz)", () => {
     expect(mid.focalMm).toBeCloseTo(39, 3);
   });
 
+  it("supports selectable movement curves and evenly spaced editable path waypoints", () => {
+    const a = { position: [0, 2, 6] as [number, number, number], target: [0, 1, 0] as [number, number, number], focalMm: 24, focusDistanceM: 2 };
+    const b = { position: [10, 2, 6] as [number, number, number], target: [0, 1, 0] as [number, number, number], focalMm: 50, focusDistanceM: 8 };
+    expect(interpolatePose(a, b, 0.25, "linear").position[0]).toBe(2.5);
+    expect(interpolatePose(a, b, 0.25, "ease-in").position[0]).toBeCloseTo(0.625);
+    expect(interpolatePose(a, b, 0.25, "ease-out").position[0]).toBeCloseTo(4.375);
+    const cam = { ...createStarterScene("studio").cameras[0], poseA: a, poseB: b, waypoints: [{ position: [5, 4, 3] as [number, number, number], target: [0, 1, 0] as [number, number, number], focalMm: 35, focusDistanceM: 4 }], moveEasing: "linear" as const };
+    expect(sampleCameraMovePose(cam, 0.5)).toMatchObject({ position: [5, 4, 3], focalMm: 35, focusDistanceM: 4 });
+  });
+
   it("builds a 3D blockout deterministically from natural language", () => {
     const scene = buildSceneFromPrompt("Three people meet at the airlock. Push in from a wide shot.");
     expect(scene.setPreset).toBe("orbital");
@@ -95,6 +123,11 @@ describe("3D Director Desk (previz)", () => {
     expect(table.setPreset).toBe("tabletop");
     expect(table.cameras[0].aspect).toBe("2.39:1");
     expect(table.cameras[0].focalMm).toBe(50);
+
+    const portrait = buildSceneFromPrompt("Dramatic portrait, slow dolly, 85mm APS-C f/1.4 focus distance 2.5m, film noir, ease-out");
+    expect(portrait.cameras[0]).toMatchObject({ focalMm: 85, sensorFormat: "aps-c", apertureF: 1.4, focusDistanceM: 2.5, moveEasing: "ease-out" });
+    expect(portrait.lightPreset).toBe("film-noir");
+    expect(describeCameraShot(portrait, portrait.cameras[0])).toContain("85mm");
   });
 
   it("describes camera blocking left-to-right with shot size and angle", () => {
@@ -106,15 +139,83 @@ describe("3D Director Desk (previz)", () => {
     expect(desc).toContain("16:9");
   });
 
+  it("reports adjacent-shot continuity issues and totals planned scene duration", () => {
+    const base = createStarterScene("studio");
+    const firstScene = snapshotPrevizScene(base);
+    const nextScene = structuredClone(firstScene);
+    nextScene.actors[0].costume = "blue coat";
+    nextScene.lightPreset = "neon";
+    const firstCamera = { ...base.cameras[0], position: [0, 2, 5] as [number, number, number], target: [0, 1, 0] as [number, number, number] };
+    const reverseCamera = { ...base.cameras[0], position: [0, 2, -5] as [number, number, number], target: [0, 1, 0] as [number, number, number] };
+    const shots = [
+      { id: "one", label: "One", durationSec: 2, cameraId: firstCamera.id, cameraSnapshot: firstCamera, sceneSnapshot: firstScene } as any,
+      { id: "two", label: "Two", durationSec: 4, cameraId: reverseCamera.id, cameraSnapshot: reverseCamera, sceneSnapshot: nextScene } as any,
+    ];
+    const findings = analyzeShotContinuity(shots);
+    expect(findings.some((finding) => finding.category === "cast" && finding.message.includes("visual blockout"))).toBe(true);
+    expect(findings.some((finding) => finding.category === "lighting")).toBe(true);
+    expect(findings.some((finding) => finding.category === "screen-direction")).toBe(true);
+    expect(totalPlannedDuration(shots)).toBe(6);
+    const generationPrompt = shotGenerationPrompt({ ...shots[1], prompt: "A quiet reverse angle", dialogue: "We made it.", soundEffects: "rain on glass", lightingNotes: "cool backlight", transition: "match-cut", shotSize: "close-up", cameraAngle: "low", subject: "Pilot at airlock" });
+    expect(generationPrompt).toContain("A quiet reverse angle");
+    expect(generationPrompt).toContain("Dialogue: We made it.");
+    expect(generationPrompt).toContain("Transition into next shot: match-cut");
+  });
+
+  it("reports revision-linked funnel timings and unit-safe estimate variance", () => {
+    const scene = createStarterScene("orbital");
+    scene.snaps = [{
+      id: "shot-kpi", label: "KPI shot", cameraId: "cam", dataUrl: "data:image/jpeg;base64,x", prompt: "Move in",
+      previewCapturedAt: 100, createdAt: 150, revision: 1, approvalState: "approved", approvedAt: 1000,
+    }];
+    const node = { id: "run-1", type: "model", position: { x: 0, y: 0 }, data: { previzShotId: "shot-kpi", previzShotRevision: 1 } } as any;
+    const metrics = measurePrevizMetrics(scene, [node], {
+      [node.id]: { status: "done", takes: [{ id: "take-1", createdAt: 4000, durationMs: 2000, modelId: "wan", modelName: "Wan", params: {}, results: [{ type: "video", url: "https://cdn.test/out.mp4" }], quoteCredits: 100, quoteUnit: "credits", runGateway: "a2e", coins: 120 }] },
+    });
+    expect(metrics.previewToShotMedianMs).toBe(50);
+    expect(metrics.approvalToGenerationRatePct).toBe(100);
+    expect(metrics.medianApprovalToRunMs).toBe(1000);
+    expect(metrics.medianApprovalToResultMs).toBe(3000);
+    expect(metrics.revisionLinkageRatePct).toBe(100);
+    expect(metrics.estimateVariance.creditsMeanAbsolutePct).toBe(20);
+    expect(metrics.estimateVariance.usdMeanAbsolutePct).toBeNull();
+  });
+
+  it("builds an approved shot run node with revision provenance, prompt, settings and a safe failure for unknown models", () => {
+    const model = MODELS.find((entry) => entry.kind === "video")!;
+    const shot = {
+      id: "shot-1", label: "Airlock push", cameraId: "cam-1", dataUrl: "data:image/jpeg;base64,frame", prompt: "Slow push toward the airlock.",
+      modelId: model.id, modelParams: { duration: 4 }, revision: 3, approvalState: "approved" as const, createdAt: 1, references: ["https://example.test/ref.jpg"], dialogue: "Hold the door.", transition: "match-cut" as const, shotNumber: 4,
+    };
+    const node = buildPrevizShotNode(shot, { x: 300, y: 500 });
+    expect(node.type).toBe("model");
+    expect(node.data.modelId).toBe(model.id);
+    expect(node.data.params.prompt).toContain(shot.prompt);
+    expect(node.data.params.prompt).toContain("Dialogue: Hold the door.");
+    expect(node.data.params.prompt).toContain("Transition into next shot: match-cut");
+    expect(node.data.params.duration).toBe(4);
+    expect(node.data.previzShotId).toBe(shot.id);
+    expect(node.data.previzShotRevision).toBe(3);
+    expect(node.data.manual).toBeDefined();
+    expect(() => buildPrevizShotNode({ ...shot, modelId: "missing-model" }, { x: 0, y: 0 })).toThrow(/video model/i);
+  });
+
   it("round-trips previzScene cleanly across workflow JSON and YAML", () => {
     const previzScene = createStarterScene("orbital");
     previzScene.cameras[0].rollDeg = -18;
-    const wf = { schemaVersion: 1, name: "Previz Test", nodes: [], edges: [], previzScene };
+    previzScene.cameras[0].sensorFormat = "aps-c";
+    previzScene.cameras[0].apertureF = 1.4;
+    previzScene.movePresets = [{ id: "move-a", label: "Custom push", path: "linear", durationSec: 3, easing: "ease-out", poseA: { position: [0, 2, 6], target: [0, 1, 0], focalMm: 35 }, poseB: { position: [0, 2, 3], target: [0, 1, 0], focalMm: 50 } }];
+    const storyboardPlan = { frameId: "frame-1", order: ["clip-2", "clip-1"], durations: { "clip-1": 2.5 }, sourceInSec: { "clip-2": 1.25 }, audioTracks: [{ id: "music-1", url: "https://cdn.test/music.mp3", label: "Music", startSec: 0.5, gain: 0.8 }], aspect: "16:9" as const, burnCaptions: false };
+    const wf = { schemaVersion: 1, name: "Previz Test", nodes: [], edges: [], previzScene, storyboardPlan };
     const json = serializeWorkflow(wf, "json");
     const yaml = serializeWorkflow(wf, "yaml");
     expect(parseWorkflow(json, "test.json").previzScene?.setPreset).toBe("orbital");
     expect(parseWorkflow(yaml, "test.yaml").previzScene?.actors).toHaveLength(3);
     expect(parseWorkflow(json, "test.json").previzScene?.cameras[0].rollDeg).toBe(-18);
+    expect(parseWorkflow(json, "test.json").previzScene?.cameras[0].sensorFormat).toBe("aps-c");
+    expect(parseWorkflow(json, "test.json").previzScene?.movePresets?.[0].label).toBe("Custom push");
+    expect(parseWorkflow(json, "test.json").storyboardPlan).toEqual(storyboardPlan);
   });
 
   it("supports ultra-wide/telephoto 12-200mm lenses and clamped Dutch angle roll", () => {
@@ -334,7 +435,7 @@ describe("3D Director Desk (previz)", () => {
   });
 
   it("ships an extensive prop gallery and spawns scenery props from prompts", () => {
-    // 26 curated shapes across 6 categories, each with a unique shape id and sane footprint.
+    // Curated shapes across 6 categories, each with a unique shape id and sane footprint.
     expect(PROP_GALLERY.length).toBeGreaterThanOrEqual(24);
     const shapes = new Set(PROP_GALLERY.map((i) => i.shape));
     expect(shapes.size).toBe(PROP_GALLERY.length);
@@ -346,9 +447,27 @@ describe("3D Director Desk (previz)", () => {
       expect(item.hint.length).toBeGreaterThan(0);
     }
     // Named essentials from the request are all present.
-    for (const shape of ["tree", "car", "house", "bridge", "pine", "truck", "bus", "fence", "bench"] as const) {
+    for (const shape of ["tree", "oak-tree", "birch", "willow", "mountain", "mountain-range", "car", "house", "building", "church", "wedding-arch", "aisle-runner", "altar", "pew", "bridge", "pine", "truck", "bus", "train", "boat", "airplane", "bed", "fence", "bench"] as const) {
       expect(shapes.has(shape)).toBe(true);
     }
+    expect(PROP_GALLERY.find((item) => item.shape === "car")?.hint).toMatch(/detailed visible cabin.*seats.*dashboard.*steering wheel/i);
+
+    // Species and terrain names resolve to their distinct gallery shapes.
+    const variedTrees = buildSceneFromPrompt("An oak tree, birch, and weeping willow");
+    expect(variedTrees.props.map((prop) => prop.shape)).toEqual(expect.arrayContaining(["oak-tree", "birch", "willow"]));
+    const alpine = buildSceneFromPrompt("A mountain range behind the valley");
+    expect(alpine.props.some((prop) => prop.shape === "mountain-range")).toBe(true);
+    expect(alpine.props.some((prop) => prop.shape === "mountain")).toBe(false);
+
+    // Wedding prompts assemble a reusable outdoor ceremony set or a detailed church interior.
+    const outdoorWedding = buildSceneFromPrompt("A romantic outdoor wedding ceremony with an aisle and floral arch");
+    expect(outdoorWedding.props.map((prop) => prop.shape)).toEqual(expect.arrayContaining(["wedding-arch", "aisle-runner", "altar", "pew", "flower"]));
+    expect(outdoorWedding.props.filter((prop) => prop.shape === "pew")).toHaveLength(6);
+    const churchWedding = buildSceneFromPrompt("A bride and groom wedding inside a church");
+    expect(churchWedding.props.some((prop) => prop.shape === "church")).toBe(true);
+    expect(churchWedding.props.filter((prop) => prop.shape === "flower")).toHaveLength(2);
+    const churchInterior = buildSceneFromPrompt("A quiet chapel interior");
+    expect(churchInterior.props.some((prop) => prop.shape === "church")).toBe(true);
 
     // Prompt parsing spawns matched scenery (capped at 3) standing on the floor.
     const scene = buildSceneFromPrompt("a car parked beside a house near the bridge");
@@ -459,6 +578,33 @@ describe("3D Director Desk (previz)", () => {
     expect(room.props.filter((p) => p.shape === "table")).toHaveLength(2);
     expect(room.props.some((p) => p.shape === "wall")).toBe(true);
 
+    // New location presets assemble deterministic, location-specific blocking sets.
+    const airport = buildSceneFromPrompt("airport with 2 planes");
+    expect(airport.props.filter((p) => p.shape === "airplane")).toHaveLength(2);
+    expect(airport.props.some((p) => p.shape === "building")).toBe(true);
+    const station = buildSceneFromPrompt("busy train station");
+    expect(station.setPreset).toBe("studio");
+    expect(station.props.some((p) => p.shape === "train")).toBe(true);
+    expect(station.props.some((p) => p.shape === "bench")).toBe(true);
+    const harbor = buildSceneFromPrompt("harbor with 3 boats");
+    expect(harbor.props.filter((p) => p.shape === "boat")).toHaveLength(3);
+    expect(harbor.props.some((p) => p.color === "#0369a1")).toBe(true);
+    const hospital = buildSceneFromPrompt("hospital ward with 3 beds");
+    expect(hospital.props.filter((p) => p.shape === "bed")).toHaveLength(3);
+    const bedroom = buildSceneFromPrompt("cozy bedroom");
+    expect(bedroom.props.some((p) => p.shape === "bed")).toBe(true);
+    const classroom = buildSceneFromPrompt("classroom with 12 students");
+    expect(classroom.props.filter((p) => p.shape === "table")).toHaveLength(13); // teacher desk + 12 student desks
+    const farm = buildSceneFromPrompt("farmhouse and barn on a farm");
+    expect(farm.props.filter((p) => p.shape === "building")).toHaveLength(1);
+    expect(farm.props.some((p) => p.shape === "fence")).toBe(true);
+    const desert = buildSceneFromPrompt("desert dunes at sunset");
+    expect(desert.props.some((p) => p.shape === "mountain-range")).toBe(true);
+    expect(desert.props.some((p) => p.color === "#d6a75d")).toBe(true);
+    const mountainSet = buildSceneFromPrompt("alpine mountain vista");
+    expect(mountainSet.props.some((p) => p.shape === "mountain-range")).toBe(true);
+    expect(mountainSet.props.some((p) => p.shape === "pine")).toBe(true);
+
     // Shot-only prompts keep the classic blockout behavior.
     const airlock = buildSceneFromPrompt("Three people meet at the airlock. Push in from a wide shot.");
     expect(airlock.setPreset).toBe("orbital");
@@ -531,5 +677,35 @@ describe("3D Director Desk (previz)", () => {
     // The neon alley set gets its own response cue.
     const alley = createStarterScene("alley");
     expect(describeCameraShot(alley, alley.cameras[0])).toContain("cyan-magenta rims");
+  });
+
+  it("archives approved shot revisions and duplicates as a fresh draft", () => {
+    const scene = { ...createStarterScene("orbital"), id: "scene-1" };
+    const camera = scene.cameras[0];
+    const shot = {
+      id: "shot-1", label: "Opening", cameraId: camera.id, dataUrl: "data:image/png;base64,preview",
+      prompt: "First prompt", durationSec: 4, createdAt: 10, sceneId: scene.id,
+      sceneSnapshot: snapshotPrevizScene(scene), cameraSnapshot: structuredClone(camera),
+      approvalState: "approved" as const, approvedAt: 20, revision: 1,
+      references: ["https://assets.test/ref.png"], referenceProvenance: { "https://assets.test/ref.png": "Licensed by studio" }, modelId: "a2e-video", modelParams: { video_time: 4 },
+      comments: [{ id: "note-1", revision: 1, author: "Director", text: "Keep horizon level", createdAt: 12 }],
+      generatedResults: [{ url: "https://assets.test/result.mp4", type: "video" }],
+    };
+    const revised = reviseApprovedPrevizShot(shot, 30);
+    expect(revised.revision).toBe(2);
+    expect(revised.approvalState).toBe("draft");
+    expect(revised.approvedAt).toBeUndefined();
+    expect(revised.revisionHistory).toHaveLength(1);
+    expect(revised.revisionHistory?.[0]).toMatchObject({
+      revision: 1, approvalState: "approved", prompt: "First prompt", references: ["https://assets.test/ref.png"],
+      referenceProvenance: { "https://assets.test/ref.png": "Licensed by studio" },
+      comments: [{ id: "note-1", revision: 1, author: "Director", text: "Keep horizon level", createdAt: 12 }],
+      generatedResults: [{ url: "https://assets.test/result.mp4" }],
+    });
+    revised.prompt = "New prompt";
+    expect(revised.revisionHistory?.[0].prompt).toBe("First prompt");
+
+    const copy = duplicatePrevizShot(shot, "shot-2", 40);
+    expect(copy).toMatchObject({ id: "shot-2", label: "Opening copy", approvalState: "draft", revision: 1, revisionHistory: [], generatedResults: [], linkedNodeIds: [] });
   });
 });

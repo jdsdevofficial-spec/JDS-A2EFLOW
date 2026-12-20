@@ -1,12 +1,16 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { apiGateway, auth } from "../lib/api";
 import { Boxes, ChevronDown, CornerDownRight, Layers, Play, Workflow } from "lucide-react";
 import { nodeLabel, useStore } from "../lib/store";
 import { canvasGroups, finishedOf, planRun, scopeEstimate } from "../lib/groupRun";
 import { runNodes, stopAll } from "../lib/engine";
+import { quoteNode } from "../lib/quote";
 import { isDemoRoute } from "../lib/demoMode";
 import { viability } from "../lib/dormant";
 import { Btn, cx } from "./ui";
-import { formatUsd } from "../lib/usdPricing";
+import { creditsToUsdAtRate, formatEstimate, formatUsd } from "../lib/usdPricing";
+import { credentialForProfile, listKeyProfiles } from "../lib/keyProfiles";
+import { useKeyProfiles } from "./useKeyProfiles";
 
 /**
  * Which part of the workflow this run covers.
@@ -26,6 +30,14 @@ export function RunScope() {
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
   const runtime = useStore((s) => s.runtime);
+  const keyProfiles = useKeyProfiles();
+  const defaultQuoteUnit = apiGateway(auth.baseUrl) === "a2e" ? "credits" as const : "usd" as const;
+  const formatTotal = (value: number, unit: "usd" | "credits") => formatEstimate(value, unit);
+  const nodeGateway = (id: string) => {
+    const node = nodes.find((item) => item.id === id);
+    const profile = node?.data?.apiKeyProfileId ? credentialForProfile(node.data.apiKeyProfileId) : null;
+    return apiGateway(profile?.baseUrl ?? auth.baseUrl);
+  };
   const settings = useStore((s) => s.settings);
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
@@ -34,6 +46,7 @@ export function RunScope() {
   const menuId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const runRequestHandler = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -64,7 +77,32 @@ export function RunScope() {
   }, [nodes, edges, runtime]);
   const plan = useMemo(() => planRun(nodes, edges, "group", live, viable), [nodes, edges, live, viable]);
   const everything = useMemo(() => planRun(nodes, edges, "everything", [], viable), [nodes, edges, viable]);
-  const estimate = (ids: string[]) => scopeEstimate(ids, (id) => runtime[id]?.quote);
+  const estimate = (ids: string[]) => {
+    const result = scopeEstimate(ids, (id) => runtime[id]?.quote);
+    const units = new Set(ids.filter((id) => typeof runtime[id]?.quote === "number").map((id) => runtime[id]?.quoteUnit ?? defaultQuoteUnit));
+    // Never add USD and A2E credits together into a meaningless single total.
+    return units.size > 1 ? { ...result, total: undefined } : result;
+  };
+  const estimateLabel = (ids: string[]) => {
+    const sums = { usd: 0, credits: 0, creditUsdEquivalent: 0 };
+    for (const id of ids) {
+      const item = runtime[id];
+      const unit = item?.quoteUnit ?? defaultQuoteUnit;
+      if (unit === "usd") sums.usd += item?.quote ?? 0;
+      if (unit === "credits" && typeof item?.quote === "number") {
+        sums.credits += item.quote;
+        const profileId = nodes.find((node) => node.id === id)?.data?.apiKeyProfileId;
+        const rate = keyProfiles.find((profile) => profile.id === profileId)?.usdPerCredit;
+        sums.creditUsdEquivalent += creditsToUsdAtRate(item.quote, rate) ?? 0;
+      }
+    }
+    const usd = sums.usd + sums.creditUsdEquivalent;
+    const labels = [
+      usd > 0 ? `≈ ${formatUsd(usd)}${sums.creditUsdEquivalent > 0 ? " (incl. credit equivalent)" : ""}` : "",
+      sums.credits > 0 ? `≈ ${formatTotal(sums.credits, "credits")}` : "",
+    ];
+    return labels.filter(Boolean).join(" + ") || "—";
+  };
   // A node with a result to show is one this run will keep — the executor reuses it, so it is not
   // work and must not be counted as work.
   const isDone = (id: string) => {
@@ -112,11 +150,17 @@ export function RunScope() {
     setOpen(false);
     setConfirm(null);
     await runNodes(ids, false, real);
-    const bad = ids.filter((i) => useStore.getState().runtime[i]?.status === "error").length;
-    useStore.getState().toast(
-      bad ? `${label} — ${ids.length} nodes, ${bad} failed` : `${label} finished — ${ids.length} node${ids.length > 1 ? "s" : ""}`,
-      bad ? "err" : "ok",
-    );
+    const runtime = useStore.getState().runtime;
+    const bad = ids.filter((i) => runtime[i]?.status === "error").length;
+    const partial = ids.map((id) => runtime[id]).filter((state) => !!state?.failedOutputs?.length);
+    const failedOutputs = partial.reduce((count, state) => count + (state.failedOutputs?.length ?? 0), 0);
+    const totalOutputs = partial.reduce((count, state) => count + (state.totalOutputs ?? state.failedOutputs?.length ?? 0), 0);
+    const message = bad
+      ? `${label} — ${bad} node${bad === 1 ? "" : "s"} failed${partial.length ? `; ${partial.length} returned partial outputs (${failedOutputs}/${totalOutputs} tasks failed)` : ""}`
+      : partial.length
+        ? `${label} finished with partial outputs — ${partial.length} node${partial.length === 1 ? "" : "s"}, ${failedOutputs}/${totalOutputs} tasks failed`
+        : `${label} finished — ${ids.length} node${ids.length > 1 ? "s" : ""}`;
+    useStore.getState().toast(message, bad ? "err" : partial.length ? "info" : "ok");
   };
 
   /** Select the scope's nodes so the execution path is visible on the canvas before the press. */
@@ -132,9 +176,9 @@ export function RunScope() {
    * the confirmation — "which nodes have no price?" must be answerable on the
    * same screen as the button that would send them.
    */
-  const go = (ids: string[], label: string, redo = false) => {
+  const go = async (ids: string[], label: string, redo = false) => {
     const S = useStore.getState();
-    if (!S.apiKeySet && !isDemoRoute()) { S.set({ modal: "key" }); setOpen(false); return; }
+    if (!S.apiKeySet && listKeyProfiles().length === 0 && !isDemoRoute()) { S.set({ modal: "key" }); setOpen(false); return; }
     if (!ids.length) { S.toast("Nothing in that scope to run.", "info"); setOpen(false); return; }
     const real = redo ? ids.filter((id) => viable(id).ok) : split(ids).willRun;
     if (!real.length) {
@@ -143,17 +187,34 @@ export function RunScope() {
       setOpen(false);
       return;
     }
+    const missingProfiles = real.filter((id) => {
+      const profileId = nodes.find((node) => node.id === id)?.data?.apiKeyProfileId;
+      return !!profileId && !credentialForProfile(profileId)?.apiKey;
+    });
+    if (missingProfiles.length) {
+      S.toast(`Run not sent — ${missingProfiles.length} node${missingProfiles.length === 1 ? " has" : "s have"} a missing API key profile. Choose another profile in the Inspector or restore it in API token settings.`, "err");
+      setOpen(false);
+      return;
+    }
+    const a2eNodes = real.filter((id) => nodeGateway(id) === "a2e");
+    if (a2eNodes.length) await Promise.all(a2eNodes.map((id) => quoteNode(id, { silent: true })));
     const e = estimate(real);
-    // Spend ceiling — the known part of the bill is enforceable even when some
-    // rates are not: if the priced nodes alone already exceed the budget, no
-    // confirmation makes that cheaper. Unknown rates are stated in the panel.
+    const a2eUnpriced = a2eNodes.filter((id) => useStore.getState().runtime[id]?.quoteUnit !== "credits");
+    if (a2eUnpriced.length > 0) {
+      S.toast(`A2E run not sent: ${a2eUnpriced.length} node${a2eUnpriced.length === 1 ? "" : "s"} lack an exact published credit-rate match. Use only priced model variants or switch that node's API key profile explicitly.`, "err");
+      setOpen(false);
+      return;
+    }
+    // Enforce the USD ceiling only against provider USD quotes. User-entered credit
+    // equivalents are informational and are not included in the budget total.
     const ceiling = S.settings.maxRunBudgetUsd ?? 0;
-    const known = e.total ?? real.reduce((a, id) => {
-      const q = runtime[id]?.quote;
-      return a + (typeof q === "number" && Number.isFinite(q) ? q : 0);
+    const knownUsd = real.reduce((sum, id) => {
+      const item = runtime[id];
+      return sum + ((item?.quoteUnit ?? defaultQuoteUnit) === "usd" && typeof item?.quote === "number" ? item.quote : 0);
     }, 0);
-    if (ceiling > 0 && known > ceiling) {
-      S.toast(`≈ ${formatUsd(known)} would exceed your ${formatUsd(ceiling)} per-run budget. Raise it in Canvas → Settings.`, "err");
+    const hasCheapDevNode = real.some((id) => nodeGateway(id) === "cheapdev");
+    if (hasCheapDevNode && ceiling > 0 && knownUsd > ceiling) {
+      S.toast(`≈ ${formatUsd(knownUsd)} in Cheap.dev USD estimates would exceed your ${formatUsd(ceiling)} per-run budget. Raise it in Canvas → Settings.`, "err");
       setOpen(false);
       return;
     }
@@ -165,14 +226,21 @@ export function RunScope() {
     void execute(ids, label, redo, real);
   };
 
+  runRequestHandler.current = () => { void go(everything.ids, "Workflow", true); };
+  useEffect(() => {
+    const onRunRequest = () => runRequestHandler.current?.();
+    window.addEventListener("workflow-run-request", onRunRequest);
+    return () => window.removeEventListener("workflow-run-request", onRunRequest);
+  }, []);
+
   /**
    * A price for what will actually be sent.
    *
    * "≈ $0.00" beside "3 missing an input" is true and useless: it reads as "this run is free" when the
    * truth is "this run sends nothing". When there is no work, say that instead of pricing it.
    */
-  const money = (e: ReturnType<typeof estimate>) =>
-    e.priced + e.unpriced === 0 ? "nothing to send" : e.unpriced ? `${e.unpriced} unpriced` : `≈ ${formatUsd(e.total ?? 0)}`;
+  const money = (e: ReturnType<typeof estimate>, ids: string[]) =>
+    e.priced + e.unpriced === 0 ? "nothing to send" : e.unpriced ? `${e.unpriced} unpriced` : estimateLabel(ids);
 
   /** One row in the menu: a scope, what it covers, what it costs, what it leaves out. */
   const Row = ({ icon, title, sub, ids, cost, onPress, disabled }: { icon: React.ReactNode; title: string; sub: string; ids: string[]; cost?: ReturnType<typeof estimate>; onPress: () => void; disabled?: boolean }) => {
@@ -188,7 +256,7 @@ export function RunScope() {
           <span className="block truncate text-[11px] font-semibold text-ink">{title}</span>
           <span className="block truncate text-[10px] text-mute">{sub}</span>
           <span className="mt-0.5 block font-mono text-[9px] text-mute/80">
-            {shape(ids)} · {money(e)}
+            {shape(ids)} · {money(e, ids)}
             {e.unpriced ? " · press Estimate first" : ""}
           </span>
         </span>
@@ -204,7 +272,7 @@ export function RunScope() {
           {/* The label carries the two numbers the press is judged on: how much work, how much money. */}
           <span className="ml-1 hidden font-mono text-[10px] opacity-80 md:inline">
             · {everything.ids.length} {everything.ids.length === 1 ? "node" : "nodes"} ·{" "}
-            {all.unpriced ? `${all.unpriced} unpriced` : all.total != null ? `≈ ${formatUsd(all.total)}` : "—"}
+            {all.unpriced ? `${all.unpriced} unpriced` : estimateLabel(everything.ids)}
           </span>
         </Btn>
         <Btn
@@ -230,21 +298,19 @@ export function RunScope() {
               (() => {
                 const e = estimate(confirm.real);
                 const unpricedIds = confirm.real.filter((id) => typeof runtime[id]?.quote !== "number");
-                const known = confirm.real.reduce((a, id) => {
-                  const q = runtime[id]?.quote;
-                  return a + (typeof q === "number" && Number.isFinite(q) ? q : 0);
-                }, 0);
+                const knownUsd = confirm.real.reduce((sum, id) => sum + ((runtime[id]?.quoteUnit ?? defaultQuoteUnit) === "usd" ? runtime[id]?.quote ?? 0 : 0), 0);
+                const pricedLabel = estimateLabel(confirm.real.filter((id) => typeof runtime[id]?.quote === "number"));
                 const ceiling = settings.maxRunBudgetUsd ?? 0;
                 return (
                   <div className="p-2.5" role="group" aria-label="Confirm run with unknown rates">
                     <div className="text-[9px] font-bold uppercase tracking-wider text-warn">Confirm run · unknown rates</div>
                     <p className="mt-1.5 text-[11px] leading-relaxed text-ink">
                       {confirm.real.length} to run · {split(confirm.ids).reuse.length} reused ·{" "}
-                      {confirm.real.length - unpricedIds.length} priced ≈ {formatUsd(known)} ·{" "}
+                      {confirm.real.length - unpricedIds.length} priced {pricedLabel} ·{" "}
                       <span className="font-semibold text-warn">{e.unpriced} with no live rate</span>
                     </p>
                     <div className="mt-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-1.5 text-[10px] leading-relaxed text-amber-200">
-                      <b>Rate unknown:</b> Cheap.dev bills these at its published price for the request — the app cannot show a number before it runs.
+                      <b>Rate unknown:</b> The selected provider handles billing, but A2E Flow has no verified price to show before these requests run. Check the relevant provider&apos;s current pricing.
                       <ul className="mt-1 space-y-0.5">
                         {unpricedIds.slice(0, 5).map((id) => {
                           const n = nodes.find((x) => x.id === id);
@@ -253,9 +319,9 @@ export function RunScope() {
                       </ul>
                       {unpricedIds.length > 5 && <div className="opacity-80">· and {unpricedIds.length - 5} more</div>}
                     </div>
-                    {ceiling > 0 && (
+                    {ceiling > 0 && confirm.real.some((id) => nodeGateway(id) === "cheapdev") && (
                       <p className="mt-1.5 text-[10px] leading-relaxed text-mute">
-                        Your {formatUsd(ceiling)} per-run budget: the priced part (≈ {formatUsd(known)}) is inside it —
+                        Your {formatUsd(ceiling)} per-run budget: known Cheap.dev USD estimates total {formatUsd(knownUsd)} —
                         unknown rates are not covered by any ceiling.
                       </p>
                     )}
@@ -302,11 +368,11 @@ export function RunScope() {
                   <div className="flex gap-1 px-2.5 pb-1.5">
                     {/* The cost belongs on the thing you press, not one screen away: the whole point
                         of choosing a scope is that a group is cheaper than the workflow. */}
-                    <button className="flex flex-1 items-center gap-1 rounded-md border border-line px-1.5 py-1 text-[9px] text-mute hover:text-ink" onClick={() => void go(one.ids, `Group “${g.title}”`)} disabled={!one.ids.length} title={`${shape(one.ids)} · ${money(willCost(one.ids))}`}>
-                      <Boxes size={9} /> This group · {money(willCost(one.ids))}
+                    <button className="flex flex-1 items-center gap-1 rounded-md border border-line px-1.5 py-1 text-[9px] text-mute hover:text-ink" onClick={() => void go(one.ids, `Group “${g.title}”`)} disabled={!one.ids.length} title={`${shape(one.ids)} · ${money(willCost(one.ids), one.ids)}`}>
+                      <Boxes size={9} /> This group · {money(willCost(one.ids), one.ids)}
                     </button>
                     <button className="flex flex-1 items-center gap-1 rounded-md border border-line px-1.5 py-1 text-[9px] text-mute hover:text-ink" onClick={() => void go(after.ids, `Group “${g.title}” and after`)} disabled={!after.ids.length} title="This group and everything it feeds">
-                      <CornerDownRight size={9} /> and after · {money(willCost(after.ids))}
+                      <CornerDownRight size={9} /> and after · {money(willCost(after.ids), after.ids)}
                     </button>
                   </div>
                 </div>

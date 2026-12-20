@@ -1,26 +1,25 @@
 # Getting started with A2E Flow
 
-The hosted A2E Flow deployment uses an account for the main canvas; the simulated `/demo` is public. Self-hosted installs without Supabase configuration open directly in local-only mode, so skip the sign-in step. The canvas is free; real model generations are not. Bring a Cheap.dev API token, and Cheap.dev bills usage against your balance. This guide covers account setup when enabled, connecting the API, building a graph, and running it.
+The hosted A2E Flow deployment uses an account for the main canvas; the simulated `/demo` is public. Self-hosted installs without Supabase configuration open directly in local-only mode, so skip the sign-in step. The canvas is free; real model generations are not. Connect a Cheap.dev API token or compatible A2E.ai API access; the selected provider handles billing. This guide covers account setup when enabled, connecting an API, building a graph, and running it.
 
 ## 1. Sign in (hosted or Supabase-enabled installs only)
 
 On a deployment with Supabase configured, choose **Sign in** and use its configured Google or email option. After authentication, you will be returned to the canvas. On a self-hosted deployment without Supabase, open `/dashboard` directly—no account is needed and workflows autosave in that browser.
 
-## 2. Get your Cheap.dev API token (~1 minute)
+## 2. Choose an API gateway
 
-1. Open **https://cheap.dev/account/token** and sign in or create a Cheap.dev account.
-2. Create (or copy) an API token — it starts with `sk_`.
-3. Add funds to your prepaid USD balance as needed at **https://cheap.dev/pricing**.
+A2E Flow uses Cheap.dev by default and also supports compatible direct A2E.ai API access.
 
-This token authenticates the app with Cheap.dev's AI media API gateway.
+- **Cheap.dev:** Create or copy a token at [cheap.dev/account/token](https://cheap.dev/account/token), and add funds at [cheap.dev/pricing](https://cheap.dev/pricing) as needed.
+- **A2E.ai API:** Choose this if you already have A2E API access and a token. A2E's pricing page lists API access on Pro and Ultra plans, not Free; its account, model access, pricing, and billing are managed by A2E.ai.
 
-## 3. Connect it to A2E Flow
+## 3. Connect your token to A2E Flow
 
-1. Open the app. Add your key from the **key button in the top bar** (reopen it any time from the same button).
-2. Paste your `sk_…` token. The API host is already set to `https://cheap.dev`.
+1. Open the app and click the **API token** button in the top bar.
+2. Choose **Cheap.dev** or **A2E.ai API**, then paste the token issued by that provider.
 3. Press **Test** — a green result means the token was accepted — then **Save**.
 
-Your token is stored only in this browser's localStorage and sent only to `cheap.dev`. It is never sent to A2E Flow's app server.
+Multiple named profiles can be stored in this browser, scoped separately to their API origins, and assigned to individual model nodes. Keys are sent directly to the selected provider, not to the A2E Flow app server. Cheap.dev requests may show live USD estimates. Direct A2E.ai requests show credit estimates only for exact variants mapped to A2E’s published pricing; unsupported variants stay unpriced. On a named profile, you can optionally enter your own USD-per-credit rate to show an approximate equivalent alongside credits; it is not an official provider quote. Local JSON backup contains plaintext device-saved keys; optional account backup encrypts profiles in-browser and requires the `credential_vault` table. Check the selected provider's current pricing before generating.
 
 ## 3. Meet the canvas
 
@@ -67,9 +66,9 @@ talking video → upscale).
 
 | Symptom | Fix |
 |---|---|
-| Red "unauthorized" / test fails | Re-copy the token from **cheap.dev/account/token** — it must start with `sk_` |
-| API host changed | Reset it to `https://cheap.dev` in the API token dialog |
+| Red "unauthorized" / test fails | Check that the token belongs to the gateway selected in API token settings, then copy it again from that provider |
+| API host changed | Choose Cheap.dev or A2E.ai API in the API token dialog; custom API hosts require explicit trust acknowledgement |
 | A prompt's counter is red / over | Trim the text — the model's limit is shown next to the counter |
 | Nothing runs | Make sure the nodes are wired (Prompt → model) and inside the run scope you picked |
 
-That's the whole loop: **Cheap.dev token → nodes → wires → run → results.** Welcome to A2E Flow.
+That's the whole loop: **API token → nodes → wires → run → results.** Welcome to A2E Flow.

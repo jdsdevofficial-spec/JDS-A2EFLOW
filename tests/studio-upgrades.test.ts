@@ -166,6 +166,12 @@ describe("storyboard, localize, entity vault, providers, mcp & templates", () =>
     expect(srt).toContain("00:00:05,000 --> 00:00:11,000");
     expect(buildFfmpegConcat(clips)).toContain("shot-01.mp4");
     expect(JSON.parse(buildEdlJson(clips)).totalDurationSec).toBe(11);
+    const trimmed = [{ ...clips[0], sourceInSec: 2, durationSec: 3 }];
+    expect(buildFfmpegConcat(trimmed)).toContain("inpoint 2.00");
+    expect(buildFfmpegConcat(trimmed)).toContain("outpoint 5.00");
+    const edl = JSON.parse(buildEdlJson(trimmed, "Trim test", [{ id: "music-1", url: "https://cdn.test/music.mp3", label: "Music", startSec: 1.5, gain: 0.7 }]));
+    expect(edl.clips[0]).toMatchObject({ sourceInSec: 2, sourceOutSec: 5, durationSec: 3 });
+    expect(edl.audioTracks[0]).toMatchObject({ label: "Music", startSec: 1.5, gain: 0.7 });
   });
 
   it("fans out localized variants inside a frame and mounts entities to frame members", () => {

@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CloudDownload, Download, Film, Image as ImageIcon, Link2, Loader2, Maximize2, Music, Package, Trash2, X } from "lucide-react";
 import { useStore } from "../lib/store";
 import { getDef } from "../lib/registry";
-import { downloadUrl } from "./MediaView";
-import { Btn, IconBtn, cx } from "./ui";
+import { downloadUrl, mediaFileExtension } from "./MediaView";
+import { Btn, IconBtn, Modal, cx } from "./ui";
 import type { Media, Result } from "../lib/types";
 import { historyFailures, type HistoryItem } from "../lib/history";
 import {
@@ -86,7 +86,7 @@ function expiry(it: { expiresInDays?: number; expiresAt?: number; expired?: bool
 /** Filesystem-safe base name for a download: `<node>_<n>`. */
 const baseName = (it: Item) => {
   const node = it.nodeName.replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "output";
-  const ext = it.type === "video" ? "mp4" : it.type === "audio" ? "mp3" : it.type === "image" ? "png" : "txt";
+  const ext = mediaFileExtension(it.url, it.type);
   return `${node}${it.index > 0 ? `-${it.index + 1}` : ""}.${ext}`;
 };
 
@@ -95,12 +95,13 @@ const baseName = (it: Item) => {
  * row offering its own download tab. Local (browser-rendered) files are marked because
  * they only live in this tab.
  */
-export function DownloadsView() {
+export function DownloadsView({ initialFilter = "all" }: { initialFilter?: "all" | Media } = {}) {
   const nodes = useStore((s) => s.nodes);
   const runtime = useStore((s) => s.runtime);
   const toast = useStore((s) => s.toast);
   const apiKeySet = useStore((s) => s.apiKeySet);
-  const [filter, setFilter] = useState<"all" | Media>("all");
+  const [filter, setFilter] = useState<"all" | Media>(initialFilter);
+  useEffect(() => setFilter(initialFilter), [initialFilter]);
   const [busy, setBusy] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Record<string, boolean>>(() => readHiddenDownloads());
   const [cache, setCache] = useState(() => getHistoryCache());
@@ -238,6 +239,7 @@ export function DownloadsView() {
     for (const i of all) if (!hidden[i.key]) c[i.type] = (c[i.type] ?? 0) + 1;
     return c;
   }, [all, hidden]);
+  const filterOptions: ("all" | Media)[] = initialFilter === "video" ? ["video"] : ["all", ...TYPE_ORDER.filter((t) => counts[t])];
 
   const save = async (it: Item) => {
     setBusy(it.key);
@@ -286,6 +288,15 @@ export function DownloadsView() {
 
   return (
     <div className="space-y-2.5 p-3">
+      {initialFilter === "video" && (
+        <div className="flex items-center gap-2 border-b border-line pb-2">
+          <Film size={14} className="text-accent" />
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-ink">Generated videos <span className="font-mono text-mute">{counts.video ?? 0}</span></div>
+            <div className="text-[9px] text-mute">Newest first · canvas results and available provider history</div>
+          </div>
+        </div>
+      )}
       {/* Always visible: this is the only way to pull results the canvas didn't produce. */}
       <div className="space-y-1.5">
         <Btn size="sm" variant="subtle" className="w-full" disabled={syncing} onClick={() => void sync(true, false)} title="Fetch finished tasks from every model family on your account; provider retention windows vary">
@@ -301,7 +312,7 @@ export function DownloadsView() {
       </div>
       {all.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {(["all", ...TYPE_ORDER.filter((t) => counts[t])] as ("all" | Media)[]).map((t) => (
+          {filterOptions.map((t) => (
             <button
               key={t}
               data-active={filter === t ? "1" : undefined}
@@ -353,7 +364,7 @@ export function DownloadsView() {
           </div>
           <p className="text-xs text-mute">{syncing ? "Scanning your account…" : "No finished media yet."}</p>
           <p className="mt-1 text-[10px] leading-relaxed text-mute">
-            Run a model node — or press <b className="text-ink">Load history</b> to pull finished tasks available through your Cheap.dev token.
+            Run a model node — or press <b className="text-ink">Load history</b> to pull finished tasks available through the selected API token.
           </p>
         </div>
       )}
@@ -411,19 +422,14 @@ export function DownloadsView() {
 /** Inline player for audio (the lightbox only handles images and video). */
 function PreviewDialog({ item, onClose, onSave }: { item: Item; onClose: () => void; onSave: () => void }) {
   return (
-    <div className="fixed inset-0 z-[110] grid place-items-center bg-black/70 p-6 backdrop-blur-sm" onClick={onClose}>
-      <div className="a2e-modal-surface w-full max-w-sm rounded-xl border border-line bg-panel p-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-2 flex items-center gap-2">
-          <Music size={13} className="text-mute" />
-          <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-ink">{baseName(item)}</span>
-          <IconBtn className="!h-6 !w-6" onClick={onClose} title="Close"><X size={12} /></IconBtn>
-        </div>
-        <audio src={item.url} controls autoPlay className="nodrag w-full" />
-        <div className="mt-2 flex justify-end gap-1.5">
-          <Btn size="sm" variant="subtle" onClick={onSave}><Download size={11} /> Save</Btn>
+    <Modal title={`Audio preview · ${baseName(item)}`} onClose={onClose} width={480}>
+      <div className="space-y-3 p-4">
+        <audio src={item.url} controls autoPlay aria-label={`Preview audio: ${baseName(item)}`} className="nodrag w-full" />
+        <div className="flex justify-end gap-1.5 border-t border-line pt-3">
+          <Btn size="sm" variant="subtle" onClick={onSave}><Download size={11} /> Save audio</Btn>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -482,7 +488,7 @@ function Thumb({ item, onOpen }: { item: Item; onOpen: () => void }) {
         // Dragging an <img> would otherwise send the *src text* of the thumbnail; the button's
         // dragstart already carries the real file URL, so the image must not start its own drag.
         // eslint-disable-next-line @next/next/no-img-element -- dynamic result media: arbitrary remote/blob URLs with runtime sizing, not LCP candidates
-        <img src={src} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" onError={() => setFailed(true)} />
+        <img src={src} alt="" loading="lazy" decoding="async" fetchPriority="low" draggable={false} className="h-full w-full object-cover" onError={() => setFailed(true)} />
       ) : (
         <span className="grid h-full w-full place-items-center text-mute"><Icon size={13} /></span>
       )}

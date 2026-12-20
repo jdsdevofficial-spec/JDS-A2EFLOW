@@ -32,7 +32,7 @@ const TOUR_STEPS = [
   {
     title: "Know the cost first",
     short: "Review the estimate",
-    body: "A2E Flow reads Cheap.dev’s live USD catalog and listed billing unit. A usable estimate appears when the selected model and request match unambiguously; otherwise the request stays unpriced, never guessed.",
+    body: "A2E Flow uses the selected gateway’s pricing source: Cheap.dev’s live USD catalog, or published A2E credit rates for exact supported requests. Other requests stay unpriced rather than guessed; an optional USD equivalent for A2E credits uses only a rate you enter.",
     focus: "price",
   },
   {
@@ -175,7 +175,7 @@ export function WorkflowTutorial() {
                 {active < TOUR_STEPS.length - 1 ? <button type="button" onClick={() => setActive((value) => Math.min(TOUR_STEPS.length - 1, value + 1))} className="inline-flex h-8 items-center gap-1 rounded-lg bg-violet-500 px-3.5 text-[9px] font-semibold text-white transition hover:bg-violet-400">Next step <ArrowRight size={11} /></button> : <Link href="/demo?setup=compare-samples" className="inline-flex h-8 items-center gap-1 rounded-lg bg-violet-500 px-3.5 text-[9px] font-semibold text-white transition hover:bg-violet-400">Try the sample canvas <ArrowRight size={11} /></Link>}
               </div>
             </div>
-            {active === TOUR_STEPS.length - 1 && <p className="mt-2 text-right text-[8px] text-white/35">Demo runs are simulated. Live generations use your Cheap.dev balance.</p>}
+            {active === TOUR_STEPS.length - 1 && <p className="mt-2 text-right text-[8px] text-white/35">Demo runs are simulated. Live generations use your selected API provider.</p>}
           </div>
         </div>
       </div>

@@ -4,7 +4,7 @@ import type { Media, Result } from "../lib/types";
 import { imageSeatTargets, nodeLabel, useStore } from "../lib/store";
 import { requestedRatio } from "../lib/fit";
 import { outputsOf } from "../lib/engine";
-import { uploadFile } from "../lib/api";
+import { apiGatewayLabel, auth, uploadFile } from "../lib/api";
 import { IconBtn, cx } from "./ui";
 import { MediaFrame } from "./MediaFrame";
 
@@ -13,9 +13,38 @@ export function useOutputs(id: string): Result[] {
   return useMemo(() => JSON.parse(key) as Result[], [key]);
 }
 
+const MEDIA_EXTENSIONS: Record<Media, Set<string>> = {
+  image: new Set(["png", "jpg", "jpeg", "webp", "gif", "avif", "bmp", "tif", "tiff"]),
+  video: new Set(["mp4", "webm", "mov", "m4v", "mkv", "avi"]),
+  audio: new Set(["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus"]),
+  text: new Set(["txt"]),
+};
+const DEFAULT_EXTENSION: Record<Media, string> = { image: "png", video: "mp4", audio: "mp3", text: "txt" };
+const MIME_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif",
+  "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/x-m4v": "m4v",
+  "audio/mpeg": "mp3", "audio/wav": "wav", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/aac": "aac", "audio/flac": "flac", "audio/opus": "opus",
+  "text/plain": "txt",
+};
+
+/** Keep downloads' file extension aligned with the real media URL or data-URL MIME type. */
+export function mediaFileExtension(url: string, type: Media): string {
+  let candidate = "";
+  if (url.startsWith("data:")) {
+    const mime = /^data:([^;,]+)/i.exec(url)?.[1]?.toLowerCase();
+    candidate = mime ? MIME_EXTENSIONS[mime] ?? "" : "";
+  } else {
+    try {
+      const pathname = new URL(url, "https://media.invalid").pathname;
+      candidate = /\.([a-z0-9]{2,5})$/i.exec(pathname)?.[1]?.toLowerCase() ?? "";
+    } catch { /* fall back to the default extension for this media kind */ }
+  }
+  return MEDIA_EXTENSIONS[type].has(candidate) ? candidate : DEFAULT_EXTENSION[type];
+}
+
 export async function downloadUrl(url: string, type: Media, filename?: string) {
-  const ext = type === "video" ? "mp4" : type === "audio" ? "mp3" : "png";
-  const name = filename || `a2e-${type}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "")}.${(url.split("?")[0].split(".").pop() || ext).slice(0, 4)}`;
+  const ext = mediaFileExtension(url, type);
+  const name = filename || `a2e-${type}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "")}.${ext}`;
   try {
     const r = await fetch(url);
     const b = await r.blob();
@@ -42,14 +71,15 @@ export function ResultView({ results, color, compact, box, deferVideo, nodeId }:
     return n?.type === "model" ? requestedRatio(n.data.params) : null;
   }, [nodeId, nodes]);
   const [frameBusy, setFrameBusy] = useState(false);
-  const useDeferredVideo = deferVideo ?? deferSetting;
+  // In canvas nodes, defer for decoder/memory pressure; standalone result panels mount player controls immediately.
+  const useDeferredVideo = deferVideo ?? (nodeId ? deferSetting : false);
   const view = (url: string, type: Media) => useStore.getState().set({ viewer: { url, type } });
   const toast = useStore((s) => s.toast);
   const uploadLocal = async (r: Result) => {
     if (!r.url) return;
     const S = useStore.getState();
     if (!S.apiKeySet) { S.set({ modal: "key" }); return; }
-    S.toast("Uploading local file through Cheap.dev…", "info");
+    S.toast(`Uploading local file through ${apiGatewayLabel(auth.baseUrl)}…`, "info");
     try {
       const blob = await (await fetch(r.url)).blob();
       const url = await uploadFile(new File([blob], `local-${Date.now()}.${blob.type.includes("video") ? "mp4" : blob.type.includes("audio") ? "mp3" : "png"}`, { type: blob.type || "application/octet-stream" }));

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -48,6 +49,15 @@ describe("library sidebar order", () => {
     for (const name of headings(html)) perSection.set(name, (perSection.get(name) ?? 0) + 1);
     const sectionCount = sections(html).length;
     for (const [name, n] of perSection) expect(n, `${name} rendered ${n} times`).toBeLessThanOrEqual(sectionCount);
+  });
+
+  it("provides a one-click and Escape path to clear a model search", () => {
+    const source = readFileSync(new URL("../src/components/Sidebar.tsx", import.meta.url), "utf8");
+    expect(source).toContain('aria-label="Clear model search"');
+    expect(source).toContain('e.key === "Escape" && q');
+    expect(source).toContain("e.stopPropagation()");
+    expect(source).toContain("onClick={clearSearch}");
+    expect(source).toContain("searchRef.current?.focus()");
   });
 
   it("shows A2E's own models before Seedance", () => {

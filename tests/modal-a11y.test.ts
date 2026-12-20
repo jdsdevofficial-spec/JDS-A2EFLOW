@@ -28,6 +28,10 @@ function withDom(): JSDOM {
 async function mountModal() {
   const { Modal } = await import("../src/components/ui");
   const dom = withDom();
+  const opener = dom.window.document.createElement("button");
+  opener.textContent = "Open test dialog";
+  dom.window.document.body.appendChild(opener);
+  opener.focus();
   const container = dom.window.document.createElement("div");
   dom.window.document.body.appendChild(container);
   const root = createRoot(container);
@@ -39,7 +43,7 @@ async function mountModal() {
     createElement("button", { "aria-label": "last" }, "last"),
   );
   await act(async () => root.render(el));
-  return { dom, container, root, closed: () => closed };
+  return { dom, container, root, opener, closed: () => closed };
 }
 
 describe("Modal accessibility", () => {
@@ -54,6 +58,26 @@ describe("Modal accessibility", () => {
     await act(async () => root.unmount());
   });
 
+  it("does not steal focus from a control that explicitly auto-focuses", async () => {
+    const { Modal } = await import("../src/components/ui");
+    const dom = withDom();
+    Object.defineProperties(dom.window.HTMLElement.prototype, {
+      attachEvent: { configurable: true, value: () => {} },
+      detachEvent: { configurable: true, value: () => {} },
+    });
+    const container = dom.window.document.createElement("div");
+    dom.window.document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => root.render(createElement(
+      Modal as any,
+      { title: "Search dialog", onClose: () => {} },
+      createElement("input", { autoFocus: true, "aria-label": "Search" }),
+    )));
+    expect(dom.window.document.activeElement).toBe(container.querySelector("input"));
+    await act(async () => root.unmount());
+    dom.window.close();
+  });
+
   it("Escape closes the dialog", async () => {
     const { dom, root, closed } = await mountModal();
     expect(closed()).toBe(0);
@@ -66,8 +90,8 @@ describe("Modal accessibility", () => {
     await act(async () => root.unmount());
   });
 
-  it("Tab wraps focus inside the dialog", async () => {
-    const { dom, root } = await mountModal();
+  it("Tab wraps focus inside and returns focus to the opener when dismissed", async () => {
+    const { dom, root, opener } = await mountModal();
     const dialog = dom.window.document.querySelector("[role=dialog]") as HTMLElement;
     const last = dom.window.document.querySelector("[aria-label=last]") as HTMLElement;
     last.focus();
@@ -84,5 +108,7 @@ describe("Modal accessibility", () => {
       dom.window.document.querySelector("[aria-label='Close dialog']"),
     );
     await act(async () => root.unmount());
+    expect(dom.window.document.activeElement).toBe(opener);
+    dom.window.close();
   });
 });

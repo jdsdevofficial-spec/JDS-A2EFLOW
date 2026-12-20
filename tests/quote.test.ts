@@ -53,9 +53,57 @@ beforeEach(async () => {
   }));
   await featurePricing(true);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  useStore.getState().setApi("", api.A2E_BASE);
+  useStore.getState().setApi("sk_test", api.DEFAULT_BASE);
+  vi.unstubAllGlobals();
+});
 
 describe("USD catalog estimates", () => {
+  it("prevents changing the token or gateway while a task is in flight", () => {
+    const n = model("a2e-image", { model_type: "a2e-v3", resolution: "2K" });
+    useStore.getState().setRuntime(n.id, { status: "processing" });
+
+    expect(useStore.getState().setApi("a2e_test_key", api.A2E_BASE)).toBe(false);
+    expect(api.auth.baseUrl).toBe(api.DEFAULT_BASE);
+  });
+
+  it("clears stale Cheap.dev estimates when switching the active gateway", () => {
+    const n = model("a2e-image", { model_type: "a2e-v3", resolution: "2K" });
+    useStore.getState().setRuntime(n.id, { quote: 0.25, quoteBasis: "Cheap.dev catalog · per use" });
+
+    useStore.getState().setApi("a2e_test_key", api.A2E_BASE);
+
+    expect(useStore.getState().runtime[n.id]?.quote).toBeNull();
+    expect(useStore.getState().runtime[n.id]?.quoteBasis).toBeUndefined();
+    expect(useStore.getState().baseUrl).toBe(api.A2E_BASE);
+  });
+
+  it("uses only a matching A2E-published credit rate on the direct gateway", async () => {
+    const n = withPrompt(model("a2e-image", { model_type: "zimage", resolution: "2K", max_images: 2 }));
+    api.setAuth("a2e_test_key", api.A2E_BASE);
+    vi.mocked(fetch).mockClear();
+
+    await quoteNode(n.id, { silent: true });
+
+    expect(q(n.id)).toBe(16);
+    expect(useStore.getState().runtime[n.id]?.quoteUnit).toBe("credits");
+    expect(useStore.getState().runtime[n.id]?.quoteBasis).toContain("A2E published price");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("never applies Cheap.dev rates to requests sent through the direct A2E API", async () => {
+    const n = withPrompt(model("a2e-image", { model_type: "a2e-v3", resolution: "2K" }));
+    api.setAuth("a2e_test_key", api.A2E_BASE);
+    vi.mocked(fetch).mockClear();
+
+    await quoteNode(n.id, { silent: true });
+
+    expect(q(n.id)).toBeNull();
+    expect(useStore.getState().runtime[n.id]?.quoteError).toMatch(/No verified A2E published credit rate matches/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("auto-prices all workflow models without a load-time toast", async () => {
     const n = withPrompt(model("a2e-image", { model_type: "a2e-v3", resolution: "2K" }));
     const before = useStore.getState().toasts.length;

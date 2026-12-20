@@ -109,7 +109,7 @@ function PortRow({ nodeId, port, params, manual, collapsed, showHints, onParams,
               {c.idx != null && <span className="rounded bg-cyan-500/15 px-1 font-mono text-[9px] text-cyan-300" title="This edge carries parsed prompt (index)">#{c.idx + 1}</span>}
               {c.cnt > 1 && <span className="font-mono text-mute">×{c.cnt}</span>}
               {c.cnt === 0 && !isText && <span className="text-amber-400" title="Upstream has no output yet — will run first">·</span>}
-              <button className="nodrag grid h-4 w-4 place-items-center rounded text-mute hover:bg-red-500/20 hover:text-red-400" onClick={() => useStore.getState().deleteEdge(c.eid)}><X size={9} /></button>
+              <button type="button" aria-label={`Remove connection from ${c.title}`} className="nodrag grid h-4 w-4 place-items-center rounded text-mute hover:bg-red-500/20 hover:text-red-400" onClick={() => useStore.getState().deleteEdge(c.eid)}><X size={9} /></button>
             </div>
           ))}
         </div>
@@ -202,6 +202,9 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
   const main = fields.filter((f) => !f.adv);
   const adv = fields.filter((f) => f.adv);
   const collapsed = !!data.collapsed;
+  const nodeAccessibleName = String(data.title || def.name);
+  const runStateLabel: Record<string, string> = { queued: "queued", awaitingApproval: "awaiting approval", submitting: "submitting", uploading: "uploading", processing: "generating", resuming: "resuming", done: "completed", skipped: "skipped", error: "failed" };
+  const runAnnouncement = rt && rt.status !== "idle" ? `${nodeAccessibleName}: ${runStateLabel[rt.status] ?? rt.status}${rt.status === "error" && rt.error ? `. ${rt.error}` : ""}` : "";
   // "resuming" counts as running: the task is live on A2E and the node must not look idle.
   const running = !!rt && ["queued", "awaitingApproval", "submitting", "uploading", "processing", "resuming"].includes(rt.status);
   const elapsed = useElapsed(running, rt?.startedAt);
@@ -378,6 +381,9 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
         </div>
       )}
 
+      {/* Announce phase changes without also announcing the ticking elapsed-time label. */}
+      {runAnnouncement && <span className="sr-only" role={rt?.status === "error" ? "alert" : "status"} aria-atomic="true">{runAnnouncement}</span>}
+
       {/* status / result */}
       {(rt && rt.status !== "idle") || rt?.message ? (
         <div className="space-y-1.5 border-t border-line px-2.5 py-2">
@@ -420,9 +426,24 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
                   </button>
                 )}
               </div>
-              <button className="nodrag shrink-0 text-danger opacity-80 hover:opacity-100" onClick={() => void rerunNode(id)} title="Retry this node — finished upstream is reused"><RotateCcw size={12} /></button>
+              <button type="button" aria-label={`Retry ${nodeAccessibleName}; completed upstream nodes will be reused`} className="nodrag shrink-0 text-danger opacity-80 hover:opacity-100" onClick={() => void rerunNode(id)} title="Retry this node — finished upstream is reused"><RotateCcw size={12} /></button>
             </div>
           )}
+          {done && rt?.failedOutputs?.length ? (
+            <div role="status" aria-label="Partial output warning" className="space-y-1 rounded-lg border border-amber-500/35 bg-amber-500/5 p-2 text-[10px] text-amber-200">
+              <div className="flex items-start gap-1.5">
+                <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                <span className="min-w-0 flex-1">Partial output: {rt.failedOutputs.length} of {rt.totalOutputs ?? rt.failedOutputs.length + (rt.results?.length ?? 0)} tasks failed; available results are shown below.</span>
+              </div>
+              <details className="pl-5 text-amber-100/80">
+                <summary className="cursor-pointer select-none">Failure details</summary>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                  {rt.failedOutputs.slice(0, 3).map((failure, index) => <li key={`${index}-${failure}`} className="break-words">{failure}</li>)}
+                  {rt.failedOutputs.length > 3 && <li>{rt.failedOutputs.length - 3} more task failures</li>}
+                </ul>
+              </details>
+            </div>
+          ) : null}
           {done && toPreview && (
             <div className="rounded-lg border border-dashed border-line py-2 text-center text-[10px] text-mute">Output shown in the connected Preview</div>
           )}
@@ -438,7 +459,7 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
                       type="button"
                       className="nodrag px-1.5 py-0.5 font-mono"
                       onClick={() => useStore.getState().activateTake(id, take.id)}
-                      title={`${take.modelName}${take.quoteUsd != null ? ` · est $${take.quoteUsd.toFixed(2)}` : ""}${take.coins != null && take.coins > 0 ? ` · charged ${formatUsd(gatewayCoinsToUsd(take.coins))}` : ""} · ${new Date(take.createdAt).toLocaleTimeString()}`}
+                      title={`${take.modelName}${take.quoteUsd != null ? ` · est $${take.quoteUsd.toFixed(2)}` : take.quoteCredits != null ? ` · est ${take.quoteCredits} credits` : ""}${take.coins != null && take.coins > 0 ? ` · charged ${take.runGateway === "a2e" ? `${take.coins} credits` : take.runGateway === "custom" ? `${take.coins} provider units (reported)` : formatUsd(gatewayCoinsToUsd(take.coins))}` : ""} · ${new Date(take.createdAt).toLocaleTimeString()}`}
                     >
                       v{idx + 1}
                     </button>

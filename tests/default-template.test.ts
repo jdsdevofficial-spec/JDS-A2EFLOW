@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { DEFAULT_TEMPLATE_ID, TEMPLATES } from "../src/lib/templates";
 import { MODELS, getDef } from "../src/lib/registry";
 import { buildRequest } from "../src/lib/engine";
@@ -10,6 +11,13 @@ import { useStore } from "../src/lib/store";
  */
 describe("default canvas template", () => {
   const t = TEMPLATES.find((x) => x.id === DEFAULT_TEMPLATE_ID);
+
+  it("gives template search an actionable empty state that resets both filters", () => {
+    const source = readFileSync(new URL("../src/components/Overlays.tsx", import.meta.url), "utf8");
+    expect(source).toContain("No templates match those filters.");
+    expect(source).toContain("Clear search &amp; filters");
+    expect(source).toContain('setQuery(""); setCategory("All")');
+  });
 
   it("exists, and is reachable by id rather than by list position", () => {
     expect(t).toBeTruthy();

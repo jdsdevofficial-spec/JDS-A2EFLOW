@@ -15,12 +15,12 @@ export default function RefundsPage() {
           <p>The A2E Flow canvas is free to use; we do not charge for product access or sell subscriptions.</p>
         </section>
         <section className="space-y-2 text-sm leading-relaxed text-mute">
-          <h2 className="text-base font-semibold text-ink">Cheap.dev API usage is separate</h2>
+          <h2 className="text-base font-semibold text-ink">Third-party API usage is separate</h2>
           <p>
-            Real model runs use your Cheap.dev API token and are billed by Cheap.dev against your
-            prepaid USD balance. Any billing questions, balance top-ups, or refund requests for that usage
-            must be handled with Cheap.dev under its own billing and refund terms. We cannot refund
-            charges collected by Cheap.dev.
+            Real model runs use a token for your selected provider, such as Cheap.dev or compatible
+            A2E.ai API access. Usage is billed by that provider under its own billing and refund
+            terms. Any balance, usage charge, or refund request must be handled with the provider
+            that received the request; A2E Flow cannot refund third-party API charges.
           </p>
         </section>
       </main>

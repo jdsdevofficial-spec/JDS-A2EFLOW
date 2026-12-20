@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Eye, Fingerprint, Frame, Search, StickyNote, Type, Image as ImageIcon, Film, AudioLines, PanelLeftClose, GripVertical, ListOrdered, RotateCcw, Play } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, Eye, Fingerprint, Frame, Search, StickyNote, Type, Image as ImageIcon, Film, AudioLines, PanelLeftClose, GripVertical, ListOrdered, RotateCcw, Play, X } from "lucide-react";
 import { GROUPS, MODELS } from "../lib/registry";
 import { ContactLinks } from "./ContactLinks";
 import { A2E_GROUP, GROUP_ORDER, familiesFor, moveGroup, groupOrder } from "../lib/order";
@@ -9,6 +9,7 @@ import type { ModelDef } from "../lib/types";
 import { KIND_ICON } from "./ModelNode";
 import { useAddNode, type NodeSpec } from "./Canvas";
 import { IconBtn, cx } from "./ui";
+import { scrollBehavior } from "../lib/motion";
 
 /** The row being dragged, so it can be highlighted across the whole palette. */
 let draggingKey: string | null = null;
@@ -74,7 +75,12 @@ export function Sidebar() {
   const open = useStore((s) => s.sidebar);
   const addNode = useAddNode();
   const [q, setQ] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   const [shut, setShut] = useState<Record<string, boolean>>({});
+  const clearSearch = () => {
+    setQ("");
+    searchRef.current?.focus();
+  };
   const query = q.trim().toLowerCase();
   const match = (it: LibItem) => !query || it.search.toLowerCase().includes(query);
 
@@ -115,9 +121,33 @@ export function Sidebar() {
       <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
         <div className="relative flex-1">
           <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-mute" />
-          <input className="a2e-field !pl-8" placeholder={`Search ${MODELS.length} models…`} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input
+            ref={searchRef}
+            className="a2e-field !pl-8 !pr-8"
+            placeholder={`Search ${MODELS.length} models…`}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && q) {
+                e.preventDefault();
+                e.stopPropagation();
+                setQ("");
+              }
+            }}
+          />
+          {!!q && (
+            <button
+              type="button"
+              aria-label="Clear model search"
+              title="Clear search"
+              onClick={clearSearch}
+              className="absolute right-1.5 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-mute transition hover:bg-panel2 hover:text-ink"
+            >
+              <X size={12} />
+            </button>
+          )}
         </div>
-        <IconBtn onClick={() => useStore.getState().set({ sidebar: false })} title="Hide library"><PanelLeftClose size={15} /></IconBtn>
+        <IconBtn onClick={() => useStore.getState().set({ sidebar: false })} title="Hide library" aria-label="Close model library"><PanelLeftClose size={15} /></IconBtn>
       </div>
       {/* Category jump bar — one click to any model family in a 44+ model list */}
       {!query && sections.length > 1 && (
@@ -125,10 +155,12 @@ export function Sidebar() {
           {sections.map((sec) => (
             <button
               key={sec.id}
-              className="a2e-chip rounded-md border border-line bg-panel2/60 px-2 py-0.5 text-[10px] font-medium text-mute transition hover:border-accent/50 hover:text-ink"
+              type="button"
+              aria-label={`Jump to ${sec.label.split(" · ")[0]} models`}
+              className="a2e-sidebar-jump a2e-chip rounded-md border border-line bg-panel2/60 px-2 py-0.5 text-[10px] font-medium text-mute transition hover:border-accent/50 hover:text-ink"
               onClick={() => {
                 const el = document.querySelector(`[data-section="${sec.id}"]`);
-                el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                el?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
                 // open it if it was shut, or the jump lands on a closed door
                 if (shut[sec.id]) setShut({ ...shut, [sec.id]: false });
               }}
@@ -141,11 +173,11 @@ export function Sidebar() {
       <div className="flex-1 space-y-1 overflow-y-auto px-2 py-2">
         {sections.map((sec) => (
           <div key={sec.id}>
-            <button data-section={sec.id} onClick={() => setShut({ ...shut, [sec.id]: !shut[sec.id] })} className="a2e-section-head sticky top-0 z-10 flex w-full items-center gap-1.5 rounded-sm px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-mute hover:text-ink">
-              <ChevronDown size={12} className={cx("transition", shut[sec.id] && !query && "-rotate-90")} /> {sec.label}
+            <button id={`sidebar-section-${sec.id}`} data-section={sec.id} aria-expanded={!shut[sec.id] || !!query} aria-controls={`sidebar-group-${sec.id}`} onClick={() => setShut({ ...shut, [sec.id]: !shut[sec.id] })} className="a2e-section-head sticky top-0 z-10 flex w-full items-center gap-1.5 rounded-sm px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-mute hover:text-ink">
+              <ChevronDown size={12} aria-hidden="true" className={cx("transition", shut[sec.id] && !query && "-rotate-90")} /> {sec.label}
             </button>
             {(!shut[sec.id] || query) && (
-              <div>
+              <div id={`sidebar-group-${sec.id}`} aria-labelledby={`sidebar-section-${sec.id}`}>
                 {sec.families.map((fam) => (
                   <div key={fam.name || "inputs"}>
                     {fam.name && (
@@ -171,13 +203,13 @@ export function Sidebar() {
                           </button>
                         )}
                         <button
-                          className="grid h-4 w-4 place-items-center rounded text-mute opacity-0 transition hover:bg-field hover:text-ink group-hover/fam:opacity-100 disabled:opacity-0"
+                          className="a2e-family-reorder grid h-4 w-4 place-items-center rounded text-mute opacity-0 transition hover:bg-field hover:text-ink group-hover/fam:opacity-100 group-focus-within/fam:opacity-100 disabled:opacity-0"
                           onClick={() => reorder(fam.name, -1)}
                           disabled={fam.name === A2E_GROUP}
                           title={fam.name === A2E_GROUP ? "A2E models always come first" : `Move ${fam.name} up`}
                         ><ChevronUp size={11} /></button>
                         <button
-                          className="grid h-4 w-4 place-items-center rounded text-mute opacity-0 transition hover:bg-field hover:text-ink group-hover/fam:opacity-100"
+                          className="a2e-family-reorder grid h-4 w-4 place-items-center rounded text-mute opacity-0 transition hover:bg-field hover:text-ink group-hover/fam:opacity-100 group-focus-within/fam:opacity-100"
                           onClick={() => reorder(fam.name, 1)}
                           title={`Move ${fam.name} down`}
                         ><ChevronDown size={11} /></button>

@@ -42,8 +42,8 @@ export default function DemoPage() {
   /** Load a preset exactly like its button does. */
   const loadPreset = (p: DemoPreset) => {
     const S = useStore.getState();
+    if (!S.load(p.build())) return;
     setActualOutputs(p.outputs ?? null);
-    S.load(p.build());
     S.toast(
       p.outputs
         ? `Loaded “${p.name}” — runs land this workflow's actual model outputs`
@@ -53,7 +53,7 @@ export default function DemoPage() {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden">
+    <div className="flex h-screen h-dvh w-full flex-col overflow-hidden">
       {/* banner: identity, way home, and route to the real canvas */}
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-accent/30 bg-accent/10 px-4 py-2">
         <Link href="/" className="flex items-center gap-1 text-[11px] font-medium text-mute transition hover:text-ink">
@@ -63,7 +63,7 @@ export default function DemoPage() {
           Demo canvas — add nodes, connect them, press Run. No account needed.
         </span>
         <span className="hidden text-[11px] text-mute lg:inline">
-          Runs here are simulated and do not call the API. Real generations in the canvas use your Cheap.dev balance.
+          Runs here are simulated and do not call the API. Real generations in the canvas use the balance of your selected API provider.
         </span>
         <a
           href="/dashboard"
@@ -90,8 +90,8 @@ export default function DemoPage() {
           title="Start with an empty canvas"
           onClick={() => {
             const S = useStore.getState();
+            if (!S.load(emptyWorkflow())) return;
             setActualOutputs(null);
-            S.load(emptyWorkflow());
             S.toast("Empty canvas", "info");
           }}
           className="rounded-md border border-line bg-panel px-2.5 py-1 text-[11px] text-mute transition hover:border-accent hover:text-accent"

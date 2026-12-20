@@ -93,6 +93,23 @@ describe("the run-scope menu", () => {
     expect(m.text, m.text).toContain("≈ $75.00");
   });
 
+  it("stops before sending when a node references a deleted key profile", async () => {
+    const m = await menu();
+    const { useStore } = await import("../src/lib/store");
+    await act(async () => {
+      useStore.setState((state) => ({
+        apiKeySet: true,
+        nodes: state.nodes.map((node) => node.id === "a" ? { ...node, data: { ...node.data, apiKeyProfileId: "deleted-profile" } } : node),
+      }));
+    });
+    const run = [...m.container.querySelectorAll("button")].find((button) => button.textContent?.includes("Run workflow"))!;
+    await act(async () => { run.click(); });
+
+    expect(useStore.getState().toasts.at(-1)?.msg).toMatch(/Run not sent.*missing API key profile/i);
+    expect(useStore.getState().runtime.a?.status).not.toBe("submitting");
+    await act(async () => { m.root.unmount(); });
+  });
+
   it("says how many nodes are left out, rather than leaving them unmentioned", async () => {
     const m = await menu();
     // Pick a group: only then is there a scope to talk about.
@@ -111,6 +128,21 @@ describe("the run-scope menu", () => {
     expect(m.text).toContain("reused");
     // `a` is finished, so the menu's work count for everything is 2 of 3 nodes, not 3 of 3.
     expect(m.text).toContain("2 to run · 1 reused");
+  });
+
+  it("routes a first-run checklist request through the run scope's credential gate", async () => {
+    const m = await menu();
+    const { useStore } = await import("../src/lib/store");
+    const { clearKeyProfiles } = await import("../src/lib/keyProfiles");
+    clearKeyProfiles();
+    useStore.getState().set({ apiKeySet: false, modal: null });
+
+    await act(async () => {
+      m.win.dispatchEvent(new m.win.Event("workflow-run-request"));
+    });
+
+    expect(useStore.getState().modal).toBe("key");
+    await act(async () => { m.root.unmount(); });
   });
 
   it("says a scope includes upstream it had to pull in", async () => {

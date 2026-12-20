@@ -543,6 +543,59 @@ function buildPropMesh(prop: PrevizProp): THREE.Group {
       s.position.set(x, y, z);
       g.add(s);
     }
+  } else if (prop.shape === "oak-tree") {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 0.58, 9), PROP_TRUNK_MAT);
+    trunk.position.y = -0.2;
+    g.add(trunk);
+    const branchMat = new THREE.MeshStandardMaterial({ color: "#854d0e", roughness: 0.9 });
+    for (const [x, z, tilt] of [[-0.18, 0, -0.5], [0.16, 0.05, 0.5], [0, -0.16, 0.15]] as const) {
+      const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.07, 0.4, 7), branchMat);
+      branch.position.set(x / 2, 0.02, z / 2);
+      branch.rotation.z = tilt;
+      g.add(branch);
+    }
+    const crown = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.88, flatShading: true });
+    for (const [x, y, z, r] of [[0, 0.2, 0, 0.34], [-0.25, 0.12, 0.06, 0.25], [0.23, 0.13, -0.04, 0.26], [0.02, 0.34, -0.18, 0.23], [-0.1, 0.28, 0.2, 0.22]] as const) {
+      const cluster = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), crown);
+      cluster.position.set(x, y, z);
+      g.add(cluster);
+    }
+  } else if (prop.shape === "birch") {
+    const bark = new THREE.MeshStandardMaterial({ color: "#e7e5e4", roughness: 0.92 });
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.09, 0.96, 9), bark);
+    trunk.position.y = 0;
+    g.add(trunk);
+    const barkMark = new THREE.MeshStandardMaterial({ color: "#292524", roughness: 1 });
+    for (let i = 0; i < 7; i++) {
+      const mark = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.018, 0.012), barkMark);
+      mark.position.set(i % 2 ? 0.025 : -0.02, -0.38 + i * 0.115, 0.055);
+      mark.rotation.y = (i % 2 ? 1 : -1) * 0.12;
+      g.add(mark);
+    }
+    const leaves = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.9, flatShading: true });
+    for (const [x, y, z, r] of [[0, 0.32, 0, 0.25], [-0.13, 0.15, 0.04, 0.19], [0.14, 0.19, -0.03, 0.19], [0, 0.48, -0.1, 0.18]] as const) {
+      const cluster = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), leaves);
+      cluster.position.set(x, y, z);
+      cluster.scale.set(0.82, 1.25, 0.82);
+      g.add(cluster);
+    }
+  } else if (prop.shape === "willow") {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.15, 0.7, 9), PROP_TRUNK_MAT);
+    trunk.position.y = -0.12;
+    g.add(trunk);
+    const crown = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.92, flatShading: true });
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.39, 12, 9), crown);
+    canopy.scale.set(1.15, 0.55, 1.1);
+    canopy.position.y = 0.28;
+    g.add(canopy);
+    for (let i = 0; i < 12; i++) {
+      const angle = (i / 12) * Math.PI * 2;
+      const length = 0.28 + (i % 3) * 0.08;
+      const strand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 7, 6), crown);
+      strand.scale.set(0.78, 2.9 + (i % 2), 0.78);
+      strand.position.set(Math.cos(angle) * 0.36, 0.03 - length * 0.48, Math.sin(angle) * 0.36);
+      g.add(strand);
+    }
   } else if (prop.shape === "pine") {
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 0.32, 8), PROP_TRUNK_MAT);
     trunk.position.y = -0.34;
@@ -572,6 +625,25 @@ function buildPropMesh(prop: PrevizProp): THREE.Group {
       frond.rotation.z = 0.4;
       g.add(frond);
     }
+  } else if (prop.shape === "mountain" || prop.shape === "mountain-range") {
+    const stone = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.96, flatShading: true });
+    const snow = new THREE.MeshStandardMaterial({ color: "#e2e8f0", roughness: 0.9, flatShading: true });
+    const peaks = prop.shape === "mountain" ? [[0, 0, 0.98, 0.64]] : [[-0.35, -0.02, 0.72, 0.42], [0, -0.04, 1, 0.61], [0.34, 0.03, 0.67, 0.4], [-0.1, 0.25, 0.48, 0.28]];
+    for (const [x, z, height, radius] of peaks) {
+      const peak = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 5, 1), stone);
+      peak.position.set(x, -0.5 + height / 2, z);
+      peak.rotation.y = (x + z) * 1.8;
+      g.add(peak);
+      const capHeight = height * 0.27;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(radius * 0.36, capHeight, 5, 1), snow);
+      cap.position.set(x, -0.5 + height - capHeight * 0.38, z);
+      cap.rotation.y = peak.rotation.y;
+      g.add(cap);
+    }
+    const foothill = new THREE.Mesh(new THREE.DodecahedronGeometry(0.44, 1), stone);
+    foothill.scale.set(1.2, 0.45, 0.85);
+    foothill.position.set(0, -0.38, 0.12);
+    g.add(foothill);
   } else if (prop.shape === "bush") {
     const mat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.9 });
     const blobs: [number, number, number, number][] = [
@@ -639,6 +711,99 @@ function buildPropMesh(prop: PrevizProp): THREE.Group {
       pane.position.set(px, 0.06, 0);
       g.add(pane);
     }
+    // Fully blocked-out, visible sedan cabin: floor, front/rear seating, door cards,
+    // dashboard, steering column/wheel, center console, shifter, pedals and rear-view mirror.
+    const cabin = new THREE.MeshStandardMaterial({ color: "#111827", roughness: 0.86 });
+    const upholstery = new THREE.MeshStandardMaterial({ color: "#292524", roughness: 0.94 });
+    const stitch = new THREE.MeshStandardMaterial({ color: "#78716c", roughness: 0.88 });
+    const trim = new THREE.MeshStandardMaterial({ color: "#64748b", roughness: 0.42, metalness: 0.62 });
+    const display = new THREE.MeshStandardMaterial({ color: "#0c4a6e", emissive: "#0284c7", emissiveIntensity: 0.72, roughness: 0.34 });
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.028, 0.33), cabin);
+    floor.position.set(-0.04, -0.115, 0);
+    g.add(floor);
+    // Two front bucket seats with backs, cushions, headrests, and center armrest.
+    for (const side of [-0.087, 0.087]) {
+      const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.038, 0.125), upholstery);
+      cushion.position.set(-0.005, -0.075, side);
+      g.add(cushion);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.043, 0.155, 0.125), upholstery);
+      back.position.set(-0.075, -0.005, side);
+      back.rotation.z = -0.08;
+      g.add(back);
+      const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.055, 0.085), upholstery);
+      headrest.position.set(-0.087, 0.095, side);
+      g.add(headrest);
+      const seatInset = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.008, 0.012), stitch);
+      seatInset.position.set(-0.005, -0.053, side + (side > 0 ? -0.055 : 0.055));
+      g.add(seatInset);
+    }
+    const rearCushion = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.035, 0.27), upholstery);
+    rearCushion.position.set(-0.205, -0.075, 0);
+    g.add(rearCushion);
+    const rearBack = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.12, 0.27), upholstery);
+    rearBack.position.set(-0.244, -0.018, 0);
+    g.add(rearBack);
+    const dashboard = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.09, 0.34), cabin);
+    dashboard.position.set(0.145, -0.022, 0);
+    g.add(dashboard);
+    const instrumentHood = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.13), cabin);
+    instrumentHood.position.set(0.095, 0.015, 0.09);
+    g.add(instrumentHood);
+    const instrumentScreen = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.027, 0.09), display);
+    instrumentScreen.position.set(0.071, 0.017, 0.09);
+    g.add(instrumentScreen);
+    const centerScreen = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.04, 0.07), display);
+    centerScreen.position.set(0.095, -0.005, -0.015);
+    g.add(centerScreen);
+    for (const z of [-0.075, 0.075]) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.02, 0.045), trim);
+      vent.position.set(0.09, -0.025, z);
+      g.add(vent);
+    }
+    // Wheel plane is across the cabin (YZ); the wheel is on the driver's side.
+    const steeringColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.085, 9), trim);
+    steeringColumn.rotation.z = Math.PI / 2;
+    steeringColumn.position.set(0.065, -0.004, 0.085);
+    g.add(steeringColumn);
+    const steeringWheel = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.008, 8, 20), new THREE.MeshStandardMaterial({ color: "#0f172a", roughness: 0.62 }));
+    steeringWheel.rotation.y = Math.PI / 2;
+    steeringWheel.position.set(0.025, 0.014, 0.085);
+    g.add(steeringWheel);
+    const wheelHub = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), trim);
+    wheelHub.position.set(0.025, 0.014, 0.085);
+    g.add(wheelHub);
+    const console = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.045, 0.065), cabin);
+    console.position.set(-0.035, -0.087, 0);
+    g.add(console);
+    const shifterStem = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.012, 0.045, 7), trim);
+    shifterStem.position.set(0.01, -0.043, 0);
+    g.add(shifterStem);
+    const shifterKnob = new THREE.Mesh(new THREE.SphereGeometry(0.018, 9, 7), upholstery);
+    shifterKnob.position.set(0.01, -0.018, 0);
+    g.add(shifterKnob);
+    for (const z of [0.07, 0.115]) {
+      const pedal = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.045, 0.028), trim);
+      pedal.position.set(0.105, -0.085, z);
+      pedal.rotation.z = -0.24;
+      g.add(pedal);
+    }
+    for (const z of [-0.155, 0.155]) {
+      const doorCard = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.072, 0.018), cabin);
+      doorCard.position.set(-0.045, -0.015, z);
+      g.add(doorCard);
+      const armrest = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.018, 0.025), upholstery);
+      armrest.position.set(-0.035, 0.014, z);
+      g.add(armrest);
+      const doorHandle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.009, 0.012), trim);
+      doorHandle.position.set(-0.13, 0.005, z);
+      g.add(doorHandle);
+    }
+    const mirrorStem = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.045, 0.012), trim);
+    mirrorStem.position.set(0.045, 0.105, 0);
+    g.add(mirrorStem);
+    const rearViewMirror = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.025, 0.09), new THREE.MeshStandardMaterial({ color: "#94a3b8", metalness: 0.45, roughness: 0.28 }));
+    rearViewMirror.position.set(0.04, 0.12, 0);
+    g.add(rearViewMirror);
     for (const x of [0.3, -0.3]) {
       for (const z of [0.24, -0.24]) {
         const w = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.09, 14), PROP_WHEEL_MAT);
@@ -692,48 +857,450 @@ function buildPropMesh(prop: PrevizProp): THREE.Group {
       hl.position.set(0.49, -0.14, z);
       g.add(hl);
     }
-  } else if (prop.shape === "house") {
-    const wallMat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.8 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.44, 0.62), wallMat);
-    body.position.y = -0.28;
-    g.add(body);
-    const roofColor = new THREE.Color(prop.color).multiplyScalar(0.5);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.56, 0.3, 4), new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.75 }));
-    roof.rotation.y = Math.PI / 4;
-    roof.position.y = 0.09;
-    g.add(roof);
-    const door = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.04), new THREE.MeshStandardMaterial({ color: "#78350f", roughness: 0.8 }));
-    door.position.set(0, -0.36, 0.32);
-    g.add(door);
-    for (const x of [-0.2, 0.2]) {
-      const win = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.04), PROP_WINDOW_LIT_MAT);
-      win.position.set(x, -0.2, 0.32);
-      g.add(win);
+  } else if (prop.shape === "bed") {
+    const frame = new THREE.MeshStandardMaterial({ color: "#78350f", roughness: 0.82 });
+    const linen = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.94 });
+    const duvet = new THREE.MeshStandardMaterial({ color: "#e2e8f0", roughness: 0.96 });
+    const frameBase = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.12, 0.7), frame);
+    frameBase.position.set(0, -0.31, 0);
+    g.add(frameBase);
+    const mattress = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.13, 0.68), linen);
+    mattress.position.set(0, -0.18, 0);
+    g.add(mattress);
+    const blanket = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.055, 0.43), duvet);
+    blanket.position.set(0, -0.085, 0.115);
+    g.add(blanket);
+    for (const x of [-0.22, 0.22]) {
+      const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.055, 0.15), linen);
+      pillow.position.set(x, -0.08, -0.23);
+      pillow.rotation.y = x < 0 ? -0.08 : 0.08;
+      g.add(pillow);
     }
-    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.08), new THREE.MeshStandardMaterial({ color: "#64748b", roughness: 0.8 }));
-    chimney.position.set(0.2, 0.2, -0.08);
-    g.add(chimney);
-  } else if (prop.shape === "building") {
-    const facadeMat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.7, metalness: 0.15 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.96, 0.5), facadeMat);
-    g.add(body);
-    for (let r = 0; r < 5; r++) {
-      for (let c = 0; c < 3; c++) {
-        const lit = (r + c) % 3 !== 1;
-        const mat = lit ? PROP_WINDOW_LIT_MAT : PROP_WINDOW_DARK_MAT;
-        const x = -0.15 + c * 0.15;
-        const y = -0.36 + r * 0.18;
-        const front = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.1, 0.03), mat);
-        front.position.set(x, y, 0.25);
-        g.add(front);
-        const side = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.1, 0.09), mat);
-        side.position.set(0.25, y, x);
-        g.add(side);
+    const headboard = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.4, 0.06), frame);
+    headboard.position.set(0, -0.04, -0.36);
+    g.add(headboard);
+    for (const x of [-0.38, 0.38]) {
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.06), frame);
+      foot.position.set(x, -0.41, 0.29);
+      g.add(foot);
+    }
+  } else if (prop.shape === "train") {
+    const body = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.42, metalness: 0.3 });
+    const dark = new THREE.MeshStandardMaterial({ color: "#1e293b", roughness: 0.72, metalness: 0.35 });
+    const carriage = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.34, 0.42), body);
+    carriage.position.y = -0.04;
+    g.add(carriage);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.06, 0.44), dark);
+    roof.position.y = 0.16;
+    g.add(roof);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.26, 0.43), body);
+    cab.position.set(0.38, -0.03, 0);
+    g.add(cab);
+    const windscreen = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.15, 0.34), PROP_GLASS_MAT);
+    windscreen.position.set(0.485, 0.02, 0);
+    g.add(windscreen);
+    for (const x of [-0.28, -0.08, 0.12, 0.3]) {
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.014), PROP_GLASS_MAT);
+      pane.position.set(x, 0.035, 0.214);
+      g.add(pane);
+      const opposite = pane.clone();
+      opposite.position.z = -0.214;
+      g.add(opposite);
+    }
+    for (const x of [-0.32, 0.27]) {
+      for (const z of [-0.22, 0.22]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.07, 12), PROP_WHEEL_MAT);
+        wheel.rotation.x = Math.PI / 2;
+        wheel.position.set(x, -0.25, z);
+        g.add(wheel);
       }
     }
+    const headlight = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 7), new THREE.MeshBasicMaterial({ color: "#fef3c7" }));
+    headlight.position.set(0.49, -0.12, 0.13);
+    g.add(headlight);
+  } else if (prop.shape === "boat") {
+    const hullMat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.5, metalness: 0.18 });
+    const cabinMat = new THREE.MeshStandardMaterial({ color: "#f8fafc", roughness: 0.62 });
+    const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.36, 0.82, 5, 1), hullMat);
+    hull.rotation.z = Math.PI / 2;
+    hull.position.y = -0.25;
+    g.add(hull);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.06, 0.34), new THREE.MeshStandardMaterial({ color: "#d6d3d1", roughness: 0.76 }));
+    deck.position.y = -0.08;
+    g.add(deck);
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.3), cabinMat);
+    cabin.position.set(-0.1, 0.06, 0);
+    g.add(cabin);
+    for (const z of [-0.155, 0.155]) {
+      const window = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.08, 0.012), PROP_GLASS_MAT);
+      window.position.set(-0.1, 0.09, z);
+      g.add(window);
+    }
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.62, 7), new THREE.MeshStandardMaterial({ color: "#78350f", roughness: 0.84 }));
+    mast.position.set(-0.31, 0.21, -0.02);
+    g.add(mast);
+    const pennant = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.2, 3), new THREE.MeshStandardMaterial({ color: "#f8fafc", side: THREE.DoubleSide }));
+    pennant.position.set(-0.25, 0.24, 0);
+    pennant.rotation.z = Math.PI / 2;
+    g.add(pennant);
+  } else if (prop.shape === "airplane") {
+    const fuselageMat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.38, metalness: 0.42 });
+    const dark = new THREE.MeshStandardMaterial({ color: "#334155", roughness: 0.48, metalness: 0.38 });
+    const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.88, 12, 1), fuselageMat);
+    fuselage.rotation.z = Math.PI / 2;
+    fuselage.position.y = -0.09;
+    g.add(fuselage);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.18, 12), fuselageMat);
+    nose.rotation.z = -Math.PI / 2;
+    nose.position.set(0.52, -0.09, 0);
+    g.add(nose);
+    const cockpit = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.065, 0.12), PROP_GLASS_MAT);
+    cockpit.position.set(0.31, -0.005, 0);
+    g.add(cockpit);
+    const wings = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.035, 0.92), fuselageMat);
+    wings.position.set(0.04, -0.12, 0);
+    wings.rotation.y = -0.08;
+    g.add(wings);
+    const tailplane = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.03, 0.42), fuselageMat);
+    tailplane.position.set(-0.39, -0.055, 0);
+    g.add(tailplane);
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.035), fuselageMat);
+    fin.position.set(-0.39, 0.035, 0);
+    g.add(fin);
+    for (const x of [-0.2, -0.05, 0.1, 0.23]) {
+      for (const z of [-0.079, 0.079]) {
+        const window = new THREE.Mesh(new THREE.SphereGeometry(0.014, 7, 6), PROP_GLASS_MAT);
+        window.scale.set(1, 0.8, 0.3);
+        window.position.set(x, -0.035, z);
+        g.add(window);
+      }
+    }
+    for (const z of [-0.28, 0.28]) {
+      const engine = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.2, 12), dark);
+      engine.rotation.x = Math.PI / 2;
+      engine.position.set(0.08, -0.18, z);
+      g.add(engine);
+    }
+  } else if (prop.shape === "house") {
+    // Open-front cutaway home: rear/side walls preserve the exterior read while the
+    // living/dining/kitchen plan remains directly visible from the director camera.
+    const wallMat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.82 });
+    const floorMat = new THREE.MeshStandardMaterial({ color: "#a8a29e", roughness: 0.94 });
+    const wood = new THREE.MeshStandardMaterial({ color: "#78350f", roughness: 0.82 });
+    const upholstery = new THREE.MeshStandardMaterial({ color: "#94a3b8", roughness: 0.95 });
+    const dark = new THREE.MeshStandardMaterial({ color: "#292524", roughness: 0.88 });
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.035, 0.6), floorMat);
+    floor.position.set(0, -0.48, 0);
+    g.add(floor);
+    for (const x of [-0.34, 0.34]) {
+      const side = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.82, 0.6), wallMat);
+      side.position.set(x, -0.07, 0);
+      g.add(side);
+    }
+    const rearWall = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.82, 0.035), wallMat);
+    rearWall.position.set(0, -0.07, -0.3);
+    g.add(rearWall);
+    for (const x of [-0.255, 0.255]) {
+      const frontReturn = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.62, 0.035), wallMat);
+      frontReturn.position.set(x, -0.17, 0.3);
+      g.add(frontReturn);
+      const window = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.17, 0.014), PROP_WINDOW_LIT_MAT);
+      window.position.set(x, -0.09, 0.322);
+      g.add(window);
+    }
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.38, 0.035), wood);
+    door.position.set(0, -0.29, 0.3);
+    g.add(door);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 8), new THREE.MeshStandardMaterial({ color: "#fbbf24", metalness: 0.7, roughness: 0.3 }));
+    knob.position.set(0.045, -0.29, 0.325);
+    g.add(knob);
+    // A partial pitched roof leaves the front half open for overhead/interior shots.
+    const roofMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(prop.color).multiplyScalar(0.48), roughness: 0.78 });
+    for (const side of [-1, 1]) {
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(0.49, 0.035, 0.34), roofMat);
+      roof.position.set(side * 0.16, 0.37, -0.15);
+      roof.rotation.z = side * -0.55;
+      g.add(roof);
+    }
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.08), new THREE.MeshStandardMaterial({ color: "#64748b", roughness: 0.8 }));
+    chimney.position.set(0.22, 0.31, -0.21);
+    g.add(chimney);
+    // Living room: sofa, back cushion, two arms, and low coffee table.
+    const sofa = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.09, 0.12), upholstery);
+    sofa.position.set(-0.17, -0.37, -0.015);
+    g.add(sofa);
+    const sofaBack = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.035), upholstery);
+    sofaBack.position.set(-0.17, -0.29, -0.08);
+    g.add(sofaBack);
+    for (const z of [-0.07, 0.04]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.025), dark);
+      arm.position.set(-0.17, -0.32, z);
+      g.add(arm);
+    }
+    const coffeeTop = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.025, 0.12), wood);
+    coffeeTop.position.set(-0.13, -0.39, 0.13);
+    g.add(coffeeTop);
+    // Dining table and four seats in the center of the plan.
+    const diningTop = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.025, 0.13), wood);
+    diningTop.position.set(0.08, -0.29, 0.055);
+    g.add(diningTop);
+    for (const [x, z] of [[-0.015, 0.055], [0.175, 0.055], [0.08, -0.025], [0.08, 0.135]] as const) {
+      const chairSeat = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.018, 0.045), upholstery);
+      chairSeat.position.set(x, -0.38, z);
+      g.add(chairSeat);
+      const chairBack = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.08, 0.014), wood);
+      chairBack.position.set(x, -0.34, z - 0.023);
+      g.add(chairBack);
+    }
+    // Rear kitchen run with counter, cabinet fronts, sink and hob.
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.055, 0.095), new THREE.MeshStandardMaterial({ color: "#d6d3d1", roughness: 0.36 }));
+    counter.position.set(0.17, -0.27, -0.19);
+    g.add(counter);
+    const cabinets = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.085), wood);
+    cabinets.position.set(0.17, -0.38, -0.19);
+    g.add(cabinets);
+    for (const x of [0.12, 0.2]) {
+      const hob = new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.004, 5, 12), dark);
+      hob.rotation.x = Math.PI / 2;
+      hob.position.set(x, -0.239, -0.19);
+      g.add(hob);
+    }
+    const sink = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.008, 0.038), new THREE.MeshStandardMaterial({ color: "#94a3b8", metalness: 0.65, roughness: 0.25 }));
+    sink.position.set(0.23, -0.238, -0.19);
+    g.add(sink);
+  } else if (prop.shape === "building") {
+    // Four storey office block in cutaway: structural side/rear shell, open glazed
+    // front, legible floor plates, elevator core, desks, monitors and task chairs.
+    const facadeMat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.7, metalness: 0.15 });
+    const floorMat = new THREE.MeshStandardMaterial({ color: "#cbd5e1", roughness: 0.62 });
+    const deskMat = new THREE.MeshStandardMaterial({ color: "#a16207", roughness: 0.75 });
+    const interiorDark = new THREE.MeshStandardMaterial({ color: "#334155", roughness: 0.78 });
+    for (const x of [-0.235, 0.235]) {
+      const side = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.96, 0.5), facadeMat);
+      side.position.x = x;
+      g.add(side);
+    }
+    const rear = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.96, 0.03), facadeMat);
+    rear.position.z = -0.235;
+    g.add(rear);
+    const levels = 5;
+    for (let r = 0; r < levels; r++) {
+      const y = -0.46 + r * 0.2;
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.025, 0.46), floorMat);
+      slab.position.set(0, y, 0);
+      g.add(slab);
+      // The visible glazed front is split into generous panes with a narrow mullion.
+      const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.012), PROP_GLASS_MAT);
+      frontGlass.position.set(0, y + 0.09, 0.242);
+      g.add(frontGlass);
+      for (const x of [-0.22, 0, 0.22]) {
+        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.18, 0.018), facadeMat);
+        mullion.position.set(x, y + 0.09, 0.25);
+        g.add(mullion);
+      }
+      if (r < levels - 1) {
+        // Elevator/service core and an office workstation visible on every floor.
+        const core = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.17, 0.12), interiorDark);
+        core.position.set(-0.15, y + 0.105, -0.13);
+        g.add(core);
+        const elevatorDoor = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.13, 0.008), new THREE.MeshStandardMaterial({ color: "#94a3b8", metalness: 0.55, roughness: 0.35 }));
+        elevatorDoor.position.set(-0.15, y + 0.095, -0.065);
+        g.add(elevatorDoor);
+        for (const x of [-0.015, 0.13]) {
+          const desk = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.014, 0.075), deskMat);
+          desk.position.set(x, y + 0.052, 0.07);
+          g.add(desk);
+          const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.008), new THREE.MeshStandardMaterial({ color: "#0c4a6e", emissive: "#0284c7", emissiveIntensity: 0.4 }));
+          monitor.position.set(x, y + 0.08, 0.09);
+          g.add(monitor);
+          const chair = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.045), interiorDark);
+          chair.position.set(x, y + 0.035, -0.005);
+          g.add(chair);
+        }
+      }
+    }
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.025, 0.52), facadeMat);
+    roof.position.y = 0.49;
+    g.add(roof);
     const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.16, 6), PROP_DARK_MAT);
-    antenna.position.y = 0.55;
+    antenna.position.y = 0.58;
     g.add(antenna);
+  } else if (prop.shape === "church") {
+    // Chapel cutaway, open at the front (+Z): nave, pitched roof halves, steeple,
+    // stained-glass side lancets, a central runner, paired pew rows and a raised altar.
+    const stone = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.84 });
+    const trim = new THREE.MeshStandardMaterial({ color: "#d6d3d1", roughness: 0.78 });
+    const wood = new THREE.MeshStandardMaterial({ color: "#78350f", roughness: 0.82 });
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.035, 0.94), new THREE.MeshStandardMaterial({ color: "#cbd5e1", roughness: 0.78 }));
+    floor.position.set(0, -0.48, -0.01);
+    g.add(floor);
+    for (const x of [-0.38, 0.38]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.78, 0.9), stone);
+      wall.position.set(x, -0.08, -0.01);
+      g.add(wall);
+      for (const z of [-0.31, -0.02, 0.27]) {
+        const lancet = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.22, 0.1), new THREE.MeshStandardMaterial({ color: z < 0 ? "#93c5fd" : "#f0abfc", emissive: z < 0 ? "#2563eb" : "#c026d3", emissiveIntensity: 0.25, roughness: 0.42 }));
+        lancet.position.set(x * 0.94, -0.03, z);
+        g.add(lancet);
+        const archTop = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), lancet.material);
+        archTop.scale.set(0.12, 0.42, 1);
+        archTop.position.set(x * 0.94, 0.08, z);
+        g.add(archTop);
+      }
+    }
+    const rear = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.78, 0.04), stone);
+    rear.position.set(0, -0.08, -0.46);
+    g.add(rear);
+    // Gable pitched roof; the front half is deliberately omitted for a clean interior view.
+    for (const side of [-1, 1]) {
+      const roofPanel = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.035, 0.48), stone);
+      roofPanel.position.set(side * 0.17, 0.37, -0.23);
+      roofPanel.rotation.z = side * -0.58;
+      g.add(roofPanel);
+    }
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, 0.65), trim);
+    ridge.position.set(0, 0.51, -0.13);
+    g.add(ridge);
+    // Steeple and cross above the front-facing entrance.
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.36, 0.18), trim);
+    tower.position.set(0, 0.36, 0.35);
+    g.add(tower);
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.3, 4), stone);
+    spire.position.set(0, 0.68, 0.35);
+    spire.rotation.y = Math.PI / 4;
+    g.add(spire);
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.18, 0.025), new THREE.MeshStandardMaterial({ color: "#fbbf24", metalness: 0.65, roughness: 0.32 }));
+    crossV.position.set(0, 0.9, 0.35);
+    g.add(crossV);
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.025, 0.025), crossV.material);
+    crossH.position.set(0, 0.93, 0.35);
+    g.add(crossH);
+    // Open nave center aisle, low runners, and six paired pews with backs and arms.
+    const runner = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.012, 0.57), new THREE.MeshStandardMaterial({ color: "#be123c", roughness: 0.9 }));
+    runner.position.set(0, -0.455, 0.15);
+    g.add(runner);
+    for (const z of [-0.25, -0.1, 0.05, 0.2, 0.35]) {
+      for (const x of [-0.2, 0.2]) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.035, 0.055), wood);
+        seat.position.set(x, -0.34, z);
+        g.add(seat);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.13, 0.025), wood);
+        back.position.set(x, -0.27, z - 0.035);
+        g.add(back);
+        for (const dx of [-0.135, 0.135]) {
+          const end = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.13, 0.065), trim);
+          end.position.set(x + dx, -0.3, z);
+          g.add(end);
+        }
+      }
+    }
+    const dais = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.06, 0.2), trim);
+    dais.position.set(0, -0.42, -0.36);
+    g.add(dais);
+    const altar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.075, 0.11), wood);
+    altar.position.set(0, -0.35, -0.36);
+    g.add(altar);
+    const linen = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.018, 0.12), new THREE.MeshStandardMaterial({ color: "#fafaf9", roughness: 0.95 }));
+    linen.position.set(0, -0.305, -0.36);
+    g.add(linen);
+    for (const x of [-0.07, 0.07]) {
+      const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.012, 0.07, 7), trim);
+      candle.position.set(x, -0.25, -0.36);
+      g.add(candle);
+      const flame = new THREE.Mesh(new THREE.SphereGeometry(0.012, 7, 6), new THREE.MeshBasicMaterial({ color: "#fde68a" }));
+      flame.position.set(x, -0.21, -0.36);
+      g.add(flame);
+    }
+    const rose = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 7), new THREE.MeshStandardMaterial({ color: "#f9a8d4", roughness: 0.7 }));
+    rose.position.set(0, -0.25, -0.29);
+    g.add(rose);
+    // Entrance jambs and open arched doorway framing.
+    for (const x of [-0.16, 0.16]) {
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.44, 0.06), trim);
+      jamb.position.set(x, -0.27, 0.455);
+      g.add(jamb);
+    }
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.035, 0.06), trim);
+    lintel.position.set(0, -0.04, 0.455);
+    g.add(lintel);
+  } else if (prop.shape === "wedding-arch") {
+    const frame = new THREE.MeshStandardMaterial({ color: "#f5f5f4", roughness: 0.58, metalness: 0.08 });
+    const florals = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.9 });
+    for (const x of [-0.42, 0.42]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 0.82, 9), frame);
+      post.position.set(x, -0.08, 0);
+      g.add(post);
+    }
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.9, 9), frame);
+    top.rotation.z = Math.PI / 2;
+    top.position.y = 0.34;
+    g.add(top);
+    for (let i = 0; i < 13; i++) {
+      const t = i / 12;
+      const x = -0.45 + 0.9 * t;
+      const y = 0.34 - 0.13 * Math.sin(t * Math.PI);
+      const blossom = new THREE.Mesh(new THREE.SphereGeometry(0.065 + (i % 3) * 0.008, 8, 7), florals);
+      blossom.position.set(x, y, 0.015);
+      g.add(blossom);
+      if (i % 3 === 0) {
+        const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.055, 7, 6), new THREE.MeshStandardMaterial({ color: "#4d7c0f", roughness: 0.9 }));
+        leaf.scale.set(1.8, 0.45, 0.7);
+        leaf.position.set(x + 0.05, y - 0.07, -0.01);
+        g.add(leaf);
+      }
+    }
+    const drape = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.025, 0.02), new THREE.MeshStandardMaterial({ color: "#fff1f2", roughness: 0.95 }));
+    drape.position.set(0, 0.23, -0.02);
+    drape.rotation.z = 0.08;
+    g.add(drape);
+  } else if (prop.shape === "aisle-runner") {
+    const runner = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.025, 1), new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.95 }));
+    runner.position.y = -0.48;
+    g.add(runner);
+    const petals = new THREE.MeshStandardMaterial({ color: "#f9a8d4", roughness: 0.92 });
+    for (let i = 0; i < 11; i++) {
+      const petal = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 5), petals);
+      petal.position.set((i % 2 ? 0.1 : -0.1), -0.462, -0.42 + i * 0.084);
+      g.add(petal);
+    }
+  } else if (prop.shape === "altar") {
+    const linen = new THREE.MeshStandardMaterial({ color: "#fafaf9", roughness: 0.9 });
+    const wood = new THREE.MeshStandardMaterial({ color: "#a16207", roughness: 0.78 });
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.07, 0.42), linen);
+    top.position.y = 0.04;
+    g.add(top);
+    for (const x of [-0.36, 0.36]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.54, 0.36), wood);
+      leg.position.set(x, -0.225, 0);
+      g.add(leg);
+    }
+    const frontCloth = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.16, 0.02), linen);
+    frontCloth.position.set(0, -0.075, 0.215);
+    g.add(frontCloth);
+    const flowers = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 7), new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.9 }));
+    flowers.position.set(0, 0.12, 0.02);
+    g.add(flowers);
+    for (const x of [-0.24, 0.24]) {
+      const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.12, 8), new THREE.MeshStandardMaterial({ color: "#e7e5e4", roughness: 0.45 }));
+      candle.position.set(x, 0.13, 0);
+      g.add(candle);
+    }
+  } else if (prop.shape === "pew") {
+    const wood = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.8 });
+    const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.06, 0.22), wood);
+    cushion.position.set(0, -0.12, 0.04);
+    g.add(cushion);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.33, 0.055), wood);
+    back.position.set(0, 0.06, -0.09);
+    g.add(back);
+    for (const x of [-0.41, 0.41]) {
+      const end = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.27), new THREE.MeshStandardMaterial({ color: "#a8a29e", roughness: 0.82 }));
+      end.position.set(x, -0.25, 0.01);
+      g.add(end);
+    }
+    const seatPad = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.025, 0.17), new THREE.MeshStandardMaterial({ color: "#7f1d1d", roughness: 0.9 }));
+    seatPad.position.set(0, -0.075, 0.04);
+    g.add(seatPad);
   } else if (prop.shape === "bridge") {
     const steel = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.5, metalness: 0.55 });
     const deck = new THREE.Mesh(new THREE.BoxGeometry(1, 0.07, 0.42), steel);
@@ -1043,7 +1610,7 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
       if (!force && lastShotSyncRef.current?.camId === c.id && lastShotSyncRef.current.key === key) return;
       shotCam.position.set(...c.position);
       shotOrbit.target.set(...c.target);
-      shotCam.fov = focalLengthToFov(c.focalMm, c.aspect);
+      shotCam.fov = focalLengthToFov(c.focalMm, c.aspect, c.sensorFormat);
       shotCam.updateProjectionMatrix();
       shotOrbit.update();
       lastShotSyncRef.current = { camId: c.id, key };
@@ -1195,7 +1762,7 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
             lastSizeKey = sk;
             setFrameBox(fitted);
           }
-          shotCam.fov = focalLengthToFov(c.focalMm, c.aspect);
+          shotCam.fov = focalLengthToFov(c.focalMm, c.aspect, c.sensorFormat);
           shotCam.aspect = aspectRatioValue(c.aspect);
           shotCam.updateProjectionMatrix();
           appliedRoll = THREE.MathUtils.degToRad(clampRoll(c.rollDeg));
@@ -1262,7 +1829,7 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
             }
 
             pipCam.aspect = aspectRatioValue(c.aspect);
-            pipCam.fov = focalLengthToFov(c.focalMm, c.aspect);
+            pipCam.fov = focalLengthToFov(c.focalMm, c.aspect, c.sensorFormat);
             pipCam.position.copy(pipPosVec);
             pipCam.lookAt(pipTargetVec);
             const pipRoll = THREE.MathUtils.degToRad(clampRoll(c.rollDeg));
@@ -1546,7 +2113,7 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
       eng.renderer.getSize(prevSize);
       eng.renderer.setSize(w, h, false);
       eng.shotCam.aspect = aspectRatioValue(cam.aspect);
-      eng.shotCam.fov = focalLengthToFov(cam.focalMm, cam.aspect);
+      eng.shotCam.fov = focalLengthToFov(cam.focalMm, cam.aspect, cam.sensorFormat);
       eng.shotCam.position.set(...cam.position);
       eng.shotCam.lookAt(new THREE.Vector3(...cam.target));
       // Wrap full-turn rolls (barrel end at 348° ≡ -12°) into ±180° before the safety clamp.
@@ -1597,7 +2164,7 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
           const t = Math.min(1, (performance.now() - start) / totalMs);
           const pose = sampleCameraMovePose(cam, t);
           eng.shotCam.aspect = aspectRatioValue(cam.aspect);
-          eng.shotCam.fov = focalLengthToFov(pose.focalMm, cam.aspect);
+          eng.shotCam.fov = focalLengthToFov(pose.focalMm, cam.aspect, cam.sensorFormat);
           eng.shotCam.position.set(...pose.position);
           eng.shotCam.lookAt(new THREE.Vector3(...pose.target));
           // Authored pose rolls carry the panel's Dutch base through template swings — never re-clamp.
@@ -1678,7 +2245,7 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
           eng.transformHelper.visible = false;
           eng.grid.visible = false;
           eng.shotCam.aspect = aspectRatioValue(cam.aspect);
-          eng.shotCam.fov = focalLengthToFov(pose.focalMm, cam.aspect);
+          eng.shotCam.fov = focalLengthToFov(pose.focalMm, cam.aspect, cam.sensorFormat);
           eng.shotCam.position.set(...pose.position);
           eng.shotCam.lookAt(new THREE.Vector3(...pose.target));
           // Authored pose rolls carry the panel's Dutch base through template swings — never re-clamp.
@@ -1824,10 +2391,10 @@ export const PrevizViewport = forwardRef<PrevizViewportHandle, PrevizViewportPro
                 {pipSize === "sm" ? "S" : pipSize === "md" ? "M" : "L"}
               </button>
               {onEnterCameraView && (
-                <button type="button" onClick={onEnterCameraView} className="rounded p-0.5 text-white/70 hover:bg-white/10 hover:text-white" title="Expand to full Camera View"><Maximize2 size={9} /></button>
+                <button type="button" onClick={onEnterCameraView} aria-label="Expand to full Camera View" className="rounded p-0.5 text-white/70 hover:bg-white/10 hover:text-white" title="Expand to full Camera View"><Maximize2 size={9} /></button>
               )}
               {onToggleCamPip && (
-                <button type="button" onClick={onToggleCamPip} className="rounded p-0.5 text-white/70 hover:bg-white/10 hover:text-white" title="Hide camera monitor"><X size={10} /></button>
+                <button type="button" onClick={onToggleCamPip} aria-label="Hide camera monitor" className="rounded p-0.5 text-white/70 hover:bg-white/10 hover:text-white" title="Hide camera monitor"><X size={10} /></button>
               )}
             </div>
             {/* Transparent window interior — Three.js scissor renders live camera directly into this exact rect */}

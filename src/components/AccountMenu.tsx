@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { LifeBuoy, LogIn, LogOut, User } from "lucide-react";
 import Link from "next/link";
 import { browserSupabaseConfigured, createClient } from "../lib/supabase/client";
-import { useStore } from "../lib/store";
 import { wipeLocalWorkspace } from "../lib/api";
 import { IconBtn } from "./ui";
 
@@ -26,8 +25,18 @@ export function AccountMenu() {
     const onClick = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+      document.getElementById("account-menu-trigger")?.focus();
+    };
     document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
   }, [open]);
 
   async function signOut() {
@@ -41,11 +50,11 @@ export function AccountMenu() {
 
   return (
     <div ref={ref} className="relative">
-      <IconBtn onClick={() => setOpen((v) => !v)} title={email ?? "Account and sync"}>
+      <IconBtn id="account-menu-trigger" onClick={() => setOpen((v) => !v)} title={email ?? "Account and sync"} aria-label="Account and sync" aria-expanded={open} aria-controls={open ? "account-sync-menu" : undefined}>
         <User size={15} />
       </IconBtn>
       {open && (
-        <div className="a2e-pop absolute right-0 top-9 z-50 w-56 rounded-lg border border-line bg-panel p-1 shadow-xl">
+        <div id="account-sync-menu" aria-label="Account and sync options" className="a2e-pop absolute right-0 top-9 z-50 w-56 rounded-lg border border-line bg-panel p-1 shadow-xl">
           <div className="border-b border-line px-2 py-2">
             <div className="text-[10px] uppercase tracking-wide text-mute">{email ? "Signed in as" : authEnabled ? "Canvas access" : "Local mode"}</div>
             <div className="truncate text-xs">{email ?? (authEnabled ? "Sign in for account sync" : "No account required")}</div>

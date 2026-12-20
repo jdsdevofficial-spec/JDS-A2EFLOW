@@ -40,7 +40,9 @@ const click = async (el: Element) => {
   await act(async () => { (el as HTMLElement).click(); });
 };
 
-afterEach(() => {
+afterEach(async () => {
+  const { setSimSpeed } = await import("../src/lib/demoRun");
+  setSimSpeed(1);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -55,6 +57,36 @@ describe("the ?setup= deep-link slot", () => {
     // …but a failed load never took it, so the retry queues the same link again.
     setPendingSetup("compare-samples");
     expect(takePendingSetup()).toBe("compare-samples");
+  });
+});
+
+describe("switching to a demo setup with unsaved edits", () => {
+  it("applies the setup's output mapping only after the user confirms the switch", async () => {
+    const { useStore } = await import("../src/lib/store");
+    const { DEMO_PRESETS } = await import("../src/lib/demo-presets");
+    const { setSimSpeed, simulateRunAll } = await import("../src/lib/demoRun");
+    const preset = DEMO_PRESETS.find((item) => item.id === "a2e-chain-actual")!;
+    const current = { name: "My edits", nodes: [{ id: "keep", type: "note", position: { x: 0, y: 0 }, data: { text: "unsaved" } }], edges: [] } as any;
+    useStore.getState().load(current, { force: true });
+    useStore.getState().set({ modal: "unsaved", pendingLoad: preset.build() });
+
+    const { UnsavedModal } = await import("../src/components/UnsavedModal");
+    const r = render(createElement(UnsavedModal));
+    await r.mount();
+    const switchButton = [...r.container.querySelectorAll("button")].find((button) => button.textContent?.includes("Switch without saving"))!;
+    await click(switchButton);
+    expect(useStore.getState().name).toBe(preset.build().name);
+
+    setSimSpeed(0);
+    await act(async () => { await simulateRunAll(); });
+    const imageNode = useStore.getState().nodes.find((node) => node.type === "model" && node.data.modelId === "a2e-image")!;
+    expect(useStore.getState().runtime[imageNode.id]?.results?.[0]).toMatchObject({
+      url: expect.stringContaining("a2e-image-v3-output.jpg"),
+      label: "Actual A2E model output",
+    });
+    expect(useStore.getState().log.some((entry) => entry.msg.includes("actual A2E model output"))).toBe(true);
+    setSimSpeed(1);
+    await r.unmount();
   });
 });
 
@@ -111,10 +143,10 @@ describe("a failed demo canvas load", () => {
     await click(retryBtn!);
     expect(retry).toHaveBeenCalledTimes(1);
     // The fallback offers a way home, not just a retry loop.
-    const home = [...r.container.querySelectorAll("a")].find((a) =>
-      (a.textContent ?? "").includes("Back to landing"),
+    const home = [...r.container.querySelectorAll("button")].find((button) =>
+      (button.textContent ?? "").includes("Back to landing"),
     );
-    expect(home?.getAttribute("href")).toBe("/");
+    expect(home).toBeTruthy();
 
     await r.unmount();
   });

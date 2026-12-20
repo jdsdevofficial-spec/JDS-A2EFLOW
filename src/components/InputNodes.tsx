@@ -8,7 +8,7 @@ import { NodeShell } from "./NodeShell";
 import { ResultView, downloadUrl, useOutputs } from "./MediaView";
 import { MediaFrame } from "./MediaFrame";
 import { CaretSafeTextarea } from "./inputs";
-import { cx } from "./ui";
+import { cx, EmptyState } from "./ui";
 import { TextInputPort } from "./TextInputPort";
 import { EnhanceButton } from "./EnhanceButton";
 import { enhancePromptNode } from "../lib/enhance";
@@ -154,7 +154,7 @@ export const MediaNode = memo(function MediaNode({ id, data, selected }: NodePro
               <input className="a2e-field nodrag !pl-7" placeholder="Paste URL(s) and press Enter" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} onPaste={(e) => { const t = e.clipboardData.getData("text"); if (/\s/.test(t.trim())) { e.preventDefault(); addUrls(id, t); } }} />
             </div>
             <button className="nodrag grid h-8 w-8 place-items-center rounded-lg border border-line bg-field text-mute hover:text-ink" onClick={submit} title="Add URL"><Plus size={14} /></button>
-            <button className="nodrag grid h-8 w-8 place-items-center rounded-lg text-white" style={{ background: color }} onClick={() => file.current?.click()} title="Upload files through your Cheap.dev API token"><Upload size={14} /></button>
+            <button className="nodrag grid h-8 w-8 place-items-center rounded-lg text-white" style={{ background: color }} onClick={() => file.current?.click()} title="Upload files through your selected API token"><Upload size={14} /></button>
             <input ref={file} type="file" hidden multiple accept={meta.accept} onChange={(e) => { if (e.target.files?.length) void addFiles(id, [...e.target.files]); e.target.value = ""; }} />
           </div>
           {items.length === 0 && <div className="rounded-lg border border-dashed border-line py-6 text-center text-xs text-mute">Drop {media} files here</div>}
@@ -229,11 +229,11 @@ export const PreviewNode = memo(function PreviewNode({ id, data, selected }: Nod
         {!data.collapsed && (
           <div className="px-2.5 pb-2">
             {toPreview ? (
-              <div className="rounded-lg border border-dashed border-line py-6 text-center text-[11px] text-mute">Output shown in the connected Preview</div>
+              <EmptyState title="Output shown in the connected Preview" description="This is the last Preview in the chain, so results appear there instead." className="rounded-lg py-5" />
             ) : results.length ? (
               <ResultView nodeId={id} results={results} color={color} box={box} />
             ) : (
-              <div className="rounded-lg border border-dashed border-line py-6 text-center text-[11px] text-mute">Connect a model’s output here to preview it</div>
+              <EmptyState title="Nothing to preview yet" description="Connect a model output here to see generated media." className="rounded-lg py-5" />
             )}
           </div>
         )}

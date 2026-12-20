@@ -1,12 +1,29 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { apiGatewayLabel, isCheapDevBaseUrl } from "../lib/api";
 import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, Clapperboard, Download, FileJson, FileText, Info, Loader2, Play, Sparkles, Terminal } from "lucide-react";
 import { useStore } from "../lib/store";
 import { auditWorkflow } from "../lib/audit";
 import { optimizeRoutes, type RouteProfile } from "../lib/routeOptimizer";
-import { buildEdlJson, buildFfmpegConcat, collectStoryboardClips, exportStoryboardWebm, formatSrt, type StoryboardClip } from "../lib/storyboard";
+import { buildEdlJson, buildFfmpegConcat, collectStoryboardClips, exportStoryboardWebm, formatSrt, type StoryboardAudioTrack, type StoryboardClip, type StoryboardPlan } from "../lib/storyboard";
 import { formatUsd } from "../lib/usdPricing";
+import { measurePrevizMetrics } from "../lib/previzMetrics";
 import { Modal } from "./ui";
 import { Btn, cx } from "./ui";
+
+function isPublicHttpsAssetUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (url.protocol !== "https:" || url.username || url.password || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false;
+    if (/^(10\.|127\.|192\.168\.|169\.254\.)/.test(host)) return false;
+    const match = /^172\.(\d+)\./.exec(host);
+    if (match && Number(match[1]) >= 16 && Number(match[1]) <= 31) return false;
+    if (host === "::1" || /^(fc|fd|fe80):/i.test(host)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function downloadText(content: string, filename: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -24,17 +41,24 @@ export function StoryboardModal() {
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
   const runtime = useStore((s) => s.runtime);
+  const previzScene = useStore((s) => s.previzScene);
+  const shotMetrics = useMemo(() => measurePrevizMetrics(previzScene, nodes, runtime), [previzScene, nodes, runtime]);
   const frames = useMemo(() => nodes.filter((n) => n.type === "frame"), [nodes]);
   const initialFrameId = useStore((s) => s.storyboardFrameId);
-  const [frameId, setFrameId] = useState<string>(() => initialFrameId ?? "");
+  const savedPlan = useStore((s) => s.storyboardPlan);
+  const [frameId, setFrameId] = useState<string>(() => savedPlan?.frameId ?? initialFrameId ?? "");
   const baseClips = useMemo(
     () => collectStoryboardClips(nodes, edges, runtime, frameId || undefined),
     [nodes, edges, runtime, frameId],
   );
-  const [order, setOrder] = useState<string[]>([]);
-  const [durations, setDurations] = useState<Record<string, number>>({});
-  const [burnCaptions, setBurnCaptions] = useState(true);
-  const [aspect, setAspect] = useState<"9:16" | "16:9">("9:16");
+  const [order, setOrder] = useState<string[]>(() => savedPlan?.order ?? []);
+  const [durations, setDurations] = useState<Record<string, number>>(() => savedPlan?.durations ?? {});
+  const [sourceInSec, setSourceInSec] = useState<Record<string, number>>(() => savedPlan?.sourceInSec ?? {});
+  const [audioTracks, setAudioTracks] = useState<StoryboardAudioTrack[]>(() => savedPlan?.audioTracks ?? []);
+  const [audioUrlDraft, setAudioUrlDraft] = useState("");
+  const [audioStartDraft, setAudioStartDraft] = useState("0");
+  const [burnCaptions, setBurnCaptions] = useState(() => savedPlan?.burnCaptions ?? true);
+  const [aspect, setAspect] = useState<"9:16" | "16:9">(() => savedPlan?.aspect ?? "9:16");
   const [activeIdx, setActiveIdx] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
@@ -44,12 +68,34 @@ export function StoryboardModal() {
     const orderedIds = order.length ? [...order.filter((id) => byId.has(id)), ...baseClips.map((c) => c.id).filter((id) => !order.includes(id))] : baseClips.map((c) => c.id);
     return orderedIds.map((id) => {
       const c = byId.get(id)!;
-      return { ...c, durationSec: durations[id] ?? c.durationSec };
+      const sourceIn = c.kind === "video" ? Math.max(0, sourceInSec[id] ?? 0) : 0;
+      const baseDuration = durations[id] ?? c.durationSec;
+      return { ...c, sourceInSec: sourceIn, sourceDurationSec: c.durationSec, durationSec: Math.max(0.5, Math.min(baseDuration, c.durationSec - sourceIn)) };
     });
   }, [baseClips, order, durations]);
 
   const totalSec = clips.reduce((s, c) => s + c.durationSec, 0);
   const current = clips[Math.min(activeIdx, Math.max(0, clips.length - 1))];
+
+  useEffect(() => {
+    const plan: StoryboardPlan = { frameId: frameId || undefined, order, durations, sourceInSec, audioTracks, aspect, burnCaptions };
+    S().setStoryboardPlan(plan);
+  }, [frameId, order, durations, sourceInSec, audioTracks, aspect, burnCaptions, S]);
+
+  const linkedShotRuns = useMemo(() => nodes
+    .filter((node) => node.type === "model" && node.data.previzShotId)
+    .map((node) => ({ node, runtimeState: runtime[node.id] }))
+    .filter(({ runtimeState }) => !runtimeState?.results?.length)
+    .map(({ node, runtimeState }) => ({ id: node.id, label: String(node.data.title || node.data.previzShotId), status: runtimeState?.status ?? "not submitted", message: runtimeState?.error ?? runtimeState?.message }))
+  , [nodes, runtime]);
+
+  const addAudioTrack = () => {
+    const url = audioUrlDraft.trim();
+    if (!isPublicHttpsAssetUrl(url)) { S().toast("Use a public HTTPS audio URL without credentials or a local-network hostname.", "err"); return; }
+    const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `audio-${Date.now()}`;
+    setAudioTracks((tracks) => [...tracks, { id, url, label: `Audio ${tracks.length + 1}`, startSec: Math.max(0, Number(audioStartDraft) || 0), gain: 1 }]);
+    setAudioUrlDraft("");
+  };
 
   const move = (idx: number, dir: -1 | 1) => {
     const ids = clips.map((c) => c.id);
@@ -68,6 +114,7 @@ export function StoryboardModal() {
       const blob = await exportStoryboardWebm(clips, {
         ...dims,
         burnCaptions,
+        audioTracks,
         onProgress: (pct, label) => setProgress({ pct, label }),
       });
       const url = URL.createObjectURL(blob);
@@ -87,11 +134,11 @@ export function StoryboardModal() {
 
   return (
     <Modal title="Storyboard timeline & export" onClose={() => S().set({ modal: null })} width={820}>
-      <div className="space-y-4 p-5">
+      <div className="space-y-4 p-3 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <select
-              className="a2e-field !h-8 !w-auto min-w-[180px] text-xs"
+              className="a2e-field !h-8 !w-full !min-w-0 text-xs sm:!w-auto sm:!min-w-[180px]"
               value={frameId}
               onChange={(e) => { setFrameId(e.target.value); setOrder([]); setActiveIdx(0); }}
             >
@@ -102,8 +149,8 @@ export function StoryboardModal() {
             </select>
             <span className="font-mono text-[11px] text-mute">{clips.length} clips · {totalSec.toFixed(1)}s</span>
           </div>
-          <div className="flex items-center gap-2">
-            <select className="a2e-field !h-8 !w-auto text-xs" value={aspect} onChange={(e) => setAspect(e.target.value as "9:16" | "16:9")}>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <select className="a2e-field !h-8 !w-full !min-w-0 text-xs sm:!w-auto" value={aspect} onChange={(e) => setAspect(e.target.value as "9:16" | "16:9")}>
               <option value="9:16">9:16 Vertical (720×1280)</option>
               <option value="16:9">16:9 Landscape (1280×720)</option>
             </select>
@@ -113,6 +160,14 @@ export function StoryboardModal() {
             </label>
           </div>
         </div>
+
+        {linkedShotRuns.length > 0 && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2 text-[10px]">
+            <div className="mb-1 font-semibold text-amber-200">Shot runs not yet complete ({linkedShotRuns.length})</div>
+            <div className="space-y-1">{linkedShotRuns.map((run) => <div key={run.id} className="flex items-center gap-2 text-mute"><span className="min-w-0 flex-1 truncate">{run.label}</span><span className="font-mono">{run.status}</span>{run.message && <span className="max-w-[45%] truncate text-amber-200/80" title={run.message}>{run.message}</span>}</div>)}</div>
+            <div className="mt-1 text-[9px] text-mute">Pending and failed clips remain in their shot/run records; only completed media can be previewed or exported.</div>
+          </div>
+        )}
 
         {clips.length === 0 ? (
           <div className="rounded-xl border border-dashed border-line bg-panel2/40 py-12 text-center text-xs text-mute">
@@ -124,7 +179,7 @@ export function StoryboardModal() {
             <div className="space-y-2">
               <div className="overflow-hidden rounded-xl border border-line bg-black">
                 {current?.kind === "video" ? (
-                  <video key={current.url} src={current.url} poster={current.cover} controls playsInline className="mx-auto max-h-[300px] w-full object-contain" />
+                  <video key={`${current.url}:${current.sourceInSec ?? 0}`} src={current.url} poster={current.cover} controls playsInline onLoadedMetadata={(e) => { if ((current.sourceInSec ?? 0) > 0) e.currentTarget.currentTime = current.sourceInSec!; }} className="mx-auto max-h-[300px] w-full object-contain" />
                 ) : current ? (
                   // eslint-disable-next-line @next/next/no-img-element -- storyboard preview of dynamic shot URL
                   <img src={current.url} alt="" className="mx-auto max-h-[300px] w-full object-contain" />
@@ -153,17 +208,21 @@ export function StoryboardModal() {
                     <div className="truncate text-xs font-medium">{clip.title}</div>
                     <div className="truncate text-[10px] text-mute">{clip.kind} · {clip.caption || "—"}</div>
                   </div>
-                  <input
-                    type="number"
-                    min={0.5}
-                    max={30}
-                    step={0.5}
-                    value={clip.durationSec}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => setDurations((d) => ({ ...d, [clip.id]: Math.max(0.5, Number(e.target.value) || 1) }))}
-                    className="a2e-field !h-6 !w-14 !px-1.5 text-center font-mono text-[10px]"
-                    title="Clip duration in seconds"
-                  />
+                  {clip.kind === "video" && <label className="flex items-center gap-1 text-[8px] text-mute" title="Source trim-in time in seconds">In
+                    <input type="number" min={0} max={Math.max(0, (clip.sourceDurationSec ?? clip.durationSec) - 0.5)} step={0.1} value={clip.sourceInSec ?? 0} onClick={(e) => e.stopPropagation()} onChange={(e) => setSourceInSec((current) => ({ ...current, [clip.id]: Math.min(Math.max(0, (clip.sourceDurationSec ?? clip.durationSec) - 0.5), Math.max(0, Number(e.target.value) || 0)) }))} className="a2e-field !h-6 !w-12 !px-1 text-center font-mono text-[9px]" />
+                  </label>}
+                  <label className="flex items-center gap-1 text-[8px] text-mute" title="Timeline duration in seconds">Dur
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={30}
+                      step={0.5}
+                      value={clip.durationSec}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setDurations((d) => ({ ...d, [clip.id]: Math.max(0.5, Number(e.target.value) || 1) }))}
+                      className="a2e-field !h-6 !w-12 !px-1 text-center font-mono text-[9px]"
+                    />
+                  </label>
                   <div className="flex flex-col gap-0.5">
                     <button type="button" onClick={(e) => { e.stopPropagation(); move(i, -1); }} className="rounded border border-line p-0.5 text-mute hover:text-ink" title="Move earlier"><ArrowUp size={10} /></button>
                     <button type="button" onClick={(e) => { e.stopPropagation(); move(i, 1); }} className="rounded border border-line p-0.5 text-mute hover:text-ink" title="Move later"><ArrowDown size={10} /></button>
@@ -174,6 +233,29 @@ export function StoryboardModal() {
           </div>
         )}
 
+        <section className="space-y-2 rounded-lg border border-line bg-panel2/40 p-2.5">
+          <div className="flex items-center justify-between"><div className="text-[11px] font-semibold text-ink">Audio tracks ({audioTracks.length})</div><div className="text-[9px] text-mute">Placed by timeline start · gain 0–2×</div></div>
+          {audioTracks.map((track) => <div key={track.id} className="flex flex-wrap items-center gap-2 rounded border border-line bg-panel p-1.5">
+            <input aria-label="Audio track label" value={track.label} onChange={(e) => setAudioTracks((all) => all.map((item) => item.id === track.id ? { ...item, label: e.target.value } : item))} className="a2e-field !h-7 min-w-0 basis-28 flex-1 text-[10px]" />
+            <span className="max-w-[220px] truncate text-[9px] text-mute" title={track.url}>{track.url}</span>
+            <label className="flex items-center gap-1 text-[8px] text-mute">Start
+              <input aria-label="Audio track start time" type="number" min={0} step={0.5} value={track.startSec} onChange={(e) => setAudioTracks((all) => all.map((item) => item.id === track.id ? { ...item, startSec: Math.max(0, Number(e.target.value) || 0) } : item))} className="a2e-field !h-6 !w-14 !px-1 text-center text-[9px]" />
+            </label>
+            <label className="flex items-center gap-1 text-[8px] text-mute">Gain
+              <input aria-label="Audio track gain" type="number" min={0} max={2} step={0.1} value={track.gain} onChange={(e) => setAudioTracks((all) => all.map((item) => item.id === track.id ? { ...item, gain: Math.max(0, Math.min(2, Number(e.target.value) || 0)) } : item))} className="a2e-field !h-6 !w-12 !px-1 text-center text-[9px]" />
+            </label>
+            <button type="button" onClick={() => setAudioTracks((all) => all.filter((item) => item.id !== track.id))} className="rounded px-1.5 py-1 text-[9px] text-danger">Remove</button>
+          </div>)}
+          <div className="flex flex-wrap items-center gap-2">
+            <input aria-label="Audio URL" value={audioUrlDraft} onChange={(e) => setAudioUrlDraft(e.target.value)} placeholder="https://… audio URL" className="a2e-field !h-7 min-w-0 w-full flex-1 text-[10px]" />
+            <label className="flex items-center gap-1 text-[8px] text-mute">Start
+              <input aria-label="New audio track start time" type="number" min={0} step={0.5} value={audioStartDraft} onChange={(e) => setAudioStartDraft(e.target.value)} className="a2e-field !h-7 !w-14 !px-1 text-center text-[9px]" />
+            </label>
+            <Btn variant="subtle" onClick={addAudioTrack}>Add audio</Btn>
+          </div>
+          <p className="text-[9px] text-mute">Audio URLs are fetched for browser WebM mixing and must permit CORS. EDL retains URL and placement metadata; the FFmpeg manifest does not bundle remote audio files.</p>
+        </section>
+
         {progress && (
           <div className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-xs text-ink">
             <div className="flex items-center gap-2"><Loader2 size={13} className="animate-spin text-accent" /> {progress.label} ({progress.pct}%)</div>
@@ -181,9 +263,10 @@ export function StoryboardModal() {
         )}
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
+          <Btn variant="subtle" onClick={() => downloadText(JSON.stringify({ generatedAt: new Date().toISOString(), project: useStore.getState().name, metrics: shotMetrics }, null, 2), "shot-metrics.json", "application/json")}><FileJson size={13} /> Metrics JSON</Btn>
           <Btn variant="subtle" disabled={!clips.length} onClick={() => downloadText(formatSrt(clips), "storyboard.srt", "text/plain;charset=utf-8")}><FileText size={13} /> Download .SRT</Btn>
           <Btn variant="subtle" disabled={!clips.length} onClick={() => downloadText(buildFfmpegConcat(clips), "storyboard-ffmpeg.txt", "text/plain;charset=utf-8")}><Terminal size={13} /> FFmpeg manifest</Btn>
-          <Btn variant="subtle" disabled={!clips.length} onClick={() => downloadText(buildEdlJson(clips), "storyboard-edl.json", "application/json")}><FileJson size={13} /> EDL .JSON</Btn>
+          <Btn variant="subtle" disabled={!clips.length} onClick={() => downloadText(buildEdlJson(clips, "Storyboard Cut", audioTracks), "storyboard-edl.json", "application/json")}><FileJson size={13} /> EDL .JSON</Btn>
           <Btn variant="primary" disabled={!clips.length || exporting} onClick={() => void handleExportWebm()}>
             {exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Export .WebM
           </Btn>
@@ -272,14 +355,17 @@ export function RouteOptimizerModal() {
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
   const runtime = useStore((s) => s.runtime);
+  const baseUrl = useStore((s) => s.baseUrl);
   const defaultBudget = useStore((s) => s.settings.maxRunBudgetUsd ?? 0);
   const [profile, setProfile] = useState<RouteProfile>("balanced");
   const [maxBudget, setMaxBudget] = useState<string>(defaultBudget > 0 ? String(defaultBudget) : "");
   const parsedBudget = Number(maxBudget) > 0 ? Number(maxBudget) : undefined;
 
   const plan = useMemo(
-    () => optimizeRoutes(nodes, edges, runtime, profile, { scope: "all", maxBudgetUsd: parsedBudget }),
-    [nodes, edges, runtime, profile, parsedBudget],
+    () => isCheapDevBaseUrl(baseUrl)
+      ? optimizeRoutes(nodes, edges, runtime, profile, { scope: "all", maxBudgetUsd: parsedBudget })
+      : { profile, targetCount: 0, pricedBeforeCount: 0, beforeUsd: 0, afterUsd: 0, savingsUsd: 0, savingsPct: 0, maxBudgetUsd: parsedBudget, withinBudget: true, changes: [] },
+    [nodes, edges, runtime, profile, parsedBudget, baseUrl],
   );
 
   return (
@@ -316,7 +402,9 @@ export function RouteOptimizerModal() {
           </label>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 text-center">
+        {!isCheapDevBaseUrl(baseUrl) && <div role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200">The optimizer uses Cheap.dev&apos;s live USD catalog. {apiGatewayLabel(baseUrl)} is selected, so route comparisons and automatic swaps are disabled rather than using rates from another provider.</div>}
+
+        <div className="grid grid-cols-1 gap-2 text-center min-[420px]:grid-cols-3">
           <div className="rounded-xl border border-line bg-panel2/50 p-3">
             <div className="text-[10px] uppercase text-mute">Before</div>
             <div className="font-mono text-base font-bold text-ink">{formatUsd(plan.beforeUsd)}</div>
@@ -342,9 +430,11 @@ export function RouteOptimizerModal() {
         {plan.changes.length === 0 ? (
           <div className="rounded-xl border border-dashed border-line bg-panel2/40 py-8 text-center text-xs text-mute">
             <Sparkles size={18} className="mx-auto mb-1.5 opacity-50" />
-            {plan.pricedBeforeCount === 0
-              ? "Load live quotes first (click Quote All / $ button in the toolbar) so the optimizer can compare verified Cheap.dev USD rates."
-              : "Already optimal for this profile — no safer model swaps found."}
+            {!isCheapDevBaseUrl(baseUrl)
+              ? `${apiGatewayLabel(baseUrl)} has no integrated verified USD catalog; switch to Cheap.dev to use the route optimizer.`
+              : plan.pricedBeforeCount === 0
+                ? "Load live quotes first (click Quote All / $ button in the toolbar) so the optimizer can compare verified Cheap.dev USD rates."
+                : "Already optimal for this profile — no safer model swaps found."}
           </div>
         ) : (
           <div className="max-h-[280px] space-y-1.5 overflow-y-auto pr-1">

@@ -41,8 +41,6 @@ export function grabVideoFrame(url: string, at: "start" | "end" = "end", timeout
     video.playsInline = true;
     video.preload = "auto";
     let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
     const cleanup = () => {
       if (timer) clearTimeout(timer);
       video.removeEventListener("loadeddata", onLoaded);
@@ -116,7 +114,7 @@ export function grabVideoFrame(url: string, at: "start" | "end" = "end", timeout
     const onError = () => fail("load", "The video could not be loaded for frame export.");
     video.addEventListener("loadeddata", onLoaded);
     video.addEventListener("error", onError);
-    timer = setTimeout(() => fail("timeout", "Timed out reading the video frame."), timeoutMs);
+    const timer = setTimeout(() => fail("timeout", "Timed out reading the video frame."), timeoutMs);
     video.src = url;
     try {
       video.load();

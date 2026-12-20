@@ -71,8 +71,8 @@ describe("token storage", () => {
   it("persists on the device by default; temporary storage is session-only", () => {
     setAuth(KEY, DEFAULT_BASE);
     expect(auth.apiKey).toBe(KEY);
-    expect(localStorage.getItem("a2e-flow:key")).toBe(KEY);
-    expect(sessionStorage.getItem("a2e-flow:key-session")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("a2e-flow:api-keys-v1") || "{}")[new URL(DEFAULT_BASE).origin]).toBe(KEY);
+    expect(sessionStorage.getItem("a2e-flow:api-keys-session-v1")).toBeNull();
     expect(keyStorageMode()).toBe("device");
     expect(readStoredKey()).toBe(KEY);
 
@@ -80,16 +80,16 @@ describe("token storage", () => {
     setAuth(KEY, DEFAULT_BASE, { persist: false });
     expect(auth.apiKey).toBe(KEY);
     expect(keyStorageMode()).toBe("session");
-    expect(localStorage.getItem("a2e-flow:key")).toBeNull();
-    expect(sessionStorage.getItem("a2e-flow:key-session")).toBe(KEY);
+    expect(JSON.parse(localStorage.getItem("a2e-flow:api-keys-v1") || "{}")[new URL(DEFAULT_BASE).origin]).toBeUndefined();
+    expect(JSON.parse(sessionStorage.getItem("a2e-flow:api-keys-session-v1") || "{}")[new URL(DEFAULT_BASE).origin]).toBe(KEY);
     expect(readStoredKey()).toBe(KEY);
 
     // Forgetting clears both stores, whichever mode was active.
     setAuth("", DEFAULT_BASE);
     expect(auth.apiKey).toBe("");
     expect(keyStorageMode()).toBeNull();
-    expect(localStorage.getItem("a2e-flow:key")).toBeNull();
-    expect(sessionStorage.getItem("a2e-flow:key-session")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("a2e-flow:api-keys-v1") || "{}")[new URL(DEFAULT_BASE).origin]).toBeUndefined();
+    expect(JSON.parse(sessionStorage.getItem("a2e-flow:api-keys-session-v1") || "{}")[new URL(DEFAULT_BASE).origin]).toBeUndefined();
   });
 });
 
@@ -135,7 +135,7 @@ describe("visible controls", () => {
     const { ApiKeyModal } = await import("@/components/Overlays");
     const root = await render(createElement(ApiKeyModal));
 
-    const box = q(root, "input[placeholder='sk_…']") as HTMLInputElement;
+    const box = q(root, "input[placeholder='Paste your API token']") as HTMLInputElement;
     expect(box).toBeTruthy();
     expect(box.value).toBe(KEY);
 
@@ -148,8 +148,8 @@ describe("visible controls", () => {
 
     expect(auth.apiKey).toBe(KEY);
     expect(keyStorageMode()).toBe("session");
-    expect(localStorage.getItem("a2e-flow:key")).toBeNull();
-    expect(sessionStorage.getItem("a2e-flow:key-session")).toBe(KEY);
+    expect(JSON.parse(localStorage.getItem("a2e-flow:api-keys-v1") || "{}")[new URL(DEFAULT_BASE).origin]).toBeUndefined();
+    expect(JSON.parse(sessionStorage.getItem("a2e-flow:api-keys-session-v1") || "{}")[new URL(DEFAULT_BASE).origin]).toBe(KEY);
   });
 
   it("the key modal shows a Forget key that clears both stores", async () => {
@@ -163,8 +163,8 @@ describe("visible controls", () => {
 
     expect(auth.apiKey).toBe("");
     expect(keyStorageMode()).toBeNull();
-    expect(localStorage.getItem("a2e-flow:key")).toBeNull();
-    expect(sessionStorage.getItem("a2e-flow:key-session")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("a2e-flow:api-keys-v1") || "{}")[new URL(DEFAULT_BASE).origin]).toBeUndefined();
+    expect(JSON.parse(sessionStorage.getItem("a2e-flow:api-keys-session-v1") || "{}")[new URL(DEFAULT_BASE).origin]).toBeUndefined();
   });
 
   it("Canvas settings shows where the token is stored, with Forget key", async () => {

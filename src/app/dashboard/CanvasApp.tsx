@@ -13,7 +13,7 @@ import { setBrowserSupabaseConfig, type PublicSupabaseConfig } from "@/lib/supab
 const App = dynamic(() => import("@/App"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-screen w-screen flex-col items-center justify-center gap-8 bg-bg">
+    <div className="flex h-screen h-dvh w-full flex-col items-center justify-center gap-8 bg-bg">
       {/* Branded skeleton — pulsing node outlines on a wire, so the wait reads
           as intentional, not as a crash. */}
       <div className="flex items-center gap-4">

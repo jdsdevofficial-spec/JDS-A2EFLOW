@@ -73,7 +73,7 @@ function LoginForm() {
   }
 
   return (
-    <main className="a2e-auth-shell grid min-h-screen w-full md:grid-cols-2">
+    <main className="a2e-auth-shell grid min-h-screen min-h-[100dvh] w-full md:grid-cols-2">
       <div className="mx-auto flex w-full max-w-sm flex-col justify-center gap-6 px-6 py-12">
       <div className="space-y-1 text-center">
         <h1 className="text-2xl font-semibold">Sign in to A2E Flow</h1>
@@ -104,6 +104,7 @@ function LoginForm() {
           <input
             type="email"
             required
+            id="sign-in-email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             aria-label="Email address"
@@ -120,7 +121,7 @@ function LoginForm() {
         </form>
       )}
 
-      {error && <p className="text-center text-xs text-red-400">{error}</p>}
+      {error && <p id="sign-in-error" role="alert" className="text-center text-xs text-red-400">{error}</p>}
       </div>
       <LoginPreview />
     </main>
@@ -130,7 +131,7 @@ function LoginForm() {
 /** Page shell shown before the form hydrates — the page must never render empty. */
 function LoginShell({ children }: { children: React.ReactNode }) {
   return (
-    <main className="a2e-auth-shell grid min-h-screen w-full md:grid-cols-2">
+    <main className="a2e-auth-shell grid min-h-screen min-h-[100dvh] w-full md:grid-cols-2">
       <div className="mx-auto flex w-full max-w-sm flex-col justify-center gap-6 px-6 py-12">
         <div className="space-y-1 text-center">
           <h1 className="text-2xl font-semibold">Sign in to A2E Flow</h1>
@@ -166,7 +167,7 @@ function LoginPreview() {
       />
       <div className="relative z-10 flex h-full flex-col items-center justify-center gap-10 px-10">
         <div className="max-w-xs text-center">
-          <h2 className="text-xl font-semibold">AI models through Cheap.dev. One canvas.</h2>
+          <h2 className="text-xl font-semibold">Compatible AI APIs. One visual canvas.</h2>
           <p className="mt-2 text-xs leading-relaxed text-mute">
             Wire prompts, images and videos through {modelCounts().total} models — price every run before
             you spend, and keep every result in one place.

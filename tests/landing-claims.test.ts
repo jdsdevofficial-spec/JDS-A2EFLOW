@@ -45,10 +45,12 @@ describe("the landing reconciles claims, hero, and section order", () => {
     const { default: Home } = await import("../src/app/page");
     const html = renderToStaticMarkup(await Home());
 
-    // Hero: a task you can picture, deep-linked to the setup that performs it.
-    expect(html).toContain("Compare three video models from one frame.");
-    expect(html).toContain("See the USD estimate before running.");
+    // Current hero offers a direct path to the comparison demo and explains the two API options.
+    expect(html).toContain("Make your next idea");
+    expect(html).toContain("Try the interactive demo");
     expect(html).toContain('href="/demo?setup=compare-samples"');
+    expect(html).toContain("Cheap.dev or your connected A2E.ai API account");
+    expect(html).toContain("direct A2E.ai requests use published credits only for exact supported variants");
     expect(html).not.toContain("Build AI video workflows like LEGO");
 
     // Access: three real levels, no "no access gate" claim sitting next to sign-in.

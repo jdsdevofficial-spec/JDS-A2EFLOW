@@ -1,0 +1,44 @@
+name: Feature request
+description: Suggest an improvement or new capability.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or opportunity
+      description: What user need or workflow limitation would this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What alternatives or workarounds have you considered?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Product area
+      options:
+        - Workflow canvas
+        - Multi-provider workflows
+        - Model integrations
+        - Director Studio / Previz
+        - Media management
+        - Templates
+        - Pricing or API profiles
+        - Accessibility or UX
+        - Developer experience
+        - Other
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Mockups, examples, or related issues. Do not include secrets or private user data.

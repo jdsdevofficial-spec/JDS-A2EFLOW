@@ -30,7 +30,9 @@ describe("A2E published credit pricing", () => {
 
   it("prices exact image model, resolution, output-count and reference-fee combinations", () => {
     expect(estimateA2eCredits(def("a2e-image"), { model_type: "a2e-v2", resolution: "2K", max_images: 2 })?.credits).toBe(50);
-    expect(estimateA2eCredits(def("a2e-image"), { model_type: "a2e-v3", resolution: "2K" })).toBeNull();
+    expect(estimateA2eCredits(def("a2e-image"), { model_type: "a2e-v3", resolution: "2K" })?.credits).toBe(25);
+    expect(estimateA2eCredits(def("a2e-image"), { model_type: "a2e-v3", resolution: "1080P" })?.credits).toBe(10);
+    expect(estimateA2eCredits(def("a2e-image"), { model_type: "a2e-v3", resolution: "4K" })).toBeNull();
     expect(estimateA2eCredits(def("a2e-image"), { model_type: "zimage", resolution: "2K", max_images: 2 })?.credits).toBe(16);
     expect(estimateA2eCredits(def("seedream"), {
       model_type: "seedream", model_version: "5.5", resolution: "1.5K", max_images: 2,

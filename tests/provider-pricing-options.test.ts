@@ -35,4 +35,17 @@ describe("provider-specific priced options", () => {
     const resolution = fields.find((item) => item.key === "resolution")!;
     expect(typeof resolution.options === "function" ? resolution.options(params) : []).toEqual([]);
   });
+
+  it("hides A2E variants without an exact published credit estimate", () => {
+    for (const id of ["talking-photo", "actorSwap", "upscale"]) {
+      const def = getDef(id);
+      if (!def) throw new Error(`Missing model definition: ${id}`);
+      const params = defaultParams(def);
+      const fields = providerAwareFields(def, params, "a2e", null);
+      for (const field of fields) {
+        if (field.type !== "select" || typeof field.options !== "function") continue;
+        expect(field.options(params), `${id}.${field.key}`).toEqual([]);
+      }
+    }
+  });
 });

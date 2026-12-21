@@ -21,7 +21,7 @@ import { SpecStrip } from "./SpecStrip";
 import { ResultView } from "./MediaView";
 import { CaretSafeTextarea } from "./inputs";
 import { cx } from "./ui";
-import { apiGateway, apiGatewayLabel, featurePricing, readCachedPrices, type PriceTable } from "../lib/api";
+import { apiGateway, featurePricing, readCachedPrices, type PriceTable } from "../lib/api";
 import { isProviderPricedField, providerAwareFields } from "../lib/providerPricing";
 import { useKeyProfiles } from "./useKeyProfiles";
 
@@ -201,21 +201,7 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
   const self = useStore((s) => s.nodes.find((n) => n.id === id));
   const data = self?.data ?? dataProp;
   const selectedApiProfile = data.apiKeyProfileId ? keyProfiles.find((profile) => profile.id === data.apiKeyProfileId) : undefined;
-  const providerMissing = Boolean(data.apiKeyProfileId && !selectedApiProfile);
   const providerBaseUrl = data.apiKeyProfileId ? selectedApiProfile?.baseUrl : defaultApiBaseUrl;
-  const providerName = providerBaseUrl ? apiGatewayLabel(providerBaseUrl) : "";
-  const providerLabel = providerMissing
-    ? "API profile missing"
-    : providerName
-      ? `Powered by · ${providerName === "Custom API" ? providerName : providerName.toLowerCase()}`
-      : undefined;
-  const providerTitle = selectedApiProfile
-    ? `${selectedApiProfile.name} · ${providerName}${selectedApiProfile.storage === "session" ? " · this session" : " · saved on device"}`
-    : providerMissing
-      ? "This node references an API profile that is not saved in this browser. Choose another profile in the Inspector."
-      : providerName
-        ? `Default API token · ${providerName}`
-        : "No API provider selected";
 
   const params = normalizeParams(def, data.params);
   const gateway = providerBaseUrl ? apiGateway(providerBaseUrl) : "custom";

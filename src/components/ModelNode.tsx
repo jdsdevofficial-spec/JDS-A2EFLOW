@@ -3,7 +3,7 @@ import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflo
 import { MinusCircle, AlertTriangle, AudioLines, ChevronDown, ChevronsRight, Film, Image as ImageIcon, Link2, Loader2, Play, RotateCcw, Square, Star, Wrench, X } from "lucide-react";
 import type { FlowNode, ModelDef, Params, Port } from "../lib/types";
 import { KIND_COLORS, MEDIA_COLORS, feedsPreview, useStore } from "../lib/store";
-import { getDef, normalizeParams, portMax, portMin, visibleFields, visiblePorts } from "../lib/registry";
+import { getDef, normalizeParams, portMax, portMin, visiblePorts } from "../lib/registry";
 import { rv } from "../lib/registry/helpers";
 import { decideApproval, handleIndex, outputCount, outputsOf, rerunFrom, rerunNode, runNode, stopNode } from "../lib/engine";
 import { enhanceModelPrompt, isPositivePromptKey } from "../lib/enhance";
@@ -21,6 +21,8 @@ import { SpecStrip } from "./SpecStrip";
 import { ResultView } from "./MediaView";
 import { CaretSafeTextarea } from "./inputs";
 import { cx } from "./ui";
+import { apiGateway, featurePricing, readCachedPrices, type PriceTable } from "../lib/api";
+import { isProviderPricedField, providerAwareFields } from "../lib/providerPricing";
 
 export const KIND_ICON = { video: Film, image: ImageIcon, audio: AudioLines, tool: Wrench } as const;
 
@@ -181,9 +183,11 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
   const showHints = useStore((s) => s.settings.showHints);
   const compactSetting = useStore((s) => s.settings.compact);
   const rt = useStore((s) => s.runtime[id]);
+  const defaultApiBaseUrl = useStore((s) => s.baseUrl);
   // A connected Preview owns the display of this node's output — the card points at it instead.
   const toPreview = useStore((s) => feedsPreview(s.nodes, s.edges, id));
   const [advOpen, setAdvOpen] = useState(false);
+  const [priceTable, setPriceTable] = useState<PriceTable | null>(() => readCachedPrices());
 
   /**
    * Live node data — never the `data` prop. This component re-renders on every keystroke (the
@@ -196,9 +200,31 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
   const data = self?.data ?? dataProp;
 
   const params = normalizeParams(def, data.params);
+  const gateway = apiGateway(defaultApiBaseUrl);
+  useEffect(() => {
+    if (gateway !== "cheapdev") { setPriceTable(null); return; }
+    const cached = readCachedPrices();
+    if (cached) setPriceTable(cached);
+    let active = true;
+    void featurePricing().then((table) => { if (active) setPriceTable(table); }).catch(() => { if (active) setPriceTable(null); });
+    return () => { active = false; };
+  }, [gateway, defaultApiBaseUrl]);
+  const fields = useMemo(
+    () => providerAwareFields(def, params, gateway, priceTable, data.manual ?? {}),
+    [def, params, gateway, priceTable, data.manual],
+  );
+  useEffect(() => {
+    const patch: Record<string, any> = {};
+    for (const field of fields) {
+      if (!isProviderPricedField(field)) continue;
+      const options = typeof field.options === "function" ? field.options(params) : field.options ?? [];
+      if (options.length && !options.some((option) => option.value === String(params[field.key]))) patch[field.key] = options[0].value;
+    }
+    if (Object.keys(patch).length) updParams(id, patch);
+  }, [fields, params, id, updParams]);
   const color: string = data.color || KIND_COLORS[def.kind];
   const ports = visiblePorts(def, params);
-  const fields = visibleFields(def, params);
+
   const main = fields.filter((f) => !f.adv);
   const adv = fields.filter((f) => f.adv);
   const collapsed = !!data.collapsed;

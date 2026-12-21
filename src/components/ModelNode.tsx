@@ -21,8 +21,9 @@ import { SpecStrip } from "./SpecStrip";
 import { ResultView } from "./MediaView";
 import { CaretSafeTextarea } from "./inputs";
 import { cx } from "./ui";
-import { apiGateway, featurePricing, readCachedPrices, type PriceTable } from "../lib/api";
+import { apiGateway, apiGatewayLabel, featurePricing, readCachedPrices, type PriceTable } from "../lib/api";
 import { isProviderPricedField, providerAwareFields } from "../lib/providerPricing";
+import { useKeyProfiles } from "./useKeyProfiles";
 
 export const KIND_ICON = { video: Film, image: ImageIcon, audio: AudioLines, tool: Wrench } as const;
 
@@ -182,8 +183,9 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
   const updParams = useStore((s) => s.updateParams);
   const showHints = useStore((s) => s.settings.showHints);
   const compactSetting = useStore((s) => s.settings.compact);
-  const rt = useStore((s) => s.runtime[id]);
   const defaultApiBaseUrl = useStore((s) => s.baseUrl);
+  const keyProfiles = useKeyProfiles();
+  const rt = useStore((s) => s.runtime[id]);
   // A connected Preview owns the display of this node's output — the card points at it instead.
   const toPreview = useStore((s) => feedsPreview(s.nodes, s.edges, id));
   const [advOpen, setAdvOpen] = useState(false);
@@ -198,9 +200,25 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
    */
   const self = useStore((s) => s.nodes.find((n) => n.id === id));
   const data = self?.data ?? dataProp;
+  const selectedApiProfile = data.apiKeyProfileId ? keyProfiles.find((profile) => profile.id === data.apiKeyProfileId) : undefined;
+  const providerMissing = Boolean(data.apiKeyProfileId && !selectedApiProfile);
+  const providerBaseUrl = data.apiKeyProfileId ? selectedApiProfile?.baseUrl : defaultApiBaseUrl;
+  const providerName = providerBaseUrl ? apiGatewayLabel(providerBaseUrl) : "";
+  const providerLabel = providerMissing
+    ? "API profile missing"
+    : providerName
+      ? `Powered by · ${providerName === "Custom API" ? providerName : providerName.toLowerCase()}`
+      : undefined;
+  const providerTitle = selectedApiProfile
+    ? `${selectedApiProfile.name} · ${providerName}${selectedApiProfile.storage === "session" ? " · this session" : " · saved on device"}`
+    : providerMissing
+      ? "This node references an API profile that is not saved in this browser. Choose another profile in the Inspector."
+      : providerName
+        ? `Default API token · ${providerName}`
+        : "No API provider selected";
 
   const params = normalizeParams(def, data.params);
-  const gateway = apiGateway(defaultApiBaseUrl);
+  const gateway = providerBaseUrl ? apiGateway(providerBaseUrl) : "custom";
   useEffect(() => {
     if (gateway !== "cheapdev") { setPriceTable(null); return; }
     const cached = readCachedPrices();
@@ -208,7 +226,7 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
     let active = true;
     void featurePricing().then((table) => { if (active) setPriceTable(table); }).catch(() => { if (active) setPriceTable(null); });
     return () => { active = false; };
-  }, [gateway, defaultApiBaseUrl]);
+  }, [gateway, providerBaseUrl]);
   const fields = useMemo(
     () => providerAwareFields(def, params, gateway, priceTable, data.manual ?? {}),
     [def, params, gateway, priceTable, data.manual],

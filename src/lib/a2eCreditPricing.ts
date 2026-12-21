@@ -228,12 +228,12 @@ export function estimateA2eCredits(def: Pick<ModelDef, "endpoint">, body: Record
     let referenceSurcharge = 0;
     let label = "";
 
-    if (model === "a2e" || model === "a2e-v2") {
+    if (model === "a2e" || model === "a2e-v2" || model === "a2e-v3") {
       // A2E Image v3 maps to a distinct MiniMax H3 Image route in this registry; it is not
       // silently assigned the generic A2E Image rate from the pricing page.
       if (!["1k", "1080", "2k"].includes(resolution)) return null;
       perImage = resolution === "2k" ? 25 : 10;
-      label = `A2E Image ${resolution.toUpperCase()}`;
+      label = `A2E Image ${model === "a2e-v3" ? "V3 " : ""}${resolution.toUpperCase()}`;
     } else if (model === "zimage") {
       perImage = 8;
       label = "Z-Image";

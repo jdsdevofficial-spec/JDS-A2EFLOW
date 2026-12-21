@@ -92,15 +92,16 @@ describe("USD catalog estimates", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("never applies Cheap.dev rates to requests sent through the direct A2E API", async () => {
+  it("uses the published A2E V3 2K credit rate on the direct A2E API", async () => {
     const n = withPrompt(model("a2e-image", { model_type: "a2e-v3", resolution: "2K" }));
     api.setAuth("a2e_test_key", api.A2E_BASE);
     vi.mocked(fetch).mockClear();
 
     await quoteNode(n.id, { silent: true });
 
-    expect(q(n.id)).toBeNull();
-    expect(useStore.getState().runtime[n.id]?.quoteError).toMatch(/No verified A2E published credit rate matches/);
+    expect(q(n.id)).toBe(25);
+    expect(useStore.getState().runtime[n.id]?.quoteUnit).toBe("credits");
+    expect(useStore.getState().runtime[n.id]?.quoteBasis).toContain("A2E published price");
     expect(fetch).not.toHaveBeenCalled();
   });
 

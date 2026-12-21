@@ -30,6 +30,21 @@
 A2E Flow turns AI media creation into a workflow you can see and shape. Put prompts, images, video, audio, model runs, and utilities on a canvas; connect compatible ports; branch a workflow to compare outputs; and keep the results beside the work that made them.
 
 Start with a template or a blank canvas. Make an image, pass it to a video model, add audio, upscale a result, or compare several routes side by side. The graph stays editable and reusable—not buried in a chain of disconnected forms.
+## Why A2E Flow?
+
+A2E Flow brings several stages of creative production into one editable workspace:
+
+| Capability | What it enables |
+| --- | --- |
+| **Visual workflow canvas** | Connect prompts, media, models, parsers, previews, and utilities as reusable graphs. |
+| **Multi-provider routing** | Assign named API profiles to individual model nodes and route work through supported API origins. |
+| **Model-route comparison** | Branch compatible inputs into different routes and inspect results together. |
+| **Image, video, and audio workflows** | Compose multi-step media pipelines instead of working through disconnected forms. |
+| **Director Studio / Previz** | Block scenes, explore camera setups, and capture frames before paid generation. |
+| **Templates and task recovery** | Start from editable examples and reconnect to interrupted generation tasks where supported. |
+
+The public demo uses simulated runs. Real generation is performed by the selected provider and may incur provider charges.
+
 
 ## Output showcase
 
@@ -95,8 +110,8 @@ Open the [interactive demo canvas](https://a2eflow-jdsdev.vercel.app/demo). It l
 ### Run locally
 
 ```bash
-git clone https://github.com/jdsdevofficial-spec/JDS-A2EFLOW1.git
-cd JDS-A2EFLOW1
+git clone https://github.com/jdsdevofficial-spec/JDS-A2EFLOW.git
+cd JDS-A2EFLOW
 npm ci
 npm run dev
 ```
@@ -157,6 +172,15 @@ public/showcase/           Canvas screenshot and model outputs
 supabase/schema.sql        Optional account workflow/settings tables
 docs/                      Setup, migration, and deployment guides
 ```
+
+
+## Community and project resources
+
+- [Contributing guide](CONTRIBUTING.md) — development setup, checks, and pull-request expectations.
+- [Code of Conduct](CODE_OF_CONDUCT.md) — expectations for project discussions.
+- [Security policy](SECURITY.md) — how to report vulnerabilities privately.
+- [Project roadmap](docs/ROADMAP.md) — current product direction and areas for feedback.
+- [Bug reports](https://github.com/jdsdevofficial-spec/JDS-A2EFLOW/issues/new?template=bug_report.yml) · [Feature requests](https://github.com/jdsdevofficial-spec/JDS-A2EFLOW/issues/new?template=feature_request.yml)
 
 ## License
 

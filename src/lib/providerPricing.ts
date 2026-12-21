@@ -46,9 +46,10 @@ export function providerAwareFields(
           }
           if (gateway === "cheapdev") {
             if (!table?.usdPrices || !table.units) return false;
-            return estimateModelUsd(def, candidate, table)?.source === "catalog";
+            const estimate = estimateModelUsd(def, candidate, table);
+            return estimate !== null && estimate.source !== "observed";
           }
-          return true;
+          return false;
         });
       },
     };

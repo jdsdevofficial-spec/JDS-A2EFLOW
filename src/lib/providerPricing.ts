@@ -31,17 +31,11 @@ export function providerAwareFields(
           const candidate = { ...params, ...current, [field.key]: option.value };
           if (gateway === "a2e") {
             const manualInputs = Object.fromEntries(Object.entries(manual).map(([key, value]) => [
-              key, String(value ?? "").split(/[\\s,;]+/).filter(Boolean),
+              key, String(value ?? "").split(/[\s,;]+/).filter(Boolean),
             ]));
             const imagePort = def.ports.some((port) => (Array.isArray(port.type) ? port.type : [port.type]).includes("image"));
             if (imagePort && !manualInputs.image?.length) manualInputs.image = ["__provider_option_probe__"];
             const refs = manualInputs.image?.length ?? 0;
-            if (def.id === "talking-photo") return ["v1", "v2"].includes(String(candidate.product_version));
-            if (def.id === "actorSwap") return ["v1", "v2"].includes(String(candidate.model_version));
-            if (def.id === "upscale") {
-              if (candidate.model_version === "v1") return true;
-              return candidate.model_version === "v2" && ["1080p", "2k", "4k"].includes(String(candidate.mediakit_resolution).toLowerCase());
-            }
             return estimateA2eCreditsFromParams(def, candidate, refs, manualInputs) !== null;
           }
           if (gateway === "cheapdev") {

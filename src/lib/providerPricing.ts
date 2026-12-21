@@ -6,7 +6,7 @@ import { estimateModelUsd } from "./modelSwitch";
 
 const PRICED_OPTION_FIELDS = new Set([
   "model", "model_type", "model_version", "version", "tier", "engine",
-  "resolution", "image_size", "quality", "quality_mode", "mode",
+  "resolution", "image_size", "quality", "quality_mode", "mode", "product_version", "duration", "duration_s", "video_time",
 ]);
 
 export function isProviderPricedField(field: Pick<Field, "key" | "type">): boolean {
@@ -34,6 +34,9 @@ export function providerAwareFields(
               key, String(value ?? "").split(/[\\s,;]+/).filter(Boolean),
             ]));
             const refs = Object.values(manualInputs).reduce((n, values) => n + values.length, 0);
+            if (def.id === "talking-photo") return ["v1", "v2"].includes(String(candidate.product_version));
+            if (def.id === "actorSwap") return ["v1", "v2"].includes(String(candidate.model_version));
+            if (def.id === "upscale") return ["v1", "v2"].includes(String(candidate.model_version));
             return estimateA2eCreditsFromParams(def, candidate, refs, manualInputs) !== null;
           }
           if (gateway === "cheapdev") {

@@ -6,7 +6,7 @@ import { estimateModelUsd } from "./modelSwitch";
 
 const PRICED_OPTION_FIELDS = new Set([
   "model", "model_type", "model_version", "version", "tier", "engine",
-  "resolution", "image_size", "quality", "quality_mode", "mode", "product_version", "duration", "duration_s", "video_time",
+  "resolution", "image_size", "quality", "quality_mode", "mode", "product_version", "duration", "duration_s", "video_time", "gmode", "task_type", "total_count", "output_type", "length", "mediakit_resolution",
 ]);
 
 export function isProviderPricedField(field: Pick<Field, "key" | "type">): boolean {
@@ -33,10 +33,15 @@ export function providerAwareFields(
             const manualInputs = Object.fromEntries(Object.entries(manual).map(([key, value]) => [
               key, String(value ?? "").split(/[\\s,;]+/).filter(Boolean),
             ]));
-            const refs = Object.values(manualInputs).reduce((n, values) => n + values.length, 0);
+            const imagePort = def.ports.some((port) => (Array.isArray(port.type) ? port.type : [port.type]).includes("image"));
+            if (imagePort && !manualInputs.image?.length) manualInputs.image = ["__provider_option_probe__"];
+            const refs = manualInputs.image?.length ?? 0;
             if (def.id === "talking-photo") return ["v1", "v2"].includes(String(candidate.product_version));
             if (def.id === "actorSwap") return ["v1", "v2"].includes(String(candidate.model_version));
-            if (def.id === "upscale") return ["v1", "v2"].includes(String(candidate.model_version));
+            if (def.id === "upscale") {
+              if (candidate.model_version === "v1") return true;
+              return candidate.model_version === "v2" && ["1080p", "2k", "4k"].includes(String(candidate.mediakit_resolution).toLowerCase());
+            }
             return estimateA2eCreditsFromParams(def, candidate, refs, manualInputs) !== null;
           }
           if (gateway === "cheapdev") {

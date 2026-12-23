@@ -25,12 +25,16 @@ export default function TermsPage() {
           <h2 className="text-base font-semibold text-ink">2. Third-party API usage and charges</h2>
           <p>
             A2E Flow does not provide free model generations. To run real generations, you provide
-            a token for the selected compatible API gateway, such as Cheap.dev or A2E.ai. Requests
-            are sent from your browser directly to that provider, and usage is billed by that
-            provider under its own pricing and terms. A2E Flow displays live USD estimates only for
-            Cheap.dev requests when its published catalog can be matched unambiguously; direct A2E.ai
-            requests are estimated in A2E credits only when an exact published rate matches; other combinations remain unpriced. Named API profiles may optionally show a USD equivalent using a rate entered by the user; this is an approximation, not an official A2E quote or bill. Check the selected provider&apos;s current pricing before running a job. A2E Flow does not collect
-            or handle those API charges.
+            a token for the selected compatible API gateway, such as Cheap.dev or A2E.ai, or redeem
+            an optional owner-issued code for a limited shared API budget. Requests made with your
+            own token are sent from your browser directly to that provider; pooled-code requests are
+            routed through A2E Flow&apos;s server using an owner-managed provider token. The provider
+            bills the account behind the key. Pooled budgets reserve verified pre-run estimates and
+            are not a guarantee or hard ceiling on the provider&apos;s final charge. A2E Flow displays
+            live USD estimates only for Cheap.dev requests when its published catalog can be matched
+            unambiguously; direct A2E.ai requests use published credits only for exact matches; other
+            combinations remain unpriced and cannot be run with pooled access. Named profiles may
+            optionally show a user-entered USD equivalent; it is not an official provider quote or bill.
           </p>
         </section>
 

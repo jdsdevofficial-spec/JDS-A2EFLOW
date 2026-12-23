@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UPLOAD_MAX_BYTES, auth, uploadFile } from "../src/lib/api";
+import { mediaUploadCredential } from "../src/lib/media";
 
 /**
  * The image-set upload path: POST /v1/r2/upload-presigned-url, then PUT to R2.
@@ -12,6 +13,30 @@ import { UPLOAD_MAX_BYTES, auth, uploadFile } from "../src/lib/api";
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+describe("media-node upload credentials", () => {
+  afterEach(() => { auth.apiKey = ""; auth.baseUrl = "https://cheap.dev"; });
+
+  it("always uses the workspace default token, even if legacy node data contains a profile ID", () => {
+    auth.apiKey = "sk_global";
+    auth.baseUrl = "https://cheap.dev";
+    expect(mediaUploadCredential({ apiKeyProfileId: "profile-a2e" })).toEqual({
+      apiKey: "sk_global",
+      baseUrl: "https://cheap.dev",
+    });
+  });
+
+  it("uses the workspace default credential when no legacy profile ID exists", () => {
+    auth.apiKey = "sk_global";
+    auth.baseUrl = "https://cheap.dev";
+    expect(mediaUploadCredential({})).toEqual({ apiKey: "sk_global", baseUrl: "https://cheap.dev" });
+  });
+
+  it("returns null only when no workspace default token is configured", () => {
+    auth.apiKey = "";
+    expect(mediaUploadCredential({ apiKeyProfileId: "deleted-profile" })).toBeNull();
+  });
+});
+
 describe("cheap.dev presigned upload", () => {
   beforeEach(() => {
     auth.apiKey = "sk_test_local";
@@ -22,7 +47,7 @@ describe("cheap.dev presigned upload", () => {
     vi.unstubAllGlobals();
   });
 
-  it("declares fileSize so the gateway range-checks the real byte count", async () => {
+  it("declares the real fileSize and requests a schema-valid 600-second upload URL", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ uploadUrl: "https://r2.test/put-here", cdnUrl: "https://cdn.test/flow/x.png" }))
@@ -41,7 +66,7 @@ describe("cheap.dev presigned upload", () => {
     expect(body.fileSize).toBe(4);
     expect(body.contentType).toBe("image/png");
     expect(body.key).toMatch(/^flow\//);
-    expect(body.expiresIn).toBe(900);
+    expect(body.expiresIn).toBe(600);
 
     const [putUrl, putInit] = fetchMock.mock.calls[1];
     expect(putUrl).toBe("https://r2.test/put-here");

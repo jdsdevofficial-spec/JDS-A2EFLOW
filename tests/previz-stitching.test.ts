@@ -86,9 +86,10 @@ describe("Previz sequence director and camera stitching", () => {
     expect(node.data.items[0]).toMatchObject({ url: "https://cdn.test/rendered.mp4", shotId: "rendered", shotRevision: 3 });
     expect(() => buildPrevizVideoReferenceNode(sourceShot, "blob:https://app.test/temporary", { x: 0, y: 0 })).toThrow(/hosted HTTPS/);
 
-    const targetModel = MODELS.find((model) => model.kind === "video" && visiblePorts(model, defaultParams(model)).some((port) => (Array.isArray(port.type) ? port.type : [port.type]).includes("video")));
+    const targetModel = MODELS.find((model) => model.id === "kling-3.0");
     expect(targetModel).toBeTruthy();
     const target = makeNode("model", { x: 500, y: 20 }, { modelId: targetModel!.id });
+    target.data.params = { ...defaultParams(targetModel!), mode: "motion-control" };
     const targetOptions = previzVideoReferenceTargets([target], []);
     expect(targetOptions.some((option) => option.node.id === target.id && (option.port.type === "video" || Array.isArray(option.port.type) && option.port.type.includes("video")))).toBe(true);
   });

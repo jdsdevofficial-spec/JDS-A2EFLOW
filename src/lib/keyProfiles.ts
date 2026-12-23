@@ -17,15 +17,19 @@ export interface ApiCredential {
 
 const DEVICE_KEY = "a2e-flow:key-profiles-v1";
 const SESSION_KEY = "a2e-flow:key-profiles-session-v1";
+const DEVICE_API_KEYS_KEY = "a2e-flow:api-keys-v1";
+const SESSION_API_KEYS_KEY = "a2e-flow:api-keys-session-v1";
+const SAVED_ORIGIN_PROFILE_PREFIX = "saved-api-origin:";
 const PROFILE_EXPORT_FORMAT = "a2e-flow-api-key-profiles";
 const PROFILE_EXPORT_VERSION = 1;
 const MAX_IMPORTED_PROFILES = 100;
 const MAX_PROFILE_EXPORT_BYTES = 1_000_000;
 const listeners = new Set<() => void>();
 let cached: ApiKeyProfile[] | null = null;
+let cachedSelectable: ApiKeyProfile[] | null = null;
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("storage", (event) => {
-    if (event.key === DEVICE_KEY || event.key === SESSION_KEY || event.key === null) emit();
+    if ([DEVICE_KEY, SESSION_KEY, DEVICE_API_KEYS_KEY, SESSION_API_KEYS_KEY, null].includes(event.key)) emit();
   });
 }
 
@@ -55,8 +59,32 @@ function readAll(): ApiKeyProfile[] {
   } catch { return []; }
 }
 
+function savedGatewayProfiles(): ApiKeyProfile[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const device = JSON.parse(window.localStorage.getItem(DEVICE_API_KEYS_KEY) || "{}");
+    const session = JSON.parse(window.sessionStorage.getItem(SESSION_API_KEYS_KEY) || "{}");
+    const profiles: ApiKeyProfile[] = [];
+    for (const [origin, providerName] of [["https://cheap.dev", "Cheap.dev"], ["https://api.a2e.ai", "A2E.ai"]] as const) {
+      const apiKey = typeof session?.[origin] === "string" && session[origin]
+        ? session[origin]
+        : typeof device?.[origin] === "string" ? device[origin] : "";
+      if (!apiKey) continue;
+      profiles.push({
+        id: `${SAVED_ORIGIN_PROFILE_PREFIX}${origin}`,
+        name: `Saved ${providerName} token`,
+        baseUrl: origin,
+        apiKey,
+        storage: session?.[origin] ? "session" : "device",
+      });
+    }
+    return profiles;
+  } catch { return []; }
+}
+
 function emit() {
   cached = readAll();
+  cachedSelectable = [...cached, ...savedGatewayProfiles()];
   listeners.forEach((listener) => listener());
 }
 
@@ -67,6 +95,17 @@ export function subscribeKeyProfiles(listener: () => void) {
 
 export function listKeyProfiles(): ApiKeyProfile[] {
   return cached ?? (cached = readAll());
+}
+
+/** Named profiles plus any official-provider keys saved through the main API token settings. */
+export function listSelectableKeyProfiles(): ApiKeyProfile[] {
+  if (!cachedSelectable) cachedSelectable = [...listKeyProfiles(), ...savedGatewayProfiles()];
+  return cachedSelectable;
+}
+
+/** Let API token settings invalidate the selector after changing origin-scoped credentials. */
+export function notifyKeyProfilesChanged() {
+  emit();
 }
 
 /** Plaintext local backup of persistent profiles only; session-only keys are deliberately omitted. */
@@ -178,7 +217,7 @@ export function deleteKeyProfile(id: string): boolean {
 
 export function credentialForProfile(id?: string | null): ApiCredential | null {
   if (!id) return null;
-  const profile = listKeyProfiles().find((item) => item.id === id);
+  const profile = listSelectableKeyProfiles().find((item) => item.id === id);
   return profile ? { apiKey: profile.apiKey, baseUrl: profile.baseUrl } : null;
 }
 

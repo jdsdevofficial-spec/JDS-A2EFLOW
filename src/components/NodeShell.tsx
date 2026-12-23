@@ -17,6 +17,10 @@ interface Props {
   exactModel?: string;
   sub?: ReactNode;
   badge?: string;
+  /** Active per-node API gateway, shown in the header so provider routing is visible on-canvas. */
+  providerLabel?: string;
+  providerTitle?: string;
+  providerMissing?: boolean;
   collapsed?: boolean;
   running?: boolean;
   hasError?: boolean;
@@ -118,13 +122,19 @@ export function NodeShell(p: Props) {
       >
         <div className="grid h-6 w-6 shrink-0 place-items-center rounded-lg" style={{ background: `${p.color}2e`, color: p.color }}>{p.icon}</div>
         <div className="min-w-0 flex-1">
-          <CaretSafeInput
-            className="nodrag w-full truncate bg-transparent text-xs font-semibold leading-tight outline-none placeholder:text-ink focus:underline"
-            value={String(useNodeData(p.id)?.title ?? "")}
-            placeholder={p.placeholderTitle}
-            title={p.exactModel ?? p.placeholderTitle}
-            onValue={(v) => upd(p.id, { title: v }, `title:${p.id}`)}
-          />
+          <div className="a2e-node-title-row flex min-w-0 items-center gap-1.5">
+            <CaretSafeInput
+              className="nodrag min-w-0 flex-1 truncate bg-transparent text-xs font-semibold leading-tight outline-none placeholder:text-ink focus:underline"
+              value={String(useNodeData(p.id)?.title ?? "")}
+              placeholder={p.placeholderTitle}
+              title={p.exactModel ?? p.placeholderTitle}
+              onValue={(v) => upd(p.id, { title: v }, `title:${p.id}`)}
+            />
+            {p.providerLabel && <div data-provider-tag className={cx("inline-flex max-w-[108px] shrink-0 items-center gap-1 truncate rounded-full border px-1.5 py-0.5 text-[8px] font-medium leading-none", p.providerMissing ? "border-danger/30 bg-danger/10 text-danger" : "border-line/70 bg-field/80 text-mute")} title={p.providerTitle ?? p.providerLabel}>
+              <span aria-hidden className={cx("h-1 w-1 shrink-0 rounded-full", p.providerMissing ? "bg-danger" : "bg-emerald-400")} />
+              <span className="truncate">{p.providerLabel}</span>
+            </div>}
+          </div>
           {/* Show only the tier when the family name is already the header placeholder; keeps cards to two lines. */}
           {!p.title && p.exactModel ? (
             <div className="truncate text-[10px] leading-tight text-mute" title={p.exactModel}>

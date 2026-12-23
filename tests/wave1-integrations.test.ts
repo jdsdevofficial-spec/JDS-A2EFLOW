@@ -9,46 +9,6 @@ import { fresh, model, useStore, withPrompt } from "./helpers";
  * endpoints (watermark, photobook, Kling custom voice, voice clone) — plus the pricing rows
  * their catalog keys resolve to. The catalog values are the confirmed /dev/pricing entries.
  */
-describe("Seedance 1.5", () => {
-  const def = getDef("seedance-1.5")!;
-
-  it("lands on the BytePlus seedanceVideo route with the Seedance family limits", () => {
-    expect(def.endpoint).toBe("/v1/seedanceVideo/start");
-    expect(def.detail!("abc")).toBe("/v1/seedanceVideo/abc");
-    expect(def.group).toBe("Seedance");
-    expect(def.textLimits).toEqual([{ key: "prompt", max: 5000, source: "Seedance" }]);
-  });
-
-  it("sends duration as the string enum the schema declares, not a number", async () => {
-    fresh();
-    const n = withPrompt(model("seedance-1.5"));
-    useStore.getState().updateParams(n.id, { duration: "10", resolution: "480p" });
-    const { body, error } = await buildRequest(n.id, true);
-    expect(error).toBeUndefined();
-    expect(body?.duration).toBe("10");
-    expect(body?.resolution).toBe("480p");
-  });
-
-  it("prices 480p/720p per second and doubles with generate_audio", () => {
-    const prices = {
-      seedance_video_480p_per_sec: 0.08,
-      seedance_video_720p_per_sec: 0.18,
-      seedance_audio_multiplier: 2,
-    };
-    const units = {
-      seedance_video_480p_per_sec: "per_second",
-      seedance_video_720p_per_sec: "per_second",
-      seedance_audio_multiplier: "multiplier",
-    };
-    const mdl = { id: "seedance-1.5", name: "Seedance 1.5", endpoint: "/v1/seedanceVideo/start" };
-    expect(estimateFromUsdCatalog(prices, units, mdl, { duration: "5", resolution: "480p", generate_audio: false }, { seedance_audio_multiplier: 2 }))
-      .toMatchObject({ key: "seedance_video_480p_per_sec", unitUsd: 0.08, unitCount: 5, totalUsd: 0.4 });
-    const audio = estimateFromUsdCatalog(prices, units, mdl, { duration: "5", resolution: "720p", generate_audio: true }, { seedance_audio_multiplier: 2 });
-    expect(audio).toMatchObject({ key: "seedance_video_720p_per_sec", unitUsd: 0.36, unitCount: 5 });
-    expect(audio?.totalUsd).toBeCloseTo(1.8);
-  });
-});
-
 describe("PixVerse V7", () => {
   const def = getDef("pixverse-v7")!;
 

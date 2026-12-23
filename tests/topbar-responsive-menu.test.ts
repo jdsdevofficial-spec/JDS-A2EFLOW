@@ -34,6 +34,7 @@ async function mountTopBar() {
 describe("responsive workflow actions", () => {
   it("keeps secondary workflow actions available in the compact actions popover", async () => {
     const { container, dom } = await mountTopBar();
+    expect(container.querySelector('a[aria-label="Exit to dashboard"]')).toBeNull();
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="More workflow actions"]')!;
     await act(async () => { trigger.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
     const menu = container.querySelector('[aria-label="Additional workflow actions"]');
@@ -47,6 +48,47 @@ describe("responsive workflow actions", () => {
     expect(menu?.textContent).toContain("Export workflow");
     expect(menu?.textContent).toContain("Import workflow");
     expect(menu?.textContent).toContain("Keyboard shortcuts");
+    expect(menu?.querySelector('a[aria-label="Exit to dashboard"]')?.getAttribute("href")).toBe("/dashboard");
+  });
+
+  it("combines template and library access under one top-bar workflow menu", async () => {
+    const { container } = await mountTopBar();
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Templates and workflow library"]')!;
+    expect(trigger).toBeTruthy();
+    await act(async () => { trigger.click(); });
+    const menu = container.querySelector('[role="menu"][aria-label="Templates and workflow library"]');
+    expect(menu?.textContent).toContain("Browse templates");
+    expect(menu?.textContent).toContain("Open workflow library");
+
+    const templates = [...menu!.querySelectorAll("button")].find((button) => button.textContent?.includes("Browse templates"))!;
+    await act(async () => { templates.click(); });
+    const { useStore } = await import("../src/lib/store");
+    expect(useStore.getState().modal).toBe("templates");
+    expect(container.querySelector('[role="menu"][aria-label="Templates and workflow library"]')).toBeNull();
+
+    await act(async () => { trigger.click(); });
+    const library = [...container.querySelectorAll<HTMLButtonElement>('[role="menu"] button')].find((button) => button.textContent?.includes("Open workflow library"))!;
+    await act(async () => { library.click(); });
+    expect(useStore.getState().modal).toBe("library");
+  });
+
+  it("keeps the top bar compact until the ultra-wide 1701px layout breakpoint", async () => {
+    const { container } = await mountTopBar();
+    const estimate = container.querySelector<HTMLButtonElement>('.a2e-topbar-estimate')!;
+    const director = container.querySelector<HTMLButtonElement>('[aria-label="Open Director Studio"]')!;
+    const workflows = container.querySelector<HTMLButtonElement>('[aria-label="Templates and workflow library"]')!;
+    expect(estimate.className).toContain("hidden");
+    expect(estimate.className).toContain("min-[1701px]:inline-flex");
+    expect(director.className).toContain("min-[1701px]:inline-flex");
+    expect(workflows.parentElement?.className).toContain("min-[1701px]:block");
+
+    const more = container.querySelector<HTMLButtonElement>('[aria-label="More workflow actions"]')!;
+    await act(async () => { more.click(); });
+    const menu = container.querySelector('[aria-label="Additional workflow actions"]')!;
+    for (const label of ["Estimate workflow cost", "Templates", "Library", "Undo", "Redo"]) {
+      const item = [...menu.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes(label));
+      expect(item?.className).toContain("min-[1701px]:hidden");
+    }
   });
 
   it("closes on Escape and returns focus to the actions trigger", async () => {
@@ -114,7 +156,7 @@ describe("responsive workflow actions", () => {
     const { container } = await mountTopBar();
     const saveStatus = container.querySelector<HTMLElement>('[role="status"][aria-label*="Saved"]');
     expect(saveStatus).not.toBeNull();
-    expect(saveStatus?.className).toContain("md:hidden");
+    expect(saveStatus?.className).toContain("min-[1701px]:hidden");
     expect(saveStatus?.getAttribute("title")).toMatch(/Saved to this browser|Saved automatically in this browser/);
   });
 

@@ -270,7 +270,7 @@ export function RunScope() {
         <Btn variant="primary" className="rounded-r-none" onClick={() => go(everything.ids, "Run workflow", true)} disabled={!everything.ids.length} title="Re-run every model node on the canvas — including ones that already finished">
           <Play size={12} fill="currentColor" /> <span className="hidden sm:inline">Run workflow</span><span className="sm:hidden">Run</span>
           {/* The label carries the two numbers the press is judged on: how much work, how much money. */}
-          <span className="ml-1 hidden font-mono text-[10px] opacity-80 md:inline">
+          <span className="a2e-run-detail ml-1 hidden font-mono text-[10px] opacity-80 min-[1701px]:inline">
             · {everything.ids.length} {everything.ids.length === 1 ? "node" : "nodes"} ·{" "}
             {all.unpriced ? `${all.unpriced} unpriced` : estimateLabel(everything.ids)}
           </span>

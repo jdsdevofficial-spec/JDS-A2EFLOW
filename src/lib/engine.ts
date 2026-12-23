@@ -208,7 +208,7 @@ async function poll(def: ModelDef, id: string, signal: AbortSignal, onTick: (s: 
   for (;;) {
     if (signal.aborted) throw new DOMException("Aborted", "AbortError");
     try {
-      const r = await a2e(def.detail!(id), { signal, credential });
+      const r = await a2e(def.detail!(id), { signal, credential, modelId: def.id });
       errs = 0;
       wait = def.pollMs ?? (def.kind === "image" ? 3000 : 5000);
       const d = def.pick
@@ -410,7 +410,7 @@ async function exec(id: string, ctx: Ctx): Promise<boolean> {
       collectSent(body);
       st().addLog(title, "info", `POST ${def.endpoint}`);
       const post = (b: any) => {
-        const send = () => a2e(def.endpoint, { method: "POST", body: b, signal: ac.signal, credential });
+        const send = () => a2e(def.endpoint, { method: "POST", body: b, signal: ac.signal, credential, modelId: def.id });
         return def.id === "happy-wan" ? submitHappyWan(send, ac.signal) : send();
       };
       // The compatible API can return a bare "Validation Failed" without naming the bad

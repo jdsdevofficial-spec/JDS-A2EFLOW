@@ -427,12 +427,6 @@ describe("USD catalog estimates", () => {
       await quoteNode(k30StdSound.id, { silent: true });
       expect(q(k30StdSound.id)).toBeCloseTo(0.55);
 
-      const w26 = withPrompt(model("wan-2.6-r2v", { model: "wan2.6-r2v-flash", resolution: "720p", duration: "5", audio: true }));
-      useStore.getState().updateData(w26.id, { manual: { refs: "https://example.test/shared-12s.mp4" } });
-      await quoteNode(w26.id, { silent: true });
-      expect(q(w26.id)).toBeCloseTo(0.4);
-      expect(useStore.getState().runtime[w26.id]?.quoteBasis).toContain("5s in + 5s out, est. metadata");
-
       const w27 = withPrompt(model("wan-2.7", { task_type: "reference_image", resolution: "720p", duration: "5" }));
       useStore.getState().updateData(w27.id, { manual: { refVideos: "https://example.test/shared-12s.mp4" } });
       await quoteNode(w27.id, { silent: true });

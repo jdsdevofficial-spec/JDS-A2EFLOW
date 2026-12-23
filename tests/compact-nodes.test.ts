@@ -24,7 +24,7 @@ async function mountNode(node: any, runtime: Record<string, any> = {}) {
   useStore.getState().load({ name: "t", nodes: [node], edges: [] } as any, { force: true });
   useStore.getState().set({ panel: { open: false, tab: "inspect" }, runtime } as any);
 
-  const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
+  const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost/", pretendToBeVisual: true });
   const g = globalThis as any;
   g.window = dom.window;
   g.document = dom.window.document;
@@ -89,6 +89,27 @@ describe("library additions land compact", () => {
 });
 
 describe("the compact strip never hides what blocks a run", () => {
+  it("shows the selected API gateway on the node and updates it when a profile is assigned", async () => {
+    const m = await mountNode({
+      id: "m-provider",
+      type: "model",
+      position: { x: 0, y: 0 },
+      data: { modelId: "a2e-image", params: {}, manual: {}, collapsed: false },
+    });
+    expect(m.text).toContain("Powered by · cheap.dev");
+    expect(m.container.querySelector(".a2e-node-title-row [data-provider-tag]")).not.toBeNull();
+
+    const { saveKeyProfile } = await import("../src/lib/keyProfiles");
+    const profile = saveKeyProfile({ name: "A2E image", baseUrl: "https://api.a2e.ai", apiKey: "test-key" });
+    await act(async () => { m.useStore.getState().updateData("m-provider", { apiKeyProfileId: profile.id }); });
+    expect(m.container.textContent).toContain("Powered by · a2e.ai");
+
+    await act(async () => { m.useStore.getState().updateData("m-provider", { apiKeyProfileId: "removed-profile" }); });
+    expect(m.container.textContent).toContain("API profile missing");
+    expect(m.container.textContent).not.toContain("Powered by · cheap.dev");
+    await m.unmount();
+  });
+
   it("keeps the required-input mark, the error box, status, cost, and Run visible when collapsed", async () => {
     const m = await mountNode(
       {

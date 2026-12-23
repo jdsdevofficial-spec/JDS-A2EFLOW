@@ -959,3 +959,43 @@ body { overflow-x: clip; }
 
 body.a2e-canvas .a2e-app-shell { padding-top: env(safe-area-inset-top, 0px); }
 .a2e-public-shell { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+
+/* Phase 5 — keep the canvas dock grouped, reachable, and touch-friendly. */
+.a2e-canvas-tools-panel {
+  width: max-content;
+  max-width: min(94vw, 42rem);
+}
+.a2e-canvas-tools-panel .a2e-floating-bar {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.a2e-canvas-tools-panel .a2e-floating-bar::-webkit-scrollbar {
+  display: none;
+}
+.a2e-canvas-tools-panel .a2e-icon-btn {
+  min-width: 36px;
+  min-height: 36px;
+  flex: 0 0 auto;
+}
+.a2e-canvas-tools-panel [role="group"] {
+  min-width: max-content;
+}
+@media (max-width: 480px) {
+  .a2e-canvas-tools-panel {
+    max-width: calc(100vw - 0.75rem);
+  }
+  .a2e-canvas-tools-panel .a2e-floating-bar {
+    gap: 0.2rem;
+    padding: 0.3rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .a2e-canvas-tools-panel * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

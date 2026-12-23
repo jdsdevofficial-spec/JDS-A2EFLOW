@@ -53,13 +53,13 @@ describe("which limits are declared", () => {
     // both take 20,000, and everything else takes 1,000. Walked as a group so a Wan model added later
     // cannot land in neither half.
     const wan = MODELS.filter((m) => m.group === "Wan");
-    expect(wan.length).toBeGreaterThanOrEqual(8);
+    expect(wan.length).toBeGreaterThanOrEqual(6);
     for (const m of wan) {
       const ls = textLimits(m, {});
       if (m.id === "wan-3.0") {
         // 3.0 nests its prompt under `input`, which is why the key is a path.
         expect(ls, m.id).toEqual([{ key: "input.prompt", max: 20000, source: "Wan 3.0" }]);
-      } else if (m.id === "wan-2.6-image" || m.id === "wan-2.7-image") {
+      } else if (m.id === "wan-2.7-image") {
         // The image endpoints take 5,000 where every Wan video endpoint takes 1,000 — same brand,
         // different ceiling. Asserted here too so the split cannot drift.
         expect(ls, m.id).toEqual([{ key: "prompt", max: 5000, source: "Wan Image" }]);
@@ -106,11 +106,9 @@ describe("which limits are declared", () => {
 
   it("carries the single-model video limits", () => {
     const expectBy: Record<string, number> = {
-      "veo-3.1": 500,
       "happyhorse": 2500,
       "happy-wan": 20000,
       "grok-video": 5000,
-      "hailuo-2.3": 5000,
       "minimax-h3": 7000,
     };
     for (const [id, max] of Object.entries(expectBy)) {
@@ -180,7 +178,7 @@ describe("which limits are declared", () => {
   it("gives Wan's image models their own 5,000, not the video group's 1,000", () => {
     // Same brand, different endpoint, different ceiling. Copying the video constant would have been
     // wrong in the direction that refuses prompts the image API accepts.
-    for (const id of ["wan-2.6-image", "wan-2.7-image"]) {
+    for (const id of ["wan-2.7-image"]) {
       expect(textLimits(getDef(id)!, {}), id).toEqual([{ key: "prompt", max: 5000, source: "Wan Image" }]);
     }
   });

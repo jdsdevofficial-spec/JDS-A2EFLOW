@@ -21,7 +21,7 @@ import { SpecStrip } from "./SpecStrip";
 import { ResultView } from "./MediaView";
 import { CaretSafeTextarea } from "./inputs";
 import { cx } from "./ui";
-import { apiGateway, featurePricing, readCachedPrices, type PriceTable } from "../lib/api";
+import { apiGateway, apiGatewayLabel, featurePricing, readCachedPrices, type PriceTable } from "../lib/api";
 import { isProviderPricedField, providerAwareFields } from "../lib/providerPricing";
 import { useKeyProfiles } from "./useKeyProfiles";
 
@@ -201,7 +201,21 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
   const self = useStore((s) => s.nodes.find((n) => n.id === id));
   const data = self?.data ?? dataProp;
   const selectedApiProfile = data.apiKeyProfileId ? keyProfiles.find((profile) => profile.id === data.apiKeyProfileId) : undefined;
+  const providerMissing = Boolean(data.apiKeyProfileId && !selectedApiProfile);
   const providerBaseUrl = data.apiKeyProfileId ? selectedApiProfile?.baseUrl : defaultApiBaseUrl;
+  const providerName = providerBaseUrl ? apiGatewayLabel(providerBaseUrl) : "";
+  const providerLabel = providerMissing
+    ? "API profile missing"
+    : providerName
+      ? `Powered by · ${providerName === "Custom API" ? providerName : providerName.toLowerCase()}`
+      : undefined;
+  const providerTitle = selectedApiProfile
+    ? `${selectedApiProfile.name} · ${providerName}${selectedApiProfile.storage === "session" ? " · this session" : " · saved on device"}`
+    : providerMissing
+      ? "This node references an API profile that is not saved in this browser. Choose another profile in the Inspector."
+      : providerName
+        ? `Default API token · ${providerName}`
+        : "No API provider selected";
 
   const params = normalizeParams(def, data.params);
   const gateway = providerBaseUrl ? apiGateway(providerBaseUrl) : "custom";
@@ -361,7 +375,7 @@ function Inner({ id, data: dataProp, selected, def }: { id: string; data: Record
       // without opening both. An empty title keeps the family name in the sub-line below it.
       placeholderTitle={def.name}
       exactModel={exactModelName(def, params)}
-      sub={`${def.group} · ${def.kind}`} collapsed={collapsed} running={running} hasError={rt?.status === "error"} out={def.out[0]} resize="both" minH={140}
+      sub={`${def.group} · ${def.kind}`} providerLabel={providerLabel} providerTitle={providerTitle} providerMissing={providerMissing} collapsed={collapsed} running={running} hasError={rt?.status === "error"} out={def.out[0]} resize="both" minH={140}
     >
       <div className={collapsed ? "py-1" : "py-0.5"}>
         {ports.map((p) => (

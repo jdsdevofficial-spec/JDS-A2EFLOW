@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "note": "Git blob SHA-1 baselines from the audited main commit 7bd1d79988acffde639023d0a7153b9be97596d3. Refresh only in a dedicated, reviewed runtime-contract change with regression tests.",
+  "baselineCommit": "7bd1d79988acffde639023d0a7153b9be97596d3",
+  "files": {
+    "src/components/ModelNode.tsx": "0c1fa795f991a75d9a90ff65e34d4f99038883d8",
+    "src/lib/engine.ts": "7648826b68418f39d8914e578050e100102703cc",
+    "src/lib/build.ts": "f84db38a749444a648adbdf3f573183ed3607b24",
+    "src/lib/quote.ts": "e0143c9337fe2875291d8ab9d9bbd419e8508700",
+    "src/lib/providerPricing.ts": "425caa36c164e924acaee9e328209fd20ec63975",
+    "src/lib/registry/index.ts": "3c41c97bbeb3af972c2b5504492588556e92eb04",
+    "src/lib/registry/video.ts": "cf00b9e7f65cd4ee36137f20524bbca3edc0498f",
+    "src/lib/registry/image.ts": "e829dbc1e85f1e0164ae19136bcf00946653a6aa",
+    "src/lib/registry/audio-tools.ts": "9e5a286539e6c76a923aac2400776c61d0430836",
+    "src/lib/registry/helpers.ts": "852c17dd27fcce7c75d4e3d66a3ae96742e79a92",
+    "src/lib/api.ts": "e4c71dd30ccef31d511ad159ee19f859585a3938",
+    "src/lib/providers.ts": "0d6e1977f906fee606a6e587e3d598425d8d07b3",
+    "src/lib/happyWanStart.ts": "3d410f6409e3d5e360e93ab24b6e5ee1aaeae2a0",
+    "src/lib/batch.ts": "f2bd79fabeb383771f93ee3d84e52fa998ad3ca7",
+    "src/lib/a2eCreditPricing.ts": "5525cf3446fc927643b45aae11320fa7a277f949",
+    "src/lib/usdPricing.ts": "610f95e007182c7eb27a4f8828d24c7713689e5b",
+    "src/lib/keyProfiles.ts": "737df79ee043cb4bd5cb2b1ebff7bbbda74b1b59",
+    "src/lib/media.ts": "b0601ca031bfd4f2805a89cd0eda2e66f9ec016e",
+    "src/lib/duration.ts": "61a340c7937cde5cd327b1066acc8c38e77d55c0",
+    "src/lib/videoDurations.ts": "3ee329058f40b30fba2b524fb57371f50a35a997",
+    "src/lib/store.ts": "83f1fd61dce573c0c1d2b07b5f9301b1c22ea408",
+    "src/lib/types.ts": "5dd06a3c30ca57ea4d58c6376004d5af582da96c"
+  }
+}

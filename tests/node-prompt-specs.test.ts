@@ -92,13 +92,6 @@ describe("applying a prompt's settings to a node", () => {
     expect(r.current).toBeUndefined();
   });
 
-  it("applies an aspect ratio written in camelCase too", () => {
-    // Veo 3.1 stores its ratio as `aspectRatio`. The key list was snake_case only, so a prompt asking
-    // for 16:9 on Veo was silently ignored and reported as "no aspect-ratio control".
-    const r = by(specs("veo-3.1", {}, "a city at dusk, 16:9 landscape"), "Aspect ratio");
-    expect(r.status).toBe("applied");
-  });
-
   it("reads nothing from an empty prompt, and no row for a prompt with no settings", () => {
     expect(specs("seedream", { model_version: "5.5" }, "")).toEqual([]);
     expect(specs("seedream", { model_version: "5.5" }, "a fox curled asleep in fresh snow")).toEqual([]);

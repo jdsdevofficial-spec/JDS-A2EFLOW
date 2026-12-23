@@ -65,7 +65,7 @@ const SHOWCASE_CSS = `
   position: absolute; border-radius: 9999px; filter: blur(90px);
   animation: a2e-drift-b 18s ease-in-out infinite;
 }
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce), (max-width: 767px) {
   .a2e-aurora-a, .a2e-aurora-b { animation: none; }
 }
 `;
@@ -162,28 +162,52 @@ function Column3D({
   useEffect(() => {
     const el = track.current;
     if (!el) return;
-    // Reduced motion: the reel crawls instead of freezing — the page must
-    // still show what it is, just without the constant movement.
-    const slow = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches ? 0.12 : 1;
-    // Measured via ResizeObserver, not scrollHeight per frame — reading layout
-    // every frame is a forced reflow on every tick.
+    // Keep the reel still on small screens and whenever the visitor requests
+    // reduced motion; the static rows remain visible and readable.
+    const reduced = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+    const compact = typeof matchMedia === "function" ? matchMedia("(max-width: 767px)") : null;
+    // Measure on resize, never inside the animation frame, to avoid forced layout.
     let half = el.scrollHeight / 2;
     const ro = new ResizeObserver(() => { half = el.scrollHeight / 2; });
     ro.observe(el);
     let offset = 0;
-    let last = performance.now();
+    let last = 0;
     let raf = 0;
-    const tick = (t: number) => {
-      const dt = Math.min(t - last, 64);
-      last = t;
+    let running = false;
+    const stop = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      running = false;
+    };
+    const tick = (time: number) => {
+      if (!running || document.hidden) { stop(); return; }
+      const dt = Math.min(time - last, 64);
+      last = time;
       if (half > 0) {
-        offset = (offset + (pxPerSecond * slow * dt) / 1000) % half;
+        offset = (offset + (pxPerSecond * dt) / 1000) % half;
         el.style.transform = `translate3d(0, ${-offset}px, 0)`;
       }
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); };
+    const start = () => {
+      if (running || document.hidden || reduced?.matches || compact?.matches) return;
+      running = true;
+      last = performance.now();
+      raf = requestAnimationFrame(tick);
+    };
+    const refreshMotion = () => { stop(); start(); };
+    const onVisibility = () => { if (document.hidden) stop(); else start(); };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    reduced?.addEventListener("change", refreshMotion);
+    compact?.addEventListener("change", refreshMotion);
+    return () => {
+      stop();
+      ro.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+      reduced?.removeEventListener("change", refreshMotion);
+      compact?.removeEventListener("change", refreshMotion);
+    };
   }, [pxPerSecond]);
 
   return (
@@ -206,7 +230,7 @@ export default function Showcase3D({ models }: { models: ShowcaseModel[] }) {
   useEffect(() => {
     const el = plane.current;
     if (!el) return;
-    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce), (max-width: 767px)").matches) return;
     const onMove = (e: MouseEvent) => {
       const mx = (e.clientX / window.innerWidth - 0.5) * 2; // -1..1
       const my = (e.clientY / window.innerHeight - 0.5) * 2;

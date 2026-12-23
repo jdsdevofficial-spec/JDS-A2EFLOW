@@ -44,6 +44,7 @@ describe("landing mobile navigation", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(menu.querySelector('a[href="#tutorial"]')?.textContent).toBe("Workflow tour");
     expect(menu.querySelector('a[href="#demo"]')?.textContent).toBe("Demo");
+    expect(menu.querySelector('a[href="#drive-showcases"]')?.textContent).toBe("Showcases");
     expect(menu.querySelector('a[href="#templates"]')?.textContent).toBe("Workflows");
     expect(menu.querySelector('a[href="/models"]')?.textContent).toBe("Models");
     expect(menu.querySelector('a[href="/pricing"]')?.textContent).toBe("Live rates");

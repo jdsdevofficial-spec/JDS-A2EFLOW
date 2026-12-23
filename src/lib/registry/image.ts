@@ -170,20 +170,6 @@ const gpt = base({
   }),
 });
 
-// Wan's prompt cap is shared by every Wan model; the number lives in `video.ts` with the rest of the
-// group so the two files cannot disagree about it.
-const wan26Img = base({
-  id: "wan-2.6-image", name: "Wan 2.6 Image", group: "Wan", desc: "Wan 2.6 text-to-image and edit with up to 4 input images.",
-  endpoint: "/v1/userWan26Image/start", detail: (id) => `/v1/userWan26Image/detail/${id}`,
-  textLimits: WAN_IMAGE_LIMITS,
-  fields: [
-    sel("aspect_ratio", "Aspect ratio", A("1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"), "1:1"),
-    tog("prompt_extend", "Smart prompt rewrite", true),
-  ],
-  ports: [pPrompt({ min: 1 }), imgs(() => 4)],
-  build: (p, i, c) => ({ prompt: c.prompt, input_images: i.images, aspect_ratio: p.aspect_ratio, prompt_extend: !!p.prompt_extend }),
-});
-
 const wan27Img = base({
   id: "wan-2.7-image", name: "Wan 2.7 Image", group: "Wan", desc: "Wan 2.7 Image / Pro, up to 9 input images.",
   badge: "9 refs", endpoint: "/v1/userWan27Image/start", detail: (id) => `/v1/userWan27Image/detail/${id}`,
@@ -286,4 +272,4 @@ const bgRemove: ModelDef = {
   build: (p, i) => ({ image_url: i.image[0], resolution: p.resolution }),
 };
 
-export const IMAGE_MODELS: ModelDef[] = [a2eImage, seedream, nano, gpt, wan26Img, wan27Img, qwen, flux, grokImg, klingImg, bgRemove];
+export const IMAGE_MODELS: ModelDef[] = [a2eImage, seedream, nano, gpt, wan27Img, qwen, flux, grokImg, klingImg, bgRemove];

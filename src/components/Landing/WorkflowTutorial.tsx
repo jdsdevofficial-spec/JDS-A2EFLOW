@@ -32,7 +32,7 @@ const TOUR_STEPS = [
   {
     title: "Know the cost first",
     short: "Review the estimate",
-    body: "A2E Flow uses the selected gateway’s pricing source: Cheap.dev’s live USD catalog, or published A2E credit rates for exact supported requests. Other requests stay unpriced rather than guessed; an optional USD equivalent for A2E credits uses only a rate you enter.",
+    body: "A2EFlow uses the selected gateway’s pricing source: Cheap.dev’s live USD catalog, or published A2E credit rates for exact supported requests. Other requests stay unpriced rather than guessed; an optional USD equivalent for A2E credits uses only a rate you enter.",
     focus: "price",
   },
   {
@@ -104,7 +104,7 @@ export function WorkflowTutorial() {
 
       <div className="overflow-hidden rounded-[24px] border border-white/[.09] bg-[#0b0d13]/95 shadow-[0_35px_100px_-48px_rgba(0,0,0,.9)] ring-1 ring-white/[.035] sm:rounded-[28px]">
         <div className="flex flex-wrap items-center gap-3 border-b border-white/[.07] px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2"><span className="grid h-7 w-7 place-items-center rounded-lg bg-gradient-to-br from-violet-400 to-fuchsia-500 text-white"><Layers3 size={14} /></span><span className="text-[10px] font-semibold text-white/85">A2E Flow · Canvas walkthrough</span></div>
+          <div className="flex items-center gap-2"><span className="grid h-7 w-7 place-items-center rounded-lg bg-gradient-to-br from-violet-400 to-fuchsia-500 text-white"><Layers3 size={14} /></span><span className="text-[10px] font-semibold text-white/85">A2EFlow · Canvas walkthrough</span></div>
           <span className="flex-1" />
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[.08] bg-white/[.025] px-2.5 py-1 text-[8px] text-white/45"><span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />Sample workflow</span>
           <span className="hidden items-center gap-1.5 text-[8px] text-white/35 sm:inline-flex"><Clock3 size={10} />about 1 minute</span>
@@ -149,7 +149,7 @@ export function WorkflowTutorial() {
                   </svg>
 
                   <GraphNode title="Image prompt" sub="Prompt node" kind="prompt" active={step.focus === "template" || step.focus === "prompt"} />
-                  <GraphNode title="A2E Image" sub="Image model" kind="image" active={step.focus === "template" || step.focus === "model" || step.focus === "wire"} status={showPrice ? "USD estimate · when matched" : undefined} />
+                  <GraphNode title="A2E Image" sub="Image model" kind="image" active={step.focus === "template" || step.focus === "model" || step.focus === "wire"} status={showPrice ? "Estimate when exact price is available" : undefined} />
                   <GraphNode title="A2E Video" sub="Video model" kind="video" active={step.focus === "template" || step.focus === "wire" || step.focus === "price" || step.focus === "result"} status={showPrice ? "Estimate shown before run" : undefined} />
                   <div className={`relative z-10 flex h-[100px] w-[140px] shrink-0 flex-col justify-center rounded-xl border p-2.5 transition-all duration-500 sm:w-[158px] ${showResult ? "border-cyan-300/45 bg-cyan-300/[.06] shadow-[0_0_28px_-16px_rgba(103,232,249,.8)]" : "border-white/[.09] bg-[#151923] opacity-65"}`}>
                     {showResult ? <>{/* eslint-disable-next-line @next/next/no-img-element */}<img src="/showcase/a2e-image-v3-output.jpg" alt="Illustrative example media output" className="absolute inset-1 h-[calc(100%-8px)] w-[calc(100%-8px)] rounded-lg object-cover opacity-75" /><span className="absolute inset-x-2 bottom-2 rounded-md bg-black/60 px-2 py-1 text-[7px] font-medium text-white">Example output · preview shelf</span></> : <><span className="mx-auto grid h-7 w-7 place-items-center rounded-lg border border-cyan-300/20 bg-cyan-300/10 text-cyan-200"><Layers3 size={13} /></span><span className="mt-2 text-center text-[9px] font-semibold text-white/80">Preview shelf</span><span className="mt-0.5 text-center text-[8px] text-white/40">Collect the results</span></>}
@@ -161,7 +161,7 @@ export function WorkflowTutorial() {
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[.06] bg-white/[.015] px-3 py-2.5 sm:px-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  {showPrice ? <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300/15 bg-emerald-300/[.06] px-2.5 py-1.5 text-[8px] text-emerald-100/80"><CircleDollarSign size={11} />Price from live USD catalog · exact match only</span> : <span className="inline-flex items-center gap-1.5 text-[8px] text-white/40"><AudioLines size={11} />Typed ports help prevent incompatible connections</span>}
+                  {showPrice ? <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300/15 bg-emerald-300/[.06] px-2.5 py-1.5 text-[8px] text-emerald-100/80"><CircleDollarSign size={11} />Available provider estimate · exact matches only</span> : <span className="inline-flex items-center gap-1.5 text-[8px] text-white/40"><AudioLines size={11} />Typed ports help prevent incompatible connections</span>}
                   {showResult && <span className="inline-flex items-center gap-1 text-[8px] text-white/40"><Check size={10} className="text-emerald-300" />Saved with your workflow</span>}
                 </div>
                 <span className="inline-flex items-center gap-1 text-[8px] text-white/35"><Play size={10} />{showResult ? "Ready to review" : "Ready when you are"}</span>

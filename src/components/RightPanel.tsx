@@ -118,7 +118,7 @@ export function RightPanel() {
         onDoubleClick={() => setPanelWidth(DEFAULT_RIGHT_PANEL_WIDTH)}
       />
       <div className="flex items-center gap-1 border-b border-line p-2">
-        <div role="tablist" aria-label="Workflow side panel" className="flex min-w-0 flex-1 gap-1">
+        <div role="tablist" aria-label="Workflow side panel" className="flex min-w-0 flex-1 gap-1 overflow-x-auto overscroll-x-contain pb-0.5">
           {TABS.map(([k, label], index) => (
             <button
               key={k}
@@ -139,7 +139,7 @@ export function RightPanel() {
                 useStore.getState().setPanel({ tab: next });
                 event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#panel-tab-${next}`)?.focus();
               }}
-              className={cx("a2e-panel-tab h-8 min-w-0 flex-1 whitespace-nowrap rounded-lg px-1 text-[11px] font-medium transition", panel.tab === k ? "text-ink" : "text-mute hover:text-ink")}
+              className={cx("a2e-panel-tab h-10 min-w-[58px] flex-none whitespace-nowrap rounded-lg px-2 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent", panel.tab === k ? "text-ink" : "text-mute hover:text-ink")}
             >
               {label}
             </button>
@@ -1074,7 +1074,7 @@ function NodeInspector({ id }: { id: string }) {
               <option value="">Default API token · {apiGatewayLabel(auth.baseUrl)}</option>
               {keyProfiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {apiGatewayLabel(profile.baseUrl)}</option>)}
             </select>
-            <p className="mt-1 text-[9px] leading-relaxed text-mute">The selected profile is used for this node&apos;s submission and polling. Only the profile ID is saved with the workflow; keys stay in local/session storage.</p>
+            <p className="mt-1 text-[9px] leading-relaxed text-mute">Saved Cheap.dev/A2E tokens and named profiles can be selected here. The selected credential is used for this node&apos;s submission and polling; only its ID is saved with the workflow, while keys stay in local/session storage.</p>
           </div>
         )}
         {node.type === "model" && <Row label="Require approval before sending"><Switch on={!!node.data.approvalRequired} onChange={(v) => S().updateData(id, { approvalRequired: v })} label="Require approval before sending" /></Row>}

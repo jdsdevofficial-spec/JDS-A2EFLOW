@@ -1,4 +1,4 @@
-import { clearKeyProfiles } from "./keyProfiles";
+import { clearKeyProfiles, notifyKeyProfilesChanged } from "./keyProfiles";
 
 // Browser-side media API client. The default is Cheap.dev; the compatible A2E API remains an explicit option.
 export const DEFAULT_BASE = "https://cheap.dev";
@@ -8,6 +8,9 @@ export const A2E_BASE = "https://api.a2e.ai";
 export const TRUSTED_HOSTS = ["cheap.dev", "api.a2e.ai", "localhost", "127.0.0.1"];
 
 export type ApiGateway = "cheapdev" | "a2e" | "custom";
+
+/** Non-secret browser marker; server endpoints resolve the actual key from the redeemed grant. */
+export const POOLED_API_TOKEN = "__A2E_FLOW_REDEEMED_ACCESS__";
 
 export function apiGateway(baseUrl: string): ApiGateway {
   const host = parseHost(baseUrl);
@@ -199,6 +202,7 @@ export function setAuth(apiKey: string, baseUrl: string, opts?: { persist?: bool
   auth.baseUrl = nextBase;
   setCredential(nextBase, nextKey, opts?.persist !== false);
   try { localStorage.setItem("a2e-flow:base", auth.baseUrl); } catch { /* storage unavailable */ }
+  notifyKeyProfilesChanged();
 }
 
 /**
@@ -271,7 +275,7 @@ export function buildApiCurl(baseUrl: string, path: string, body: unknown, keyVa
 
 export async function a2e(
   path: string,
-  opts: { method?: string; body?: any; signal?: AbortSignal; credential?: { apiKey: string; baseUrl: string } } = {},
+  opts: { method?: string; body?: any; signal?: AbortSignal; modelId?: string; credential?: { apiKey: string; baseUrl: string } } = {},
 ): Promise<any> {
   const credential = opts.credential ?? auth;
   const baseUrl = credential.baseUrl;
@@ -281,15 +285,34 @@ export async function a2e(
   }
   let res: Response;
   try {
-    res = await fetch(resolveApiUrl(baseUrl, path), {
-      method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
-      headers: {
-        Authorization: `Bearer ${credential.apiKey}`,
-        ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
-      },
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      signal: opts.signal,
-    });
+    const method = opts.method ?? (opts.body !== undefined ? "POST" : "GET");
+    if (credential.apiKey === POOLED_API_TOKEN) {
+      const url = new URL("/api/pooled", window.location.origin);
+      if (method === "GET") {
+        const query = path.indexOf("?");
+        url.searchParams.set("path", query >= 0 ? path.slice(0, query) : path);
+        if (query >= 0) new URLSearchParams(path.slice(query + 1)).forEach((value, key) => url.searchParams.set(key, value));
+      }
+      res = await fetch(url, {
+        method,
+        headers: {
+          ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+          ...(opts.modelId ? { "x-a2e-model-id": opts.modelId } : {}),
+        },
+        body: method === "POST" ? JSON.stringify({ path, body: opts.body ?? {}, modelId: opts.modelId }) : undefined,
+        signal: opts.signal,
+      });
+    } else {
+      res = await fetch(resolveApiUrl(baseUrl, path), {
+        method,
+        headers: {
+          Authorization: `Bearer ${credential.apiKey}`,
+          ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        },
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        signal: opts.signal,
+      });
+    }
   } catch (e: any) {
     if (e?.name === "AbortError") throw e;
     throw new ApiError("Network error — check your connection and the API base URL.", 0);
@@ -348,22 +371,48 @@ export async function uploadFile(file: File, signal?: AbortSignal, credential?: 
   const contentType = file.type || "application/octet-stream";
   // `fileSize` is what the gateway range-checks; without it the server sees 0 bytes
   // and refuses with INVALID_RUNTIME_UPLOAD_SIZE even though the file is valid.
-  const r = await a2e("/v1/r2/upload-presigned-url", {
-    method: "POST",
-    body: { key: `flow/${Date.now()}-${safe}`, contentType, fileSize: file.size, expiresIn: 900 },
-    signal,
-    credential,
-  });
+  const uploadId = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  // The provider schema caps presigned URL lifetime at 600 seconds. A previous
+  // 900-second request was rejected by validation before the browser ever PUT the file.
+  let r: any;
+  try {
+    r = await a2e("/v1/r2/upload-presigned-url", {
+      method: "POST",
+      body: { key: `flow/${uploadId}-${safe}`, contentType, fileSize: file.size, expiresIn: 600 },
+      signal,
+      credential,
+    });
+  } catch (error: any) {
+    if (error?.name === "AbortError") throw error;
+    const details = [
+      error?.status ? `HTTP ${error.status}` : "",
+      error?.apiCode ? `code ${error.apiCode}` : "",
+      error?.traceId ? `trace ${error.traceId}` : "",
+    ].filter(Boolean).join(" · ");
+    throw new ApiError(
+      `Could not request an upload URL${details ? ` (${details})` : ""}: ${error?.message ?? "Provider rejected the request."}`,
+      error?.status ?? 0,
+      error?.apiCode,
+      error?.traceId,
+    );
+  }
   const d = r.data ?? r;
-  if (!d.uploadUrl || !d.cdnUrl) throw new ApiError("Upload URL response was empty.");
+  if (typeof d.uploadUrl !== "string" || typeof d.cdnUrl !== "string") {
+    throw new ApiError("The provider returned an incomplete upload URL response (missing uploadUrl or cdnUrl).");
+  }
   let put: Response;
   try {
+    // The presigned URL carries its own storage authorization. Do not forward the API token.
     put = await fetch(d.uploadUrl, { method: "PUT", body: file, headers: { "Content-Type": contentType }, signal });
   } catch (e: any) {
     if (e?.name === "AbortError") throw e;
-    throw new ApiError("Upload was blocked by the browser (CORS). Paste a public URL instead.");
+    throw new ApiError("The storage upload request was blocked by the browser (usually a storage CORS/preflight failure). The upload URL was issued, but the file bytes were not confirmed as stored.");
   }
-  if (!put.ok) throw new ApiError(`Upload failed (${put.status}).`, put.status);
+  if (!put.ok) {
+    let detail = "";
+    try { detail = (await put.text()).replace(/\\s+/g, " ").slice(0, 240); } catch { /* response body may be unavailable */ }
+    throw new ApiError(`Storage upload PUT failed (HTTP ${put.status})${detail ? `: ${detail}` : ""}.`, put.status);
+  }
   return d.cdnUrl as string;
 }
 

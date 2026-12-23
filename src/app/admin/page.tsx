@@ -1,6 +1,13 @@
 import { redirect } from "next/navigation";
+import { OwnerCodes } from "@/components/OwnerCodes";
+import { isOwner } from "@/lib/redeem/server";
 
-/** Legacy owner billing desk; product access is no longer sold or gated. */
-export default function LegacyAdminPage() {
-  redirect("/dashboard");
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Owner dashboard — A2E Flow" };
+
+export default async function AdminPage() {
+  const { user, allowed } = await isOwner();
+  if (!user) redirect("/login?next=%2Fadmin");
+  if (!allowed) redirect("/dashboard");
+  return <OwnerCodes />;
 }

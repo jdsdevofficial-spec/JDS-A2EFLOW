@@ -22,14 +22,18 @@ const norm = (value: unknown) => String(value ?? "").trim().toLowerCase().replac
 /** Return null for every model/mode/rate row not explicitly stated by A2E's published page. */
 export function estimateA2eCredits(def: Pick<ModelDef, "endpoint">, body: Record<string, any>): A2eCreditEstimate | null {
   if (def.endpoint === "/v1/userImage2Video/start") {
-    // The published table prices Image to Video at 6 credits/s and Image to Video V2 at 8.
-    // It does not provide a separate rate for text/reference/extend/first-last-frame modes.
-    if (body.generation_mode !== "image-to-video" || body.model_type === "FLF2V" || !body.image_url) return null;
-    const rate = body.model_version === "a2e" ? 6 : body.model_version === "a2e-v2" ? 8 : null;
+    // A2E V1 and V2 Flash are 6 credits/s and A2E V2 is 8 credits/s across all generation modes.
+    const rate = body.model_version === "a2e" || body.model_version === "a2e-v2-flash"
+      ? 6
+      : body.model_version === "a2e-v2"
+        ? 8
+        : null;
     const seconds = positive(body.video_time);
     if (rate == null || seconds == null) return null;
     const total = rate * seconds * outputs(body);
-    return { credits: total, basis: `${rate} credits/s × ${seconds}s × ${outputs(body)} output${outputs(body) === 1 ? "" : "s"}` };
+    const version = body.model_version === "a2e" ? "V1" : body.model_version === "a2e-v2-flash" ? "V2 Flash" : "V2";
+    const mode = body.generation_mode || "video";
+    return { credits: total, basis: `A2E ${version} ${mode}: ${rate} credits/s × ${seconds}s × ${outputs(body)} output${outputs(body) === 1 ? "" : "s"}` };
   }
 
   if (def.endpoint === "/v1/seedance2Video/start") {
@@ -44,6 +48,7 @@ export function estimateA2eCredits(def: Pick<ModelDef, "endpoint">, body: Record
       fast: { "480p": 15, "720p": 30 },
       mini: { "480p": 8, "720p": 15 },
       "2.5": { "480p": 50, "720p": 115, "1080p": 280, "4k": 460 },
+      "2.5-flash": { "480p": 35, "720p": 76 },
       "2.6": { "720p": 130, "1080p": 315, "4k": 510 },
     };
     const rate = rateTable[version]?.[resolution];
@@ -55,20 +60,62 @@ export function estimateA2eCredits(def: Pick<ModelDef, "endpoint">, body: Record
     const version = norm(body.version);
     const quality = norm(body.quality_mode || "std");
     const duration = positive(body.duration);
-    if (!duration || !["std", "pro"].includes(quality) || body.model_version === "fast") return null;
+    if (!duration) return null;
+    if (version === "3.0" && body.model_version === "fast") {
+      const resolution = norm(body.resolution || (quality === "pro" ? "1080p" : "720p"));
+      const rate = resolution === "720p" ? 35 : resolution === "1080p" ? 45 : null;
+      if (!rate) return null;
+      return { credits: rate * duration, basis: `Kling 3.0 Fast ${resolution}: ${rate} credits/s × ${duration}s` };
+    }
+    if (body.model_version === "fast") return null;
+    if (version === "4.0") {
+      if (body.mode === "reference-to-video" || body.mode === "reference" || body.video_urls?.length) return null;
+      const resolution = norm(body.resolution || "720p");
+      const rate = resolution === "720p" ? 80 : resolution === "1080p" ? 120 : null;
+      if (!rate) return null;
+      return { credits: rate * duration, basis: `Kling 4.0 ${resolution}: ${rate} credits/s × ${duration}s` };
+    }
+    if (version === "4.5") {
+      const resolution = norm(body.resolution || "480p");
+      const rate = resolution === "480p" ? 35 : resolution === "1080p" ? 125 : null;
+      if (!rate) return null;
+      return { credits: rate * duration, basis: `Kling 4.5 Preview ${resolution}: ${rate} credits/s × ${duration}s` };
+    }
+    if (version === "3.0" && body.mode !== "motion-control" && quality === "4k") {
+      return { credits: 140 * duration, basis: `Kling 3.0 4K: 140 credits/s × ${duration}s` };
+    }
+    if (!["std", "pro"].includes(quality)) return null;
     let rate: number | null = null;
     if (body.mode === "motion-control") {
       rate = version === "2.6" ? (quality === "std" ? 40 : 55) : version === "3.0" ? (quality === "std" ? 41 : 55) : null;
     } else if (version === "2.6") {
       rate = quality === "std" ? 20 : body.sound ? 75 : 35;
     } else if (version === "3.0") {
-      rate = quality === "std" ? 27 : body.sound ? 52.5 : 35;
+      rate = quality === "std" ? (body.sound ? 40 : 27) : body.sound ? 55 : 35;
     }
     if (!rate) return null;
     return { credits: rate * duration, basis: `Kling ${version} ${body.mode === "motion-control" ? "motion control " : ""}${quality}${body.sound ? " with sound" : ""}: ${rate} credits/s × ${duration}s` };
   }
 
-  if (def.endpoint === "/v1/userWan25/start") {
+  if (def.endpoint === "/v1/pixverseV7Video/start") {
+    if (body.reference_video_urls?.length || body.video_urls?.length) return null;
+    const quality = norm(body.quality || "1080p");
+    const duration = positive(body.duration);
+    const rates: Record<string, number> = { "480p": 20, "720p": 40, "1080p": 75, "2k": 135 };
+    const rate = rates[quality];
+    if (!rate || !duration) return null;
+    return { credits: rate * duration, basis: `PixVerse V7 ${quality.toUpperCase()}: ${rate} credits/s × ${duration}s` };
+  }
+
+  if (def.endpoint === "/v1/klingOmni/start") {
+    const mode = norm(body.mode || "std");
+    const duration = positive(body.duration);
+    const rate = mode === "std" ? 45 : mode === "pro" ? 57 : mode === "4k" ? 140 : null;
+    if (!rate || !duration) return null;
+    return { credits: rate * duration, basis: `Kling 3.0 Omni ${mode.toUpperCase()}: ${rate} credits/s × ${duration}s` };
+  }
+
+  if (def.endpoint === "/v1/userWan25/start" || def.endpoint === "/v1/userWanSpicy/start") {
     const model = norm(body.model);
     const resolution = norm(body.resolution);
     const duration = positive(body.duration);
@@ -117,7 +164,7 @@ export function estimateA2eCredits(def: Pick<ModelDef, "endpoint">, body: Record
     const rate: Record<string, number> = { "480p": 25, "720p": 50, "1080p": 100 };
     const value = rate[resolution];
     if (!value || !duration) return null;
-    return { credits: value * duration, basis: `HappyWan ${resolution}: ${value} credits/s × ${duration}s` };
+    return { credits: value * duration, basis: `Happy Wan ${resolution}: ${value} credits/s × ${duration}s` };
   }
 
   if (def.endpoint === "/v1/userHappyhorseVideo/start") {
@@ -185,11 +232,45 @@ export function estimateA2eCredits(def: Pick<ModelDef, "endpoint">, body: Record
     return price == null ? null : { credits: price, basis: `A2E ${model} ${resolution}: ${price} credits/image` };
   }
 
+  if (def.endpoint === "/v1/userGrokImage/start") {
+    return { credits: 12, basis: "Grok Imagine Image 2.0: 12 credits/image" };
+  }
+
+  if (def.endpoint === "/v1/imageBackgroundRemoval/start") {
+    return { credits: 0, basis: "Background Removal: Free (0 credits)" };
+  }
+
   if (def.endpoint === "/v1/userFlux2/start") {
-    if (body.model !== "flux-2-pro") return null;
     const resolution = norm(body.resolution);
-    const price = resolution === "1k" ? 13 : resolution === "2k" ? 18 : null;
-    return price == null ? null : { credits: price, basis: `Flux 2 Pro ${resolution}: ${price} credits/image` };
+    if (body.model === "flux-2-pro") {
+      const price = resolution === "1k" ? 13 : resolution === "2k" ? 18 : null;
+      return price == null ? null : { credits: price, basis: `Flux 2 Pro ${resolution}: ${price} credits/image` };
+    }
+    if (body.model === "flux-3-klein") {
+      const price = resolution === "1k" ? 12 : resolution === "2k" || resolution === "4k" ? 25 : null;
+      return price == null ? null : { credits: price, basis: `Flux 3 Klein ${resolution}: ${price} credits/image` };
+    }
+    return null;
+  }
+
+
+
+  if (def.endpoint === "/v1/productAvatar/start") {
+    return { credits: 10, basis: "Product Avatar: 10 credits/task" };
+  }
+
+  if (def.endpoint === "/v1/userVoice/training") {
+    const model = norm(body.model || "a2e");
+    const prices: Record<string, number> = { a2e: 0, cartesia: 100, minimax: 200, elevenlabs: 200 };
+    const credits = prices[model];
+    return credits == null ? null : { credits, basis: model === "a2e" ? "A2E standard voice clone: free" : "Advanced " + model + " voice clone: " + credits + " credits/task" };
+  }
+
+  if (def.endpoint === "/v1/userPhotobook/start") {
+    const count = positive(body.total_count);
+    if (!count || ![4, 8, 12, 16].includes(count)) return null;
+    const credits = (count / 4) * 40;
+    return { credits, basis: "Photobook: 40 credits / 4 photos × " + (count / 4) + " batch" + (count === 4 ? "" : "es") };
   }
 
   if (def.endpoint === "/v1/userWan27Image/start") {
@@ -229,8 +310,8 @@ export function estimateA2eCredits(def: Pick<ModelDef, "endpoint">, body: Record
     let label = "";
 
     if (model === "a2e" || model === "a2e-v2" || model === "a2e-v3") {
-      // A2E Image v3 maps to a distinct MiniMax H3 Image route in this registry; it is not
-      // silently assigned the generic A2E Image rate from the pricing page.
+      // A2E publishes 10 credits for 1K/1080P and 25 for 2K. V3 also exposes 4K,
+      // but the public price table does not state a 4K rate, so leave that estimate unknown.
       if (!["1k", "1080", "2k"].includes(resolution)) return null;
       perImage = resolution === "2k" ? 25 : 10;
       label = `A2E Image ${model === "a2e-v3" ? "V3 " : ""}${resolution.toUpperCase()}`;
@@ -307,7 +388,11 @@ export function estimateA2eCreditsFromParams(
   });
   if (def.id === "qwen-image") return estimateA2eCredits(def, { model: params.model, resolution: params.resolution ?? "1K" });
   if (def.id === "flux") return estimateA2eCredits(def, { model: params.model, resolution: params.resolution });
+  if (def.id === "wan-2.6-image") return estimateA2eCredits(def, {});
   if (def.id === "wan-2.7-image") return estimateA2eCredits(def, { model: params.model });
+  if (def.id === "photobook") return estimateA2eCredits(def, { total_count: params.total_count });
+  if (def.id === "product-avatar") return estimateA2eCredits(def, {});
+  if (def.id === "voice-clone") return estimateA2eCredits(def, { model: params.model });
   if (def.id === "kling-image") return estimateA2eCredits(def, {
     model: params.model, resolution: params.resolution, output_type: params.output_type,
     n: params.n, series_amount: params.series_amount, length: params.length,
@@ -317,14 +402,22 @@ export function estimateA2eCreditsFromParams(
     model: params.model, image_size: params.image_size, max_images: params.number_of_images,
     num_layers: params.num_layers,
   });
-  if (def.id === "a2e-video") return estimateA2eCredits(def, {
-    model_version: params.model_version,
-    generation_mode: params.gmode === "image-to-video" ? "image-to-video" : params.gmode,
-    video_time: params.video_time,
-    number_of_images: params.number_of_images,
-    image_url: manual.image?.[0],
-    model_type: params.gmode === "first-last-frame" ? "FLF2V" : undefined,
-  });
+  if (def.id === "a2e-video") {
+    const referenceAssets = [
+      ...(manual.refImages ?? []).map((url) => ({ type: "image", url })),
+      ...(manual.refVideos ?? []).map((url) => ({ type: "video", url })),
+      ...(manual.refAudios ?? []).map((url) => ({ type: "audio", url })),
+    ];
+    return estimateA2eCredits(def, {
+      model_version: params.model_version,
+      generation_mode: params.gmode === "image-to-video" ? "image-to-video" : params.gmode,
+      video_time: params.gmode === "reference-to-video" ? params.video_time_sel : params.video_time,
+      number_of_images: params.number_of_images,
+      image_url: manual.image?.[0],
+      generation_params: params.gmode === "reference-to-video" ? { reference_assets: referenceAssets } : undefined,
+      model_type: params.gmode === "first-last-frame" ? "FLF2V" : undefined,
+    });
+  }
   if (["wan-2.5", "wan-2.6", "wan-2.7"].includes(def.id)) return estimateA2eCredits(def, {
     model: params.model ?? (def.id === "wan-2.5" ? "wan2.5-i2v-preview" : def.id === "wan-2.6" ? "wan2.6-i2v" : "wan2.7-i2v"),
     task_type: params.task_type, duration: params.duration, resolution: params.resolution,
@@ -340,6 +433,18 @@ export function estimateA2eCreditsFromParams(
       model_version: params.model_version, resolution: params.resolution, duration: params.duration,
     });
   }
+  if (def.id === "pixverse-v7") return estimateA2eCredits(def, {
+    quality: params.quality, duration: params.duration,
+  });
+  if (def.id === "kling-4.0") return estimateA2eCredits(def, {
+    version: "4.0", mode: params.mode, resolution: params.resolution, duration: params.duration,
+  });
+  if (def.id === "kling-4.5") return estimateA2eCredits(def, {
+    version: "4.5", mode: params.mode, resolution: params.resolution, duration: params.duration,
+  });
+  if (def.id === "kling-omni") return estimateA2eCredits(def, {
+    mode: params.mode, duration: params.duration,
+  });
   if (["kling-2.6", "kling-3.0"].includes(def.id)) return estimateA2eCredits(def, {
     version: def.id === "kling-2.6" ? "2.6" : "3.0", model_version: params.model_version,
     quality_mode: params.quality_mode, mode: params.mode, sound: params.sound, duration: params.duration,

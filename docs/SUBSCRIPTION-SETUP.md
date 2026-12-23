@@ -1,6 +1,6 @@
 # Account sign-in and cloud-sync setup
 
-A2E Flow has no product subscription, access code, or paid-access gate. Supabase sign-in is enabled on the hosted A2E Flow service for account-backed workflow sync. Self-hosted installs without Supabase configuration open the main canvas directly and use browser-local autosave. Real generations are not free: users connect Cheap.dev (default) or compatible A2E.ai API access, and the selected provider bills usage.
+A2E Flow has no product subscription or paid canvas gate. Supabase sign-in is enabled on the hosted A2E Flow service for account-backed workflow sync. Self-hosted installs without Supabase configuration open the main canvas directly and use browser-local autosave. Real generations are not free: users can connect their own Cheap.dev (default) or compatible A2E.ai API access, or redeem an optional owner-issued code for a limited shared API budget.
 
 ## Optional Supabase account setup
 
@@ -12,7 +12,7 @@ Configure Supabase only when the deployment should offer sign-in and account clo
 4. Enable at least one auth provider (Google OAuth and/or email). Allow `{origin}/auth/callback` in Supabase → Authentication → URL Configuration → Redirect URLs. For Google, also register `https://<PROJECT-REF>.supabase.co/auth/v1/callback` under Google Cloud Console → Credentials → **Authorized redirect URIs** (app origins go under Authorized JavaScript origins, and the Client ID must match the one in Supabase → Authentication → Providers → Google) — otherwise Google sign-in fails with `redirect_uri_mismatch`.
 5. Restart/redeploy. With Supabase configured, verify signed-out visitors are redirected from `/dashboard` to `/login`; without it, verify `/dashboard` opens in local mode. The public `/demo` should load either way.
 
-Do not configure `ADMIN_SECRET` for canvas access. Legacy access-code and referral tables/routes are not part of current product access; existing data can be retained or removed independently after review.
+The owner dashboard at `/admin` is protected by the server-only `OWNER_DASHBOARD_EMAILS` allowlist. For pooled redeem-code access, follow the environment-variable and SQL setup in [DEPLOY.md](./DEPLOY.md). Codes are one-time and grants are tied to the signed-in account. The proxy reserves the app's verified pre-run estimate; this is not a guarantee of the provider's final charge. Keep provider-side spending controls enabled.
 
 ## API access and costs
 

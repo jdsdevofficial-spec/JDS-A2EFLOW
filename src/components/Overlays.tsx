@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ExternalLink, FileDown, FolderOpen, History, Info, ListOrdered, Loader2, Save, Search, Sparkles, Trash2, X, XCircle } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Eye, EyeOff, ExternalLink, FileDown, FolderOpen, History, Info, KeyRound, ListOrdered, Loader2, Save, Search, Sparkles, Trash2, X, XCircle } from "lucide-react";
 import { KIND_COLORS, library, retryCloudSync, saveStatus, subworkflowLibrary, subscribeSaveStatus, useStore } from "../lib/store";
 import { resetSize, resetWorkflow } from "../lib/reset";
-import { acknowledgeApiHost, A2E_BASE, apiGatewayLabel, auth, DEFAULT_BASE, isCheapDevBaseUrl, keyStorageMode, readStoredKey, testKey, isTrustedHost, parseHost } from "../lib/api";
+import { acknowledgeApiHost, A2E_BASE, apiGatewayLabel, auth, DEFAULT_BASE, isCheapDevBaseUrl, keyStorageMode, POOLED_API_TOKEN, readStoredKey, testKey, isTrustedHost, parseHost } from "../lib/api";
 import { TEMPLATES } from "../lib/templates";
 import { ALL_ITEMS } from "./Sidebar";
 import { MODELS } from "../lib/registry";
@@ -47,6 +47,50 @@ export function ApiKeyModal() {
   const [vaultPassphrase, setVaultPassphrase] = useState("");
   const [vaultBusy, setVaultBusy] = useState(false);
   const [vaultMessage, setVaultMessage] = useState("");
+  const [redeemCode, setRedeemCode] = useState("");
+  const [redeemGrant, setRedeemGrant] = useState<{ gateway: "cheapdev" | "a2e"; unit: "usd" | "credits"; budget: number; remaining: number; apiSlot: string } | null>(null);
+  const [redeemBusy, setRedeemBusy] = useState(false);
+  const [redeemMessage, setRedeemMessage] = useState("");
+  useEffect(() => {
+    let alive = true;
+    void fetch("/api/redeem", { cache: "no-store" }).then(async (response) => {
+      const payload = await response.json();
+      if (alive && response.ok) setRedeemGrant(payload.grant ?? null);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const activateRedeemGrant = (grant: NonNullable<typeof redeemGrant>) => {
+    if (auth.apiKey && auth.apiKey !== POOLED_API_TOKEN) {
+      try {
+        saveKeyProfile({ name: `${apiGatewayLabel(auth.baseUrl)} personal key`, baseUrl: auth.baseUrl, apiKey: auth.apiKey, storage: keyStorageMode(auth.baseUrl) === "session" ? "session" : "device" });
+      } catch {
+        setRedeemMessage("Your existing API key could not be backed up as a named profile. Save it securely before switching.");
+        return;
+      }
+    }
+    const nextUrl = grant.gateway === "a2e" ? A2E_BASE : DEFAULT_BASE;
+    if (!S().setApi(POOLED_API_TOKEN, nextUrl, true)) {
+      setRedeemMessage("Stop or finish active tasks before switching to this redeem balance.");
+      return;
+    }
+    setKey(POOLED_API_TOKEN); setUrl(nextUrl); setPersist(true);
+    setRedeemMessage(`Congratulations! Your code has been redeemed. Your balance is ${grant.remaining.toLocaleString()} / ${grant.budget.toLocaleString()} ${grant.unit === "usd" ? "USD" : "credits"}.`);
+    window.dispatchEvent(new CustomEvent("redeem-balance-updated", { detail: grant }));
+    setState({ kind: "idle" });
+  };
+  const redeem = async () => {
+    setRedeemBusy(true); setRedeemMessage("");
+    try {
+      const response = await fetch("/api/redeem", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: redeemCode }) });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Could not redeem that code.");
+      const grant = payload.grant;
+      setRedeemGrant(grant);
+      setRedeemCode("");
+      activateRedeemGrant(grant);
+    } catch (error: any) { setRedeemMessage(error?.message ?? "Could not redeem that code."); }
+    finally { setRedeemBusy(false); }
+  };
   // The selected API host is read-only except for the host dropdown.
   const validUrl = parseHost(url) !== null;
   const needsAck = validUrl && !isTrustedHost(url);
@@ -122,10 +166,23 @@ export function ApiKeyModal() {
     }
   };
   return (
-    <Modal title={`${gatewayLabel} API token`} onClose={() => S().set({ modal: null })} width={420}>
+    <Modal title={key === POOLED_API_TOKEN ? "Redeem access" : `${gatewayLabel} API token`} onClose={() => S().set({ modal: null })} width={420}>
       <div className="space-y-3 p-4">
+        <section className="rounded-lg border border-accent/25 bg-accent/5 p-3">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-mute">Redeem access code</div>
+          {redeemGrant ? <div className="mt-2 flex flex-wrap items-center gap-2">
+            <p className="min-w-0 flex-1 text-[10px] leading-relaxed text-mute">{redeemGrant.unit === "usd" ? `${redeemGrant.remaining.toFixed(2)} / ${redeemGrant.budget.toFixed(2)} remaining` : `${redeemGrant.remaining.toLocaleString()} / ${redeemGrant.budget.toLocaleString()} credits remaining`}</p>
+            {key !== POOLED_API_TOKEN && <Btn variant="subtle" size="sm" onClick={() => activateRedeemGrant(redeemGrant)}>Use redeem balance</Btn>}
+          </div> : <form className="mt-2 flex gap-2" onSubmit={(event) => { event.preventDefault(); void redeem(); }}>
+            <input aria-label="Redeem access code" autoComplete="off" spellCheck={false} className="a2e-field min-w-0 flex-1 font-mono uppercase" placeholder="FLOW-XXXX-XXXX-XXXX-XXXX" value={redeemCode} onChange={(event) => setRedeemCode(event.target.value.toUpperCase())} />
+            <Btn variant="subtle" size="sm" type="submit" disabled={redeemBusy || !redeemCode.trim()}>{redeemBusy ? <Loader2 size={12} className="animate-spin" /> : <KeyRound size={12} />} Redeem</Btn>
+          </form>}
+          {redeemMessage && <p role="status" className={cx("mt-2 text-[10px] leading-relaxed", redeemMessage.startsWith("Congratulations!") ? "text-emerald-300" : "text-mute")}>{redeemMessage}</p>}
+          <p className="mt-2 text-[9px] leading-relaxed text-mute">Your redeem balance is applied automatically to eligible requests.</p>
+        </section>
+        {key === POOLED_API_TOKEN ? <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-[11px] text-emerald-200">Congratulations! Your redeem code is active. Your balance is shown in the top bar.</div> : <>
         <label className="block text-[10px] font-semibold uppercase tracking-wider text-mute">API host
-          <select aria-label="API host" value={gatewayLabel === "Custom API" ? "custom" : url} onChange={(event) => selectBase(event.target.value)} className="a2e-field mt-1 !h-9 text-xs">
+          <select aria-label="API host" value={gatewayLabel === "Custom API" ? "custom" : url} onChange={(event) => selectBase(event.target.value)} disabled={key === POOLED_API_TOKEN} className="a2e-field mt-1 !h-9 text-xs disabled:opacity-60">
             <option value={DEFAULT_BASE}>Cheap.dev · default</option>
             <option value={A2E_BASE}>A2E.ai API</option>
             <option value="custom">Custom API host…</option>
@@ -166,6 +223,7 @@ export function ApiKeyModal() {
           <Btn variant="subtle" onClick={() => void test()} disabled={!key.trim() || blocked}>Test</Btn>
           <Btn variant="primary" onClick={() => { if (save()) { S().set({ modal: null }); S().toast(`${gatewayLabel} token saved`, "ok"); } }} disabled={!key.trim() || blocked}><Check size={13} /> Save</Btn>
         </div>
+        </>}
         <details className="rounded-lg border border-line bg-field px-3 py-2">
           <summary className="cursor-pointer text-[10px] font-semibold text-mute">Named API key profiles</summary>
           <div className="mt-3">

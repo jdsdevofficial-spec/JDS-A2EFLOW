@@ -98,7 +98,7 @@ describe("the token never leaks into app data", () => {
     // helpers.fresh() seeds a fake key of its own — overwrite with ours after.
     fresh();
     setAuth(KEY, DEFAULT_BASE);
-    const n = withPrompt(model("seedance-1.5"), "a dog");
+    const n = withPrompt(model("seedance-2.5"), "a dog");
     const S = useStore.getState();
 
     // Workflow export (the file download) carries nodes/edges only.

@@ -509,16 +509,23 @@ export function Canvas() {
           />
         )}
         <Panel position="bottom-center" className="a2e-canvas-tools-panel">
-          <div className="a2e-floating-bar flex items-center gap-0.5 rounded-xl border border-line bg-panel/95 p-1 shadow-xl backdrop-blur">
-            <IconBtn active={tool === "hand"} onClick={() => S().set({ tool: "hand" })} title="Hand tool — drag empty canvas to pan (H). Objects are selected first, then dragged, in either tool."><Hand size={15} /></IconBtn>
-            <IconBtn active={tool === "select"} onClick={() => S().set({ tool: "select" })} title="Select tool — drag to box-select (V)"><MousePointer2 size={15} /></IconBtn>
-            <div className="mx-1 h-5 w-px bg-line" />
-            <IconBtn onClick={() => rf.fitView({ padding: fitPadding(), duration: motionDuration(400) })} title="Fit view (F)"><Maximize size={15} /></IconBtn>
-            <IconBtn onClick={() => S().autoLayout({ direction: "lr", scope: "all" })} title="Auto-layout left → right (wraps wide fan-out layers)"><Workflow size={15} /></IconBtn>
-            <IconBtn onClick={() => S().arrangeGrid()} title="Tidy grid (selection if 2+, otherwise all nodes)"><Grid3x3 size={15} /></IconBtn>
-            <IconBtn active={allCollapsed} disabled={!collapsible.length} onClick={toggleAllCollapsed} title={allCollapsed ? "Expand all nodes" : "Collapse all nodes (keeps costs visible)"} aria-label={allCollapsed ? "Expand all nodes" : "Collapse all nodes"}><ChevronsUpDown size={15} /></IconBtn>
-            <IconBtn active={settings.snap} onClick={() => S().setSettings({ snap: !settings.snap })} title="Snap to grid"><Magnet size={15} /></IconBtn>
-            <IconBtn active={settings.minimap} onClick={() => S().setSettings({ minimap: !settings.minimap })} title="Minimap"><MapIcon size={15} /></IconBtn>
+          <div role="toolbar" aria-label="Canvas tools" className="a2e-floating-bar flex items-center gap-1 rounded-2xl border border-line bg-panel/95 p-1.5 shadow-xl backdrop-blur">
+            <div role="group" aria-label="Canvas interaction" className="flex shrink-0 items-center gap-0.5 rounded-xl bg-field/70 p-0.5">
+              <IconBtn active={tool === "hand"} onClick={() => S().set({ tool: "hand" })} title="Hand tool — drag empty canvas to pan (H). Objects are selected first, then dragged, in either tool." aria-label="Hand tool"><Hand size={15} /></IconBtn>
+              <IconBtn active={tool === "select"} onClick={() => S().set({ tool: "select" })} title="Select tool — drag to box-select (V)" aria-label="Select tool"><MousePointer2 size={15} /></IconBtn>
+            </div>
+            <span aria-hidden="true" className="mx-0.5 h-6 w-px shrink-0 bg-line" />
+            <div role="group" aria-label="Arrange canvas" className="flex shrink-0 items-center gap-0.5">
+              <IconBtn onClick={() => rf.fitView({ padding: fitPadding(), duration: motionDuration(400) })} title="Fit view (F)" aria-label="Fit canvas to view"><Maximize size={15} /></IconBtn>
+              <IconBtn onClick={() => S().autoLayout({ direction: "lr", scope: "all" })} title="Auto-layout left to right (wraps wide fan-out layers)" aria-label="Auto-layout left to right"><Workflow size={15} /></IconBtn>
+              <IconBtn onClick={() => S().arrangeGrid()} title="Tidy grid (selection if 2+, otherwise all nodes)" aria-label="Tidy nodes in a grid"><Grid3x3 size={15} /></IconBtn>
+              <IconBtn active={allCollapsed} disabled={!collapsible.length} onClick={toggleAllCollapsed} title={allCollapsed ? "Expand all nodes" : "Collapse all nodes (keeps costs visible)"} aria-label={allCollapsed ? "Expand all nodes" : "Collapse all nodes"}><ChevronsUpDown size={15} /></IconBtn>
+            </div>
+            <span aria-hidden="true" className="mx-0.5 h-6 w-px shrink-0 bg-line" />
+            <div role="group" aria-label="Canvas preferences" className="flex shrink-0 items-center gap-0.5 rounded-xl bg-field/70 p-0.5">
+              <IconBtn active={settings.snap} onClick={() => S().setSettings({ snap: !settings.snap })} title="Snap to grid" aria-label={"Snap to grid " + (settings.snap ? "on" : "off")}><Magnet size={15} /></IconBtn>
+              <IconBtn active={settings.minimap} onClick={() => S().setSettings({ minimap: !settings.minimap })} title="Toggle minimap" aria-label={"Minimap " + (settings.minimap ? "on" : "off")}><MapIcon size={15} /></IconBtn>
+            </div>
           </div>
         </Panel>
       </ReactFlow>

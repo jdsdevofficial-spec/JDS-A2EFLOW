@@ -136,6 +136,21 @@ The hosted app uses Supabase sign-in and can sync workflows when the account sch
 
 ## Development
 
+### Protected model runtime — do not edit
+
+```text
+DO NOT REWRITE / EDIT THE MODEL RUNTIME CORE.
+Treat protected model-node, registry, provider, pricing, request-building, execution,
+media-contract, and persistence files as READ-ONLY for ordinary feature work.
+Do not rewrite, refactor, reformat, rename, move, regenerate, replace, or duplicate them.
+Build UI and new features around existing runtime interfaces instead.
+Only make a runtime change with explicit user authorization in a dedicated runtime-contract
+PR, with regression tests, full validation, deliberate lock updates, and owner review.
+Never weaken or bypass the runtime integrity guard to make checks pass.
+```
+
+See [the full model runtime protection rules](docs/model-runtime-core.md).
+
 ```bash
 npm ci
 npx tsc --noEmit

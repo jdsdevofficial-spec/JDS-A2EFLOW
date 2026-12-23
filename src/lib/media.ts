@@ -1,5 +1,5 @@
 import { isDemoRoute } from "./demoMode";
-import { guessType, uploadFile } from "./api";
+import { auth, guessType, uploadFile } from "./api";
 import { makeNode, uid, useStore } from "./store";
 import type { Media } from "./types";
 
@@ -75,27 +75,48 @@ export function addUrls(nodeId: string, raw: string) {
   return true;
 }
 
+/**
+ * Media/input nodes are provider-neutral: they do not own a generation API profile.
+ * Uploading a local file only needs the workspace's default API token to obtain a
+ * storage presigned URL. Per-model profiles remain isolated to actual model nodes.
+ */
+export function mediaUploadCredential(_nodeData?: Record<string, any>) {
+  return auth.apiKey ? { apiKey: auth.apiKey, baseUrl: auth.baseUrl } : null;
+}
+
 export async function addFiles(nodeId: string, files: File[]) {
   const S = useStore.getState();
   if (isDemoRoute()) { S.toast("Uploads are disabled in the demo — the sample media is already on the nodes.", "info"); return; }
-  if (!S.apiKeySet) { S.set({ modal: "key" }); S.toast("Add your API key to upload files.", "info"); return; }
   const n = S.nodes.find((x) => x.id === nodeId);
   if (!n) return;
+  const credential = mediaUploadCredential(n.data);
+  if (!credential?.apiKey) {
+    if (n.data.apiKeyProfileId) S.toast("The API key profile assigned to this media node is missing. Choose a valid profile or clear the assignment.", "err");
+    else { S.set({ modal: "key" }); S.toast("Add an API key before uploading media.", "info"); }
+    return;
+  }
   const media: Media = n.data.media;
-  const items: MediaItem[] = files.map((f) => ({ id: uid(), url: "", name: f.name, status: "uploading", preview: URL.createObjectURL(f) }));
+  const validFiles = files.filter((file) => {
+    const detected = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "audio" : guessType(file.name);
+    if (detected === media) return true;
+    S.toast(`“${file.name}” is not a ${media} file and was not uploaded.`, "err");
+    return false;
+  });
+  if (!validFiles.length) return;
+  const items: MediaItem[] = validFiles.map((f) => ({ id: uid(), url: "", name: f.name, status: "uploading", preview: URL.createObjectURL(f) }));
   S.updateData(nodeId, { items: [...(n.data.items ?? []), ...items] }, `items:${nodeId}`);
-  await Promise.all(
-    files.map(async (f, i) => {
-      try {
-        const url = await uploadFile(f);
-        patchItem(nodeId, items[i].id, { url, status: undefined });
-      } catch (e: any) {
-        patchItem(nodeId, items[i].id, { status: "error", error: e?.message ?? "Upload failed" });
-        useStore.getState().toast(e?.message ?? "Upload failed", "err");
-      }
-    }),
-  );
-  void media;
+  await Promise.all(validFiles.map(async (f, i) => {
+    try {
+      const url = await uploadFile(f, undefined, credential);
+      patchItem(nodeId, items[i].id, { url, status: undefined });
+    } catch (e: any) {
+      const message = e?.message ?? "Upload failed";
+      patchItem(nodeId, items[i].id, { status: "error", error: message });
+      useStore.getState().toast(message, "err");
+    } finally {
+      URL.revokeObjectURL(items[i].preview!);
+    }
+  }));
 }
 
 export function addFilesAsNodes(files: File[], at: { x: number; y: number }) {

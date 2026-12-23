@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { LifeBuoy, LogIn, LogOut, User } from "lucide-react";
+import { Gauge, LifeBuoy, Link2, LogIn, LogOut, User } from "lucide-react";
 import Link from "next/link";
 import { browserSupabaseConfigured, createClient } from "../lib/supabase/client";
 import { wipeLocalWorkspace } from "../lib/api";
@@ -11,13 +11,26 @@ import { IconBtn } from "./ui";
 export function AccountMenu() {
   const authEnabled = browserSupabaseConfigured();
   const [email, setEmail] = useState<string | null>(null);
+  const [isOwner, setIsOwner] = useState(false);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!authEnabled) return;
+    let alive = true;
     const supabase = createClient();
-    void supabase.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? null));
+    void supabase.auth.getUser().then(async ({ data }) => {
+      if (!alive) return;
+      const signedInEmail = data.user?.email ?? null;
+      setEmail(signedInEmail);
+      if (!signedInEmail) { setIsOwner(false); return; }
+      try {
+        const response = await fetch("/api/owner/access", { cache: "no-store" });
+        const result = await response.json();
+        if (alive) setIsOwner(response.ok && result.allowed === true);
+      } catch { if (alive) setIsOwner(false); }
+    }).catch(() => { if (alive) { setEmail(null); setIsOwner(false); } });
+    return () => { alive = false; };
   }, [authEnabled]);
 
   useEffect(() => {
@@ -62,9 +75,11 @@ export function AccountMenu() {
               {email ? "Account connected" : authEnabled ? "Canvas autosaves here; sign in to sync" : "Canvas autosaves in this browser"}
             </div>
           </div>
+          {email && <Link href="/campaigns/seo" onClick={() => setOpen(false)} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition hover:bg-panel2"><Link2 size={13} /> SEO backlink campaign</Link>}
           <a href="/support" className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition hover:bg-panel2">
             <LifeBuoy size={13} /> Help &amp; support
           </a>
+          {isOwner && <Link href="/admin" onClick={() => setOpen(false)} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition hover:bg-panel2"><Gauge size={13} /> Owner dashboard</Link>}
           {email ? (
             <button onClick={signOut} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition hover:bg-panel2">
               <LogOut size={13} /> Sign out

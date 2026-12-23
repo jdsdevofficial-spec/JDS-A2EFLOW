@@ -48,6 +48,21 @@ export interface DemoPreset {
 
 export const DEMO_PRESETS: DemoPreset[] = [
   {
+    id: "text-image-video-sample",
+    name: "Text → Image → Video",
+    desc: "A sample prompt flows through Nano Banana Pro and Kling 3.0. Demo runs are simulated.",
+    build: () => lockPresetWorkflow(TEMPLATES.find((t) => t.id === "t2i2v")!.build()),
+  },
+  {
+    id: "edit-chain-sample",
+    name: "Edit → Upscale → Animate",
+    desc: "An illustrative source image flows through an edit, upscale and video workflow. Demo runs are simulated.",
+    build: () =>
+      decorate(TEMPLATES.find((t) => t.id === "edit-chain")!.build(), [
+        { media: "image", files: [sample("/showcase/sample-3.jpg", "sample-edit-source.jpg")] },
+      ]),
+  },
+  {
     id: "compare-samples",
     name: "One image → three video models",
     desc: "A sample first frame and a shared prompt, wired into three video models. Press Run on any branch.",

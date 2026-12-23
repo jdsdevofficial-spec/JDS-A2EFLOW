@@ -1,0 +1,59 @@
+name: Model runtime core lock
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  push:
+    branches: [main, "feature/**", "chore/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: model-core-lock-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  protected-core:
+    name: Protected model runtime files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Block runtime changes in ordinary feature PRs
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ALLOWED: ${{ contains(github.event.pull_request.labels.*.name, 'model-runtime-change') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+          protected=()
+          while IFS= read -r path; do
+            [[ -z "$path" ]] && continue
+            case "$path" in
+              src/components/ModelNode.tsx|src/lib/engine.ts|src/lib/build.ts|src/lib/quote.ts|src/lib/providerPricing.ts|src/lib/api.ts|src/lib/providers.ts|src/lib/happyWanStart.ts|src/lib/batch.ts|src/lib/a2eCreditPricing.ts|src/lib/usdPricing.ts|src/lib/keyProfiles.ts|src/lib/media.ts|src/lib/duration.ts|src/lib/videoDurations.ts|src/lib/store.ts|src/lib/types.ts|src/lib/registry/*.ts)
+                protected+=("$path")
+                ;;
+            esac
+          done <<< "$changed"
+
+          if (( ${#protected[@]} > 0 )) && [[ "$ALLOWED" != "true" ]]; then
+            echo "::error::This PR changes protected model-runtime files. UI/feature PRs must leave these files untouched."
+            printf 'Protected files changed:\n'
+            printf ' - %s\n' "${protected[@]}"
+            echo "A dedicated runtime-contract PR must be explicitly labeled 'model-runtime-change', include contract tests, and receive Code Owner approval."
+            exit 1
+          fi
+
+      - name: Verify protected model runtime baseline
+        run: node scripts/check-model-runtime-lock.mjs

@@ -153,7 +153,7 @@ export function FieldInput({ field, params, onChange, mark }: { field: Field; pa
   return (
     <div className={cx(field.full || field.type === "textarea" || field.type === "shots" || field.type === "slider" ? "col-span-2" : "", locked && "opacity-45")} title={hint}>
       <div className="mb-0.5 flex min-w-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-mute">
-        <span className="truncate">{field.label}</span>
+        <span className="shrink-0">{field.label}</span>
         {hint && field.type !== "toggle" && <span className="min-w-0 truncate font-normal normal-case tracking-normal opacity-60">· {hint}</span>}
         {/* The control's own mark, so a value that came from the prompt is visible where the value
             is — not only in the strip below it. A refusal is marked too, because "the prompt asked

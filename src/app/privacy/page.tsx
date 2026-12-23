@@ -27,8 +27,13 @@ export default function PrivacyPage() {
             origin for requests. Device and session profiles are not included in workflow sync or
             workflow exports. If you explicitly choose encrypted account backup, the browser encrypts
             device-saved profiles before sending the ciphertext to Supabase; the passphrase is not
-            uploaded. The selected provider processes generation requests and applies its billing
-            terms. A2E Flow does not receive provider API keys in plaintext.
+            uploaded. You can also redeem an optional owner-issued code for limited shared API
+            access. For pooled requests, the app server sends prompts, media URLs, and request data
+            to the selected provider using an owner-managed key held only in server-side deployment
+            variables; those key values are not sent to your browser. Supabase stores the code grant
+            and budget-use ledger (account, endpoint, and reserved estimate) to enforce the remaining
+            balance and support owner revocation. The selected provider processes generation requests
+            and applies its billing terms.
           </p>
         </section>
         <section className="space-y-2 text-sm leading-relaxed text-mute">

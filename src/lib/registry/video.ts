@@ -497,32 +497,6 @@ function wanI2V(cfg: {
   };
 }
 
-const wan26R2V: ModelDef = {
-  id: "wan-2.6-r2v", name: "Wan 2.6 Reference", group: "Wan", kind: "video", out: ["video"], badge: "Multi-ref",
-  desc: "Reference-to-video from up to 5 images/videos. Use character1, character2… in prompt.",
-  endpoint: "/v1/userWan26R2V/start", detail: (id) => `/v1/userWan26R2V/${id}`,
-  textLimits: WAN_LIMITS,
-  fields: [
-    sel("model", "Model", o(["wan2.6-r2v-flash", "Flash"], ["wan2.6-r2v", "Standard"]), "wan2.6-r2v-flash"),
-    dur("wan-2.6", 10, 5),
-    sel("resolution", "Resolution", o("720p", "1080p"), "720p"),
-    sel("aspect_ratio", "Aspect ratio", o("16:9", "9:16", "1:1", "4:3", "3:4"), "16:9"),
-    sel("shot_type", "Shots", o(["single", "Single"], ["multi", "Multi"]), "single"),
-    tog("audio", "Generate audio", true, { show: (p) => p.model !== "wan2.6-r2v" }),
-  ],
-  ports: [pPrompt({ min: 1, hint: "Refer to inputs as character1, character2…" }), { id: "refs", type: ["image", "video"], label: "Reference image / video", max: 5, min: 1 }],
-  build: async (p, i, c) => {
-    const cap = i.refs.length ? Math.floor((5 / i.refs.length) * 100) / 100 : 0;
-    const durs: number[] = [];
-    for (const url of i.refs) durs.push(c.typeOf(url) === "video" ? Math.min(cap, Math.max(1, Math.round(await c.duration(url)) || 5)) : 0);
-    return {
-      model: p.model, reference_urls: i.refs, reference_durations: durs, prompt: c.prompt, duration: String(p.duration),
-      resolution: p.resolution, aspect_ratio: p.aspect_ratio, shot_type: p.shot_type,
-      audio: p.model === "wan2.6-r2v" ? true : !!p.audio,
-    };
-  },
-};
-
 const wanSpicy: ModelDef = {
   id: "wan-spicy", name: "Wan Spicy", group: "Wan", kind: "video", out: ["video"],
   desc: "Image-to-video, Wan 2.7 (audio) or Wan 2.2 spicy variants.",
@@ -642,32 +616,7 @@ const happywan: ModelDef = {
   },
 };
 
-/* ───────────────────────── Veo / Grok / Hailuo / MiniMax ───────────────────────── */
-const veo: ModelDef = {
-  id: "veo-3.1", name: "Veo 3.1", group: "Google", kind: "video", out: ["video"], badge: "Audio",
-  desc: "Google DeepMind Veo 3.1: text, first/last frames, up to 3 references.",
-  endpoint: "/v1/veoVideo/start", detail: (id) => `/v1/veoVideo/${id}`,
-  // A2E's Veo API reference states no maximum; its model page counters at 500, which is the number
-  // this enforces.
-  textLimits: [{ key: "prompt", max: 500, source: "Veo" }],
-  fields: [
-    sel("generationType", "Mode", o(["TEXT_2_VIDEO", "Text → Video"], ["FIRST_AND_LAST_FRAMES_2_VIDEO", "First / Last frames"], ["REFERENCE_2_VIDEO", "Reference images"]), "TEXT_2_VIDEO", { full: true }),
-    sel("model", "Model", o(["veo3_fast", "Veo 3.1 Fast"], ["veo3", "Veo 3.1 Quality"]), "veo3_fast"),
-    sel("aspectRatio", "Aspect ratio", o("Auto", "16:9", "9:16"), "Auto"),
-    txt("watermark", "Custom overlay text", { adv: true, full: true, hint: "Your own label on the clip. It does not remove the free-plan watermark." }),
-  ],
-  ports: [
-    pPrompt(),
-    pImg("firstFrame", "First frame", 1, { show: (p) => p.generationType === "FIRST_AND_LAST_FRAMES_2_VIDEO", min: 1 }),
-    pImg("lastFrame", "Last frame", 1, { show: (p) => p.generationType === "FIRST_AND_LAST_FRAMES_2_VIDEO" }),
-    pImg("refImages", "Reference images", 3, { show: (p) => p.generationType === "REFERENCE_2_VIDEO", min: 1 }),
-  ],
-  build: (p, i, c) => ({
-    generationType: p.generationType, prompt: c.prompt, model: p.model, aspectRatio: p.aspectRatio, watermark: p.watermark,
-    imageUrls: p.generationType === "FIRST_AND_LAST_FRAMES_2_VIDEO" ? [...i.firstFrame.slice(0, 1), ...i.lastFrame.slice(0, 1)] : p.generationType === "REFERENCE_2_VIDEO" ? i.refImages : undefined,
-  }),
-};
-
+/* ───────────────────────── Grok / MiniMax ───────────────────────── */
 const grok: ModelDef = {
   id: "grok-video", name: "Grok Imagine Video", group: "xAI", kind: "video", out: ["video"],
   desc: "Text-to-video and image-to-video (legacy + 1.5). 6 / 10 / 15 s.",
@@ -689,33 +638,6 @@ const grok: ModelDef = {
     aspect_ratio: p.aspect_ratio === "auto" && p.model_version !== "1.5" && p.model_type !== "image-to-video" ? "16:9" : p.aspect_ratio,
     duration: p.duration,
     resolution: p.resolution, nsfw_checker: p.model_version === "1.5" && p.nsfw_checker ? true : undefined,
-  }),
-};
-
-const hailuo: ModelDef = {
-  id: "hailuo-2.3", name: "Hailuo 2.3", group: "MiniMax", kind: "video", out: ["video"],
-  desc: "MiniMax Hailuo image-to-video, standard / pro, 768P–1080P.",
-  endpoint: "/v1/hailuoVideo/start", detail: (id) => `/v1/hailuoVideo/${id}`,
-  textLimits: [{ key: "prompt", max: 5000, source: "Hailuo" }],
-  fields: [
-    sel("model", "Tier", o("standard", "pro"), "standard"),
-    sel("duration", "Duration", o(["6", "6s"], ["10", "10s"]), "6"),
-    sel("resolution", "Resolution", (p) => (p.duration === "10" ? o("768P") : o("768P", "1080P")), "768P"),
-  ],
-  ports: [pPrompt({ min: 1 }), pImg("image", "Image", 1, { min: 1 })],
-  validate: (p, i) => {
-    const img = first(i.image);
-    if (i.image.length && !String(img ?? "").trim()) return "Hailuo 2.3 requires a non-blank image URL.";
-    if (String(p.duration) === "10" && p.resolution === "1080P") {
-      return "Hailuo 2.3 does not support 1080P at 10s. Choose 768P or 6s.";
-    }
-  },
-  build: (p, i, c) => ({
-    prompt: c.prompt,
-    image_url: first(i.image),
-    model: p.model,
-    duration: String(p.duration),
-    resolution: p.resolution,
   }),
 };
 
@@ -862,49 +784,10 @@ const a2eVideo: ModelDef = {
   },
 };
 
-/**
- * Seedance 1.5 Pro (`POST /v1/seedanceVideo/start`, BytePlus ModelArk): text-to-video and
- * image-to-video, where first + last frames are image-to-video with both `image_url` and
- * `end_image_url` (the server normalises that pair into first-last-frames). Duration is the
- * string enum `"5" | "10"`; audio doubles the per-second rate (`seedance_audio_multiplier`).
- */
-const seedance15: ModelDef = {
-  id: "seedance-1.5", name: "Seedance 1.5", group: "Seedance", kind: "video", out: ["video"],
-  badge: "BytePlus", desc: "Seedance 1.5 Pro: text/image video with first + last frames, 5 or 10s at 480p/720p.",
-  endpoint: "/v1/seedanceVideo/start", detail: (id) => `/v1/seedanceVideo/${id}`,
-  textLimits: SEEDANCE_LIMITS,
-  fields: [
-    sel("mode", "Mode", o(["text-to-video", "Text → Video"], ["image-to-video", "Image → Video"]), "text-to-video", { full: true }),
-    sel("duration", "Duration", o(["5", "5s"], ["10", "10s"]), "5"),
-    sel("resolution", "Resolution (billed/s)", o("480p", "720p"), "720p"),
-    sel("aspect_ratio", "Aspect ratio", o("16:9", "9:16", "1:1"), "16:9"),
-    tog("camera_fixed", "Fixed camera", false),
-    tog("generate_audio", "Generate audio (×2 rate)", false),
-  ],
-  ports: [
-    pPrompt({ min: 1, hint: "First + last frame: wire the start image, then the end image below" }),
-    pImg("image", "First frame", 1, { show: (p) => p.mode === "image-to-video", min: 1 }),
-    pImg("endImage", "Last frame (optional)", 1, { show: (p) => p.mode === "image-to-video" }),
-  ],
-  build: (p, i, c) => {
-    const b: Record<string, any> = {
-      mode: p.mode, prompt: c.prompt, duration: p.duration, aspect_ratio: p.aspect_ratio,
-      resolution: p.resolution, camera_fixed: !!p.camera_fixed, generate_audio: !!p.generate_audio,
-    };
-    if (p.mode === "image-to-video") {
-      b.image_url = first(i.image);
-      const end = first(i.endImage);
-      if (end) b.end_image_url = end;
-    }
-    return b;
-  },
-};
-
 export const VIDEO_MODELS: ModelDef[] = [
   seedance2({ id: "seedance-2.5", name: "Seedance 2.5", versions: [["2.5", "Seedance 2.5"]], def: "2.5", badge: "30 img · 10 vid · 10 aud", desc: "Flagship: up to 30s, 4K, edit & extend, 30 image + 10 video + 10 audio references." }),
   seedance2({ id: "seedance-2.5-flash", name: "Seedance 2.5 Flash", versions: [["2.5-flash", "Seedance 2.5 Flash"]], def: "2.5-flash", badge: "10 img · 5 vid · 5 aud", desc: "Faster 2.5: 480p/720p, up to 30s, 10 image + 5 video + 5 audio references." }),
   seedance2({ id: "seedance-2.0", name: "Seedance 2.0", versions: [["standard", "Standard"], ["fast", "Fast"], ["mini", "Mini"]], def: "standard", badge: "9 img · 3 vid · 3 aud", desc: "Seedance 2.0 standard / fast / mini, up to 15s, 9 image + 3 video + 3 audio references." }),
-  seedance15,
   kling4, kling45, klingLegacy("3.0"), klingLegacy("2.6"), klingOmni,
   wan30, wan27,
   wanI2V({
@@ -915,8 +798,7 @@ export const VIDEO_MODELS: ModelDef[] = [
     def: "wan2.6-i2v",
     resolutions: ["720p", "1080p"],
   }),
-  wan26R2V,
   wanI2V({ id: "wan-2.5", name: "Wan 2.5", desc: "Wan 2.5 preview image-to-video, 5 or 10s.", models: [["wan2.5-i2v-preview", "Wan 2.5"]], def: "wan2.5-i2v-preview", durations: [["5", "5s"], ["10", "10s"]] }),
   wanSpicy,
-  happyhorse, happywan, veo, grok, hailuo, minimaxH3, a2eVideo, pixverseV7,
+  happyhorse, happywan, grok, minimaxH3, a2eVideo, pixverseV7,
 ];

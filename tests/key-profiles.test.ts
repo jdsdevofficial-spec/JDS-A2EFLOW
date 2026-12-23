@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { webcrypto } from "node:crypto";
-import { clearKeyProfiles, credentialForProfile, deleteKeyProfile, exportKeyProfilesJson, importKeyProfilesJson, listKeyProfiles, replaceKeyProfiles, saveKeyProfile } from "../src/lib/keyProfiles";
+import { clearKeyProfiles, credentialForProfile, deleteKeyProfile, exportKeyProfilesJson, importKeyProfilesJson, listKeyProfiles, listSelectableKeyProfiles, notifyKeyProfilesChanged, replaceKeyProfiles, saveKeyProfile } from "../src/lib/keyProfiles";
 import { decryptKeyVault, encryptKeyVault } from "../src/lib/keyVaultCrypto";
 
 const local = new Map<string, string>();
@@ -30,6 +30,30 @@ describe("named API key profiles", () => {
     expect(credentialForProfile("missing")).toBeNull();
     expect(JSON.parse(local.get("a2e-flow:key-profiles-v1")!).map((item: any) => item.apiKey)).toEqual(["sk_prod"]);
     expect(JSON.parse(session.get("a2e-flow:key-profiles-session-v1")!).map((item: any) => item.apiKey)).toEqual(["sk_a2e"]);
+  });
+
+  it("offers origin-scoped Cheap.dev and A2E tokens saved in API settings as selectable profiles", () => {
+    local.set("a2e-flow:api-keys-v1", JSON.stringify({ "https://cheap.dev": "cheap_saved_key" }));
+    session.set("a2e-flow:api-keys-session-v1", JSON.stringify({ "https://api.a2e.ai": "a2e_session_key" }));
+    notifyKeyProfilesChanged();
+
+    const choices = listSelectableKeyProfiles();
+    expect(choices.map(({ name, baseUrl, storage }) => ({ name, baseUrl, storage }))).toEqual([
+      { name: "Saved Cheap.dev token", baseUrl: "https://cheap.dev", storage: "device" },
+      { name: "Saved A2E.ai token", baseUrl: "https://api.a2e.ai", storage: "session" },
+    ]);
+    expect(credentialForProfile("saved-api-origin:https://cheap.dev")).toEqual({ apiKey: "cheap_saved_key", baseUrl: "https://cheap.dev" });
+    expect(credentialForProfile("saved-api-origin:https://api.a2e.ai")).toEqual({ apiKey: "a2e_session_key", baseUrl: "https://api.a2e.ai" });
+  });
+
+  it("refreshes selectable saved tokens after the API settings credential changes", () => {
+    local.set("a2e-flow:api-keys-v1", JSON.stringify({ "https://cheap.dev": "old_key" }));
+    notifyKeyProfilesChanged();
+    expect(credentialForProfile("saved-api-origin:https://cheap.dev")?.apiKey).toBe("old_key");
+
+    local.set("a2e-flow:api-keys-v1", JSON.stringify({ "https://cheap.dev": "new_key" }));
+    notifyKeyProfilesChanged();
+    expect(credentialForProfile("saved-api-origin:https://cheap.dev")?.apiKey).toBe("new_key");
   });
 
   it("exports persistent profiles as plaintext JSON and omits session-only profiles", () => {

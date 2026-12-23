@@ -10,7 +10,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "build:safe": "NEXT_PUBLIC_SAFE_GATE=1 next build",
-    "lint": "next lint"
+    "lint": "next lint",
+    "check:model-runtime": "node scripts/check-model-runtime-lock.mjs",
+    "pretest": "npm run check:model-runtime",
+    "prebuild": "npm run check:model-runtime"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

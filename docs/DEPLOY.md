@@ -18,7 +18,18 @@ Configure Supabase when you want account sign-in and cross-device workflow sync:
    - **Google Cloud Console → Credentials → your OAuth client → Authorized redirect URIs**: add `https://<PROJECT-REF>.supabase.co/auth/v1/callback` — that is the only URI Google checks for this flow, never your app URL. Your app origins (`https://<your-domain>`, `http://localhost:5173`) go in **Authorized JavaScript origins** instead, and the Client ID there must match Supabase → Authentication → Providers → Google.
 5. Deploy/restart and test sign-in, callback, and sync. With Supabase configured, confirm signed-out requests to `/dashboard` redirect to `/login`; without Supabase, confirm `/dashboard` opens in local-only mode. `/demo` remains public in both cases.
 
-`ADMIN_SECRET`, access-code tables, and referral migrations are not needed for current product access. Legacy billing-related database data can be retained; it no longer gates the canvas.
+## Owner-issued redeem-code budgets
+
+The optional owner dashboard is available at `/admin` only to signed-in accounts listed in the server-only `OWNER_DASHBOARD_EMAILS` Vercel variable (comma-separated email allowlist). The current deployment allowlists the owner account. Never prefix this variable with `NEXT_PUBLIC_`.
+
+To enable pooled API access and redeem codes:
+
+1. In Vercel, add the provider secrets as server-only variables named `api1`, `api2`, `api3`, and so on. Their names appear in the owner dashboard; their values are read only by server routes and are never returned to the browser. Use encrypted/sensitive variables and do not reuse these names for non-provider values.
+2. Confirm `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (or the supported legacy service-role key) are set only as server variables.
+3. Run `supabase/redeem-codes.sql` in the Supabase SQL editor. It creates the code, grant, and usage-ledger tables plus atomic RPCs for one-time redemption and budget reservation.
+4. Redeploy after the variables and schema are ready. Issue one-time codes at `/admin`; signed-in users redeem them from API token settings.
+
+Each issued code selects one `apiN` slot and a gateway: A2E.ai budgets are in published credits; Cheap.dev budgets are in USD. The server blocks unpriced requests and reserves the verified pre-run quote before it forwards a generation request. These are quote-based limits, not a guarantee of the provider's final charge; the provider can bill a different amount. Keep an appropriate account balance and provider-side limits on every pooled key. Revoke codes promptly if a key is rotated or abused.
 
 ## API gateways and usage
 

@@ -4,8 +4,6 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
-  push:
-    branches: [main, "feature/**", "chore/**"]
   workflow_dispatch:
 
 permissions:
